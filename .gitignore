@@ -1,0 +1,30 @@
+# Local settings, credentials and agent session state
+.env
+.env.*
+!.env.example
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+*.egg-info/
+.claude/settings.local.json
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Blender backups, local inputs and generated outputs
+*.blend[0-9]*
+*.blend@
+/local/
+/references/private/
+/renders/
+/build/
+/dist/
+/output/
+/.scratch/
+
+# Design studies are shared as prototype tags
+/visual-feedback.prototype.html

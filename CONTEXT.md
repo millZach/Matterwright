@@ -1,0 +1,20 @@
+# Project vocabulary
+
+Use the same terms for measured objects and imaginary ones.
+
+| Term | Meaning in this project |
+| --- | --- |
+| Brief | What the user wants, including required features, behavior, appearance and any freedom left to the agent. |
+| Reference | Optional evidence for an aspect of the brief. A dimensioned view can constrain geometry. A mood image can guide lighting. |
+| Requirement | A condition the user or the intended use actually depends on. A medium, object type or default does not add requirements by itself. |
+| Inference | An uncertain conclusion drawn from incomplete evidence, such as the shape of an unseen side. |
+| Design choice | A detail the creator can choose within the brief. Keep it revisable and separate from measured facts. |
+| Asset | An editable 3D creation. It can be continuous, multipart, abstract, organic, procedural or a combination. |
+| Blockout | A low-cost first representation of the main shapes, volumes and relationships. |
+| Rig | An optional set of controls and relationships that drives pose, deformation or motion. A rigid assembly may use only joints. |
+| Revision | A reproducible state of the source, inputs and settings. A revision should identify what changed and what should remain intact. |
+| Verifier | The tool that measures relevant properties of a revision and prepares evidence for review. A check can pass, fail, be inapplicable or lack evidence. |
+| Review sheet | A compact set of views that helps an agent or a person judge a particular revision. |
+| Held-out task | An independently defined brief kept unseen while a capability is designed. Its result tests whether that capability transfers. |
+
+Separate judgments about **fidelity** to supplied material, **intent** in an open brief, **technical correctness** for the intended use and **appearance** under the intended lighting. Success on one does not establish success on the others.
