@@ -1,4 +1,4 @@
-use crate::{Error, Id, Params, Registry, Result, Store, field};
+use crate::{Error, Id, Registry, Result, Store, Value, field};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value as Json, value::RawValue};
 use std::collections::{BTreeMap, BTreeSet};
@@ -20,7 +20,7 @@ pub struct Call {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
+#[serde(default, deny_unknown_fields)]
 pub struct Settings {
     pub units: String,
 }
@@ -48,13 +48,13 @@ pub struct Node {
     pub id: Id,
     pub op: String,
     pub version: u32,
-    pub params: Params,
+    pub params: BTreeMap<String, Value>,
     pub inputs: Vec<String>,
     pub location: Option<String>,
     pub output: &'static str,
 }
 
-/// Validated, immutable nodes and named roots. Geometry is evaluated separately.
+/// Validated, immutable nodes and named parts. Geometry is evaluated separately.
 #[derive(Debug)]
 pub struct Scene {
     pub(crate) session: Arc<()>,
@@ -77,7 +77,7 @@ impl Scene {
         &self.settings
     }
 
-    pub fn roots(&self) -> BTreeMap<String, Id> {
+    pub fn parts(&self) -> BTreeMap<String, Id> {
         self.outputs
             .iter()
             .map(|(part, name)| (part.clone(), self.nodes[name].id))
@@ -134,8 +134,8 @@ fn parts<'a>(
     inputs: impl Fn(&str) -> Option<&'a [String]>,
 ) -> Vec<String> {
     let mut names = Vec::new();
-    for (part, root) in outputs {
-        let mut pending = vec![root];
+    for (part, label) in outputs {
+        let mut pending = vec![label];
         let mut seen = BTreeSet::new();
         while let Some(name) = pending.pop() {
             if name == target {
@@ -277,9 +277,11 @@ impl Recipe {
                 field(&mut h, key.as_bytes());
                 h.update(value.digest().0.as_bytes());
             }
-            for (input, kind) in call.inputs.iter().zip(op.inputs) {
+            for (i, input) in call.inputs.iter().enumerate() {
+                // Binding checked arity. Only the last kind can repeat.
+                let kind = op.inputs[i.min(op.inputs.len() - 1)];
                 let node = &nodes[input];
-                if node.output != *kind {
+                if node.output != kind {
                     return Err(self.error(&name, format!("input {input} must be {kind}")));
                 }
                 h.update(node.id.0.as_bytes());

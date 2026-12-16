@@ -1,6 +1,6 @@
 use crate::{
-    Artifact, CacheSource, Error, Id, Node, OperationStats, Recipe, Registry, Result, RunStats,
-    Scene, Store, Value, stats,
+    Artifact, CacheSource, Error, Id, Node, OperationStats, Params, Recipe, Registry, Result,
+    RunStats, Scene, Store, Value, stats,
 };
 use std::{collections::HashMap, path::Path, sync::Arc, time::Instant};
 
@@ -111,11 +111,11 @@ impl<T: Artifact> Session<T> {
     /// Evaluate only the requested part. A hit skips the entire input subgraph.
     pub fn evaluate(&mut self, scene: &Scene, part: &str) -> Result<Arc<T>> {
         self.check_scene(scene)?;
-        let root = scene
+        let label = scene
             .outputs
             .get(part)
             .ok_or_else(|| Error::new(format!("unknown part {part}")))?;
-        let mut stack = vec![(root, false)];
+        let mut stack = vec![(label, false)];
         let mut values = Vec::new();
         while let Some((name, ready)) = stack.pop() {
             let node = &scene.nodes[name];
@@ -161,11 +161,11 @@ impl<T: Artifact> Session<T> {
         }
         let mut params = node.params.clone();
         for p in &op.params {
-            if let Value::Blob { blob } = params[p.name] {
-                params.insert(p.name.into(), p.kind.load(blob, &self.store)?);
+            if let Value::Literal { literal } = params[p.name] {
+                params.insert(p.name.into(), p.kind.load(literal, &self.store)?);
             }
         }
-        let value = (op.evaluate)(params, inputs)?;
+        let value = (op.evaluate)(Params(params), inputs)?;
         self.store
             .write("objects", node.id, |writer| value.encode(writer))
             .map_err(|e| e.to_string())?;

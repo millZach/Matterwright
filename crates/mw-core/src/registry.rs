@@ -23,6 +23,8 @@ pub struct Operation<T> {
     pub version: u32,
     pub params: Vec<Parameter>,
     pub inputs: &'static [&'static str],
+    /// Require all declared inputs and allow more of the last kind.
+    pub repeat_last: bool,
     pub output: &'static str,
     #[serde(skip)]
     pub evaluate: Evaluate<T>,
@@ -48,14 +50,22 @@ impl<T> Operation<T> {
         }
     }
 
-    pub(crate) fn bind(&self, call: &mut Call, store: &Store) -> Result<Params, String> {
+    pub(crate) fn bind(
+        &self,
+        call: &mut Call,
+        store: &Store,
+    ) -> Result<BTreeMap<String, Value>, String> {
         if call.version.is_some_and(|v| v != self.version) {
             return Err(format!("expected version {}", self.version));
         }
-        if call.inputs.len() != self.inputs.len() {
-            return Err(format!("expected {} inputs", self.inputs.len()));
+        let required = self.inputs.len();
+        let actual = call.inputs.len();
+        if actual < required || (actual > required && !self.repeat_last) {
+            let qualifier = if self.repeat_last { "at least " } else { "" };
+            let unit = if required == 1 { "input" } else { "inputs" };
+            return Err(format!("expected {qualifier}{required} {unit}"));
         }
-        let mut bound = Params::new();
+        let mut bound = BTreeMap::new();
         for p in &self.params {
             let value = match call.params.remove(p.name) {
                 Some(json) => p
@@ -94,12 +104,17 @@ impl<T> Registry<T> {
         if op.name.is_empty() || self.0.contains_key(op.name) {
             return Err(format!("empty or duplicate operation name '{}'", op.name));
         }
+        if op.repeat_last && op.inputs.is_empty() {
+            return Err(format!("{}: no input to repeat", op.name));
+        }
         for (i, p) in op.params.iter().enumerate() {
             if p.name.is_empty() || op.params[..i].iter().any(|prev| prev.name == p.name) {
                 return Err(format!("invalid parameter name '{}'", p.name));
             }
             if let Some(value) = &p.default {
-                p.kind.validate(value)?;
+                p.kind
+                    .validate(value)
+                    .map_err(|e| format!("{}: {e}", p.name))?;
             }
         }
         self.0.insert(op.name, op);
@@ -120,6 +135,11 @@ impl<T> Registry<T> {
         let mut out = String::new();
         for op in self.operations() {
             let mut fields: Vec<String> = op.inputs.iter().map(|s| s.to_string()).collect();
+            if op.repeat_last
+                && let Some(last) = fields.last_mut()
+            {
+                last.push('+');
+            }
             for p in &op.params {
                 let mut text = format!("{} {:?}", p.name, p.kind);
                 if let Some(d) = &p.default {

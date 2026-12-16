@@ -22,6 +22,7 @@ pub fn register(registry: &mut Registry<Mesh>) -> Result<(), String> {
         version: 1,
         params: vec![vector("size", "scene", [1.; 3])],
         inputs: &[],
+        repeat_last: false,
         output: "mesh",
         evaluate: make_box,
     })?;
@@ -44,6 +45,7 @@ pub fn register(registry: &mut Registry<Mesh>) -> Result<(), String> {
             },
         ],
         inputs: &[],
+        repeat_last: false,
         output: "mesh",
         evaluate: raw_mesh,
     })?;
@@ -53,6 +55,7 @@ pub fn register(registry: &mut Registry<Mesh>) -> Result<(), String> {
         version: 1,
         params: vec![vector("offset", "scene", [0.; 3])],
         inputs: &["mesh"],
+        repeat_last: false,
         output: "mesh",
         evaluate: translate,
     })?;
@@ -70,6 +73,7 @@ pub fn register(registry: &mut Registry<Mesh>) -> Result<(), String> {
             },
         ],
         inputs: &["mesh"],
+        repeat_last: false,
         output: "mesh",
         evaluate: rotate,
     })?;
@@ -79,20 +83,14 @@ pub fn register(registry: &mut Registry<Mesh>) -> Result<(), String> {
         version: 1,
         params: vec![vector("factors", "", [1.; 3])],
         inputs: &["mesh"],
+        repeat_last: false,
         output: "mesh",
         evaluate: scale,
     })
 }
 
-fn vec3(params: &Params, name: &str) -> Point {
-    let Value::Vec3(v) = params[name] else {
-        unreachable!("registry validated vector")
-    };
-    v
-}
-
-fn make_box(params: Params, _: &[Arc<Mesh>]) -> Result<Mesh, String> {
-    let [x, y, z] = vec3(&params, "size").map(|v| v * 0.5);
+fn make_box(mut params: Params, _: &[Arc<Mesh>]) -> Result<Mesh, String> {
+    let [x, y, z] = params.take_vec3("size")?.map(|v| v * 0.5);
     if x <= 0. || y <= 0. || z <= 0. {
         return Err("size must have three positive lengths".into());
     }
@@ -119,26 +117,24 @@ fn make_box(params: Params, _: &[Arc<Mesh>]) -> Result<Mesh, String> {
 }
 
 fn raw_mesh(mut params: Params, _: &[Arc<Mesh>]) -> Result<Mesh, String> {
-    let (Some(Value::Points(vertices)), Some(Value::Faces(faces))) =
-        (params.remove("vertices"), params.remove("faces"))
-    else {
-        return Err("expected vertices and faces".into());
-    };
-    Mesh::from_faces(vertices, &faces)
+    Mesh::from_faces(
+        params.take_points("vertices")?,
+        &params.take_faces("faces")?,
+    )
 }
 
-fn translate(params: Params, inputs: &[Arc<Mesh>]) -> Result<Mesh, String> {
-    let d = vec3(&params, "offset");
+fn translate(mut params: Params, inputs: &[Arc<Mesh>]) -> Result<Mesh, String> {
+    let d = params.take_vec3("offset")?;
     inputs[0].transform(|p| std::array::from_fn(|i| p[i] + d[i]))
 }
 
-fn scale(params: Params, inputs: &[Arc<Mesh>]) -> Result<Mesh, String> {
-    let factors = vec3(&params, "factors");
+fn scale(mut params: Params, inputs: &[Arc<Mesh>]) -> Result<Mesh, String> {
+    let factors = params.take_vec3("factors")?;
     inputs[0].transform(|p| std::array::from_fn(|i| p[i] * factors[i]))
 }
 
-fn rotate(params: Params, inputs: &[Arc<Mesh>]) -> Result<Mesh, String> {
-    let axis = vec3(&params, "axis");
+fn rotate(mut params: Params, inputs: &[Arc<Mesh>]) -> Result<Mesh, String> {
+    let axis = params.take_vec3("axis")?;
     let largest = axis.into_iter().map(f64::abs).fold(0., f64::max);
     if largest == 0. || !largest.is_finite() {
         return Err("axis must have finite, nonzero length".into());
@@ -146,9 +142,7 @@ fn rotate(params: Params, inputs: &[Arc<Mesh>]) -> Result<Mesh, String> {
     let axis = axis.map(|x| x / largest);
     let length = axis[0].hypot(axis[1]).hypot(axis[2]);
     let unit = axis.map(|x| x / length);
-    let Value::Float(angle) = params["angle"] else {
-        unreachable!("registry validated angle")
-    };
+    let angle = params.take_float("angle")?;
     let (sin, cos) = (angle % 360.).to_radians().sin_cos();
     inputs[0].transform(|p| {
         let tangent = cross(unit, p);

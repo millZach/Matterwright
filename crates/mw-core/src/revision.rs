@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 pub struct Revision {
     pub parent: Option<Id>,
     pub recipe: Id,
-    pub roots: BTreeMap<String, Id>,
+    pub parts: BTreeMap<String, Id>,
     pub inputs: BTreeMap<String, Id>,
     pub settings: Settings,
 }
@@ -14,10 +14,10 @@ pub struct Revision {
 impl Revision {
     /// Include added, removed and changed parts, sorted by name.
     pub fn diff(&self, other: &Self) -> BTreeSet<String> {
-        self.roots
+        self.parts
             .keys()
-            .chain(other.roots.keys())
-            .filter(|key| self.roots.get(*key) != other.roots.get(*key))
+            .chain(other.parts.keys())
+            .filter(|key| self.parts.get(*key) != other.parts.get(*key))
             .cloned()
             .collect()
     }
@@ -55,7 +55,7 @@ impl<T: Artifact> Session<T> {
         let revision = Revision {
             parent,
             recipe: store.save("recipes", &scene.recipe())?,
-            roots: scene.roots(),
+            parts: scene.parts(),
             inputs: scene.inputs.clone(),
             settings: scene.settings.clone(),
         };
@@ -66,8 +66,8 @@ impl<T: Artifact> Session<T> {
         let revision = self.store().revision(id)?;
         let recipe = self.store().load("recipes", revision.recipe)?;
         let scene = self.prepare(recipe)?;
-        if scene.roots() != revision.roots {
-            return Err(Error::new("revision roots do not match the stored recipe"));
+        if scene.parts() != revision.parts {
+            return Err(Error::new("revision parts do not match the stored recipe"));
         }
         Ok(scene)
     }

@@ -2,6 +2,26 @@ use mw_core::Artifact;
 use mw_geom::{Crease, Mesh};
 
 #[test]
+fn creases_require_face_edges_with_consistent_sharpness() {
+    let quad = |creases| {
+        Mesh::new(
+            vec![[0., 0., 0.], [1., 0., 0.], [1., 1., 0.], [0., 1., 0.]],
+            vec![0, 1, 2, 3],
+            vec![0, 4],
+            Default::default(),
+            creases,
+        )
+    };
+    let crease = |edge, sharpness| Crease { edge, sharpness };
+    let closing = crease([0, 3], 0.5);
+    assert!(quad(vec![closing]).is_ok());
+    let diagonal = quad(vec![closing, crease([2, 0], 0.5)]).unwrap_err();
+    assert!(diagonal.contains("[0, 2]") && diagonal.contains("face edge"));
+    let conflict = quad(vec![closing, crease([3, 0], 1.)]).unwrap_err();
+    assert!(conflict.contains("[0, 3]") && conflict.contains("conflicting"));
+}
+
+#[test]
 fn polygon_binary_preserves_groups_creases_and_bits() {
     let mesh = Mesh::new(
         vec![

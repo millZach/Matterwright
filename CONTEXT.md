@@ -16,6 +16,9 @@ Use the same terms for measured objects and imaginary ones.
 | Operation | A versioned declaration and the function that implements it, such as `translate`. |
 | Recipe | An acyclic graph of operation calls with named outputs, such as a box followed by a translation. |
 | Node | One validated call in a recipe, identified by its operation, version, parameters and input identities. |
+| Scene | A recipe prepared by a session, with validated nodes, named parts and settings. The box scene uses millimeters. |
+| Part | A named output of a scene. In the box recipe, `body` refers to the node `raised`. |
+| Artifact | An immutable result that the core can store, reload and count against its cache budget, such as the mesh returned by `box`. |
 | Store | The project folder's collection of objects, literals, recipes and revisions, each addressed by identity. |
 | Session | A host's registry, store and object cache for one project folder, shared across edits. |
 | Engine | Matterwright as a whole, including the core and its helpers. |

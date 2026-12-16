@@ -60,17 +60,7 @@ impl Mesh {
                 return Err(format!("invalid face group '{name}'"));
             }
         }
-        for crease in &creases {
-            let [a, b] = crease.edge;
-            if a == b
-                || a.max(b) as usize >= positions.len()
-                || !crease.sharpness.is_finite()
-                || crease.sharpness < 0.0
-            {
-                return Err("invalid crease endpoints or sharpness".into());
-            }
-        }
-        Ok(Self {
+        let mesh = Self {
             positions: positions.into_boxed_slice(),
             topology: Arc::new(Topology {
                 indices: indices.into_boxed_slice(),
@@ -78,7 +68,43 @@ impl Mesh {
                 groups,
                 creases: creases.into_boxed_slice(),
             }),
-        })
+        };
+        mesh.check_creases()?;
+        Ok(mesh)
+    }
+
+    fn check_creases(&self) -> Result<(), String> {
+        if self.creases().is_empty() {
+            return Ok(());
+        }
+        // Track only requested edges, even on meshes with many uncreased faces.
+        let mut pending = BTreeMap::new();
+        for crease in self.creases() {
+            let [a, b] = crease.edge;
+            let edge = [a.min(b), a.max(b)];
+            if a == b || !crease.sharpness.is_finite() || crease.sharpness < 0.0 {
+                return Err(format!(
+                    "invalid crease endpoints or sharpness for {edge:?}"
+                ));
+            }
+            if let Some(previous) = pending.insert(edge, crease.sharpness)
+                && previous != crease.sharpness
+            {
+                return Err(format!("conflicting crease sharpness for {edge:?}"));
+            }
+        }
+        for face in self.faces() {
+            for (&a, &b) in face.iter().zip(face.iter().cycle().skip(1)) {
+                pending.remove(&[a.min(b), a.max(b)]);
+                if pending.is_empty() {
+                    return Ok(());
+                }
+            }
+        }
+        if let Some(edge) = pending.keys().next() {
+            return Err(format!("crease {edge:?} is not a face edge"));
+        }
+        Ok(())
     }
 
     pub fn from_faces(positions: Vec<Point>, faces: &[Vec<u32>]) -> Result<Self, String> {

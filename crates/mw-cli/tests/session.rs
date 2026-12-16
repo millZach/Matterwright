@@ -30,10 +30,24 @@ fn block() -> Recipe {
 }
 
 #[test]
+fn empty_settings_use_the_same_units_as_omitted_settings() {
+    let mut json = json!({"nodes":{"x":{"op":"box"}}, "outputs":{"part":"x"}});
+    let omitted: Recipe = serde_json::from_value(json.clone()).unwrap();
+    json["settings"] = json!({});
+    let empty: Recipe = serde_json::from_value(json).unwrap();
+    assert_eq!(empty.settings, omitted.settings);
+    assert_eq!(empty.settings.units, "m");
+}
+
+#[test]
 fn box_is_exact_and_the_memory_budget_controls_reuse() {
     let project = Project::new("budget");
     let mut session = project.open(1 << 20);
     let scene = session.prepare(block()).unwrap();
+    assert_eq!(
+        scene.parts()["body"].to_string(),
+        "70eda48ea0f6c15c5d557818d6764ccf60a9efde10082cc226efdfa153ad17d8"
+    );
     assert_eq!(fs::read_dir(project.0.join("objects")).unwrap().count(), 0);
     let mesh = session.evaluate(&scene, "body").unwrap();
     assert_eq!(
@@ -136,7 +150,7 @@ fn script_names_and_spelling_do_not_change_identity_but_float_bits_do() {
     }))
     .unwrap();
     let original = session.prepare(recipe.clone()).unwrap();
-    let expected = original.roots()["part"];
+    let expected = original.parts()["part"];
     assert!(original.recipe().nodes["x"].version.is_some());
     recipe
         .nodes
@@ -150,7 +164,7 @@ fn script_names_and_spelling_do_not_change_identity_but_float_bits_do() {
     recipe.nodes.insert("z".into(), call);
     recipe.outputs = [("renamed".into(), "z".into())].into();
     assert_eq!(
-        project.open(0).prepare(recipe.clone()).unwrap().roots()["renamed"],
+        project.open(0).prepare(recipe.clone()).unwrap().parts()["renamed"],
         expected
     );
     recipe
@@ -160,7 +174,7 @@ fn script_names_and_spelling_do_not_change_identity_but_float_bits_do() {
         .params
         .insert("offset".into(), json!([0, -0.0, 0]));
     assert_ne!(
-        session.prepare(recipe).unwrap().roots()["renamed"],
+        session.prepare(recipe).unwrap().parts()["renamed"],
         expected
     );
 }
@@ -218,7 +232,7 @@ fn bad_parameters_report_operation_affected_parts_id_and_source() {
 }
 
 #[test]
-fn revisions_reopen_large_literals_and_diff_only_changed_roots() {
+fn revisions_reopen_large_literals_and_diff_only_changed_parts() {
     let project = Project::new("revisions");
     let mut session = project.open(0);
     let mut recipe = block();
@@ -229,13 +243,17 @@ fn revisions_reopen_large_literals_and_diff_only_changed_roots() {
     recipe.nodes.insert("patch".into(), raw);
     recipe.outputs.insert("fin".into(), "patch".into());
     let first = session.prepare(recipe).unwrap();
-    let Value::Blob { blob } = first.node("patch").unwrap().params["vertices"] else {
+    let Value::Literal { literal } = first.node("patch").unwrap().params["vertices"] else {
         panic!("large literal was not stored")
     };
     let other = Project::new("other");
     assert!(other.open(0).save_revision(&first, None).is_err());
     let mut edited = first.recipe();
-    edited.inputs.insert("points".into(), blob);
+    assert_eq!(
+        edited.nodes["patch"].params["vertices"],
+        json!({"literal": literal})
+    );
+    edited.inputs.insert("points".into(), literal);
     let before = session.save_revision(&first, None).unwrap();
     edited
         .nodes
@@ -250,11 +268,11 @@ fn revisions_reopen_large_literals_and_diff_only_changed_roots() {
     let parent = next.store().revision(before).unwrap();
     let child = next.store().revision(after).unwrap();
     assert_eq!(child.parent, Some(before));
-    assert_eq!(child.inputs["points"], blob);
+    assert_eq!(child.inputs["points"], literal);
     assert_eq!(child.settings.units, "mm");
     assert_eq!(child.diff(&parent), ["body".to_owned()].into());
     let restored = next.reopen(after).unwrap();
-    assert_eq!(restored.roots(), second.roots());
+    assert_eq!(restored.parts(), second.parts());
     let fin = next.evaluate(&restored, "fin").unwrap();
     assert_eq!(fin.positions(), points);
     assert_eq!(fin.measure().volume, None);
@@ -270,6 +288,7 @@ fn omitted_and_explicit_large_defaults_save_the_same_revision() {
         version: 1,
         description: "test",
         inputs: &[],
+        repeat_last: false,
         output: "mesh",
         params: vec![mw_core::Parameter {
             name: "points",
@@ -291,7 +310,7 @@ fn omitted_and_explicit_large_defaults_save_the_same_revision() {
     let omitted = session.prepare(without_defaults).unwrap();
     assert!(matches!(
         omitted.node("x").unwrap().params["points"],
-        Value::Blob { .. }
+        Value::Literal { .. }
     ));
     let id = session.save_revision(&omitted, None).unwrap();
     let reopened = session.reopen(id).unwrap();
@@ -301,21 +320,31 @@ fn omitted_and_explicit_large_defaults_save_the_same_revision() {
 }
 
 #[test]
-fn nonfinite_defaults_cannot_enter_the_registry() {
+fn invalid_defaults_cannot_enter_the_registry() {
     let mut reg = Registry::<Mesh>::default();
-    let op = mw_core::Operation {
-        name: "test",
-        version: 1,
-        description: "test",
-        inputs: &[],
-        output: "mesh",
-        params: vec![mw_core::Parameter {
-            name: "n",
-            kind: Kind::Float,
-            unit: "",
-            default: Some(Value::Float(f64::NAN)),
-        }],
-        evaluate: |_, _| unreachable!(),
-    };
-    assert!(reg.register(op).is_err());
+    for (kind, value) in [
+        (Kind::Float, Value::Float(f64::NAN)),
+        (Kind::Integer, Value::Float(2.0)),
+        (Kind::Boolean, Value::Integer(1)),
+        (Kind::Text, Value::Boolean(true)),
+        (Kind::Text, Value::Text("bad\nname".into())),
+        (Kind::Text, Value::Text("é".repeat(129))),
+    ] {
+        let op = mw_core::Operation {
+            name: "test",
+            version: 1,
+            description: "test",
+            inputs: &[],
+            repeat_last: false,
+            output: "mesh",
+            params: vec![mw_core::Parameter {
+                name: "n",
+                kind,
+                unit: "",
+                default: Some(value),
+            }],
+            evaluate: |_, _| unreachable!(),
+        };
+        assert!(reg.register(op).is_err());
+    }
 }
