@@ -64,16 +64,6 @@ impl Kind {
         }
         let value = self.parse(json)?;
         self.validate(&value)?;
-        let bytes = match &value {
-            Value::Points(v) => v.len() * 24,
-            Value::Faces(v) => v.iter().map(|f| (f.len() + 1) * 4).sum(),
-            _ => 0,
-        };
-        if bytes >= 4096 {
-            let blob = value.digest();
-            store.write_json("literals", blob, &value)?;
-            return Ok(Value::Blob { blob });
-        }
         Ok(value)
     }
 
@@ -94,6 +84,20 @@ impl Kind {
 }
 
 impl Value {
+    pub(crate) fn store_large_literal(self, store: &Store) -> Result<Self, String> {
+        let bytes = match &self {
+            Self::Points(v) => v.len() * 24,
+            Self::Faces(v) => v.iter().map(|f| (f.len() + 1) * 4).sum(),
+            _ => 0,
+        };
+        if bytes >= 4096 {
+            let blob = self.digest();
+            store.write_json("literals", blob, &self)?;
+            return Ok(Self::Blob { blob });
+        }
+        Ok(self)
+    }
+
     // Domain tags and face lengths distinguish types and polygon boundaries.
     pub(crate) fn digest(&self) -> Id {
         let mut h = blake3::Hasher::new();

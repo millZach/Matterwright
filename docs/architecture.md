@@ -28,7 +28,7 @@ BLAKE3 uses its pure Rust implementation. The sole unsafe block calls the Window
 
 1. Start with `Registry::<Mesh>::default()`, call `mw_geom::register` and pass the registry to `Session::open(project, registry, budget)`.
 2. Look up an operation with `session.registry().get(name)`. Its `call()` generates a versioned call with defaults. Supply required parameters and input labels. Insert calls into `Recipe::nodes` and name the outputs.
-3. `session.prepare(recipe)` resets run counters, validates the graph, binds parameters and computes node identities in dependency order. Iterative traversal accepts forward references and rejects cycles.
+3. `session.prepare(recipe)` resets run counters, validates the graph, binds parameters and computes node identities in dependency order. Iterative traversal accepts forward references and rejects cycles. Only the preparing session can evaluate or save the scene.
 4. `session.evaluate(&scene, part)` returns an immutable `Arc<Mesh>`. It checks memory, then disk. A hit skips all inputs of that node. A miss evaluates inputs in order, runs the operation and publishes its result on disk before caching it.
 5. `scene.recipe()` produces normalized JSON-ready data with pinned versions, defaults and literal references. `session.save_revision(&scene, parent)` returns the revision ID. Use `session.reopen(id)` to prepare it again.
 
@@ -71,8 +71,9 @@ The default cache budget is 16 MiB of estimated artifact bytes. Eviction is leas
 [Mesh format v1](../crates/mw-geom/src/binary.rs) starts with `MWM\0`, then seven little-endian u32 values for version, vertex count, index count, offset count, crease count, group count and reserved zero.
 The aligned arrays hold f64 XYZ triples, crease records (two u32 endpoints and f64 sharpness), u32 indices and u32 offsets including a final sentinel. Groups follow the arrays. Each has a byte-counted UTF-8 name and counted face IDs, both counts u32.
 
-Measurements use planar polygon area vectors and absolute signed volume. Volume is null unless every edge occurs twice with opposite directions. This assumes consistent shell orientation and does not test self-intersection.
+Measurements use planar polygon area vectors and sum the magnitudes of signed volumes per connected shell. Volume is null for no faces, edges without exactly two opposite uses, or overlapping shell bounds where nesting is uncertain. Self-intersection is unchecked.
 The CLI emits units, revision and per-part IDs and measurements. With `--stats`, each visit records its source and elapsed nanoseconds for retrieval or computation including publication, excluding input evaluation.
+If evaluation fails, `--stats` emits the trace on stdout and the diagnostic stays on stderr. A `failed` visit counts toward neither hits nor successful computations.
 Peak bytes cover the process lifetime through the sample. Linux reads `VmHWM` from procfs and Windows reads `PeakWorkingSetSize`. An unavailable counter yields null.
 
 ## Add an operation

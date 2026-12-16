@@ -7,6 +7,7 @@ pub enum CacheSource {
     Memory,
     Disk,
     Computed,
+    Failed,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -29,7 +30,8 @@ impl RunStats {
     pub(crate) fn record(&mut self, op: OperationStats) {
         match op.source {
             CacheSource::Computed => self.computed += 1,
-            _ => self.cache_hits += 1,
+            CacheSource::Memory | CacheSource::Disk => self.cache_hits += 1,
+            CacheSource::Failed => {}
         }
         self.operations.push(op);
     }

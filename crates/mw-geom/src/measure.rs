@@ -7,6 +7,37 @@ pub struct Bounds {
     pub max: Point,
 }
 
+impl Bounds {
+    fn include(&mut self, p: Point) {
+        for (i, x) in p.into_iter().enumerate() {
+            self.min[i] = self.min[i].min(x);
+            self.max[i] = self.max[i].max(x);
+        }
+    }
+
+    fn overlaps(&self, other: &Self) -> bool {
+        (0..3).all(|i| self.min[i] <= other.max[i] && other.min[i] <= self.max[i])
+    }
+}
+
+struct Shell {
+    origin: Point,
+    bounds: Bounds,
+    volume: f64,
+}
+
+fn total_volume(shells: &[Shell]) -> Option<f64> {
+    let mut volume = 0.;
+    for (i, shell) in shells.iter().enumerate() {
+        // Overlapping bounds cannot distinguish a cavity from a separate solid.
+        if shells[..i].iter().any(|s| s.bounds.overlaps(&shell.bounds)) {
+            return None;
+        }
+        volume += shell.volume.abs();
+    }
+    (!shells.is_empty()).then_some(volume)
+}
+
 #[derive(Debug, Serialize, PartialEq)]
 pub struct Measurements {
     pub bounds: Bounds,
@@ -30,15 +61,15 @@ fn sub(a: Point, b: Point) -> Point {
 
 impl Mesh {
     pub fn bounds(&self) -> Bounds {
-        let mut min = self.positions()[0];
-        let mut max = min;
-        for p in self.positions() {
-            for i in 0..3 {
-                min[i] = min[i].min(p[i]);
-                max[i] = max[i].max(p[i]);
-            }
+        let first = self.positions()[0];
+        let mut bounds = Bounds {
+            min: first,
+            max: first,
+        };
+        for &p in self.positions() {
+            bounds.include(p);
         }
-        Bounds { min, max }
+        bounds
     }
 
     pub fn vertex_count(&self) -> usize {
@@ -50,44 +81,85 @@ impl Mesh {
     }
 
     // Each undirected edge must occur exactly twice in opposite directions.
-    fn closed(&self) -> bool {
+    fn closed_shells(&self) -> Option<Vec<usize>> {
+        fn root(parent: &mut [usize], mut i: usize) -> usize {
+            while parent[i] != i {
+                parent[i] = parent[parent[i]];
+                i = parent[i];
+            }
+            i
+        }
+
         let mut edges = Vec::with_capacity(self.indices().len());
-        for face in self.faces() {
+        for (i, face) in self.faces().enumerate() {
             for (&a, &b) in face.iter().zip(face.iter().cycle().skip(1)) {
-                edges.push((a, b));
+                edges.push((a, b, i as u32));
             }
         }
-        edges.sort_unstable_by_key(|&(a, b)| (a.min(b), a.max(b)));
-        !edges.is_empty()
-            && edges
-                .chunk_by(|&(a, b), &(c, d)| (a, b) == (c, d) || (a, b) == (d, c))
-                .all(|group| matches!(group, [(a,b),(c,d)] if a != b && a == d && b == c))
+        edges.sort_unstable_by_key(|&(a, b, _)| (a.min(b), a.max(b)));
+        let mut parent: Vec<_> = (0..self.face_count()).collect();
+        for group in edges.chunk_by(|&(a, b, _), &(c, d, _)| (a, b) == (c, d) || (a, b) == (d, c)) {
+            let &[(a, b, i), (c, d, j)] = group else {
+                return None;
+            };
+            if a == b || a != d || b != c {
+                return None;
+            }
+            let left = root(&mut parent, i as usize);
+            let right = root(&mut parent, j as usize);
+            parent[left.max(right)] = left.min(right);
+        }
+        // Parents precede their children, so one pass assigns dense shell indices.
+        let mut count = 0;
+        for i in 0..parent.len() {
+            if parent[i] == i {
+                parent[i] = count;
+                count += 1;
+            } else {
+                parent[i] = parent[parent[i]];
+            }
+        }
+        Some(parent)
     }
 
     pub fn measure(&self) -> Measurements {
         let mut area = 0.0;
-        let mut volume6 = 0.0;
+        let shell_ids = self.closed_shells();
+        let mut shells = Vec::new();
         let p = |index: u32| self.positions()[index as usize];
-        let origin = self.positions()[0];
-        for face in self.faces() {
+        for (i, face) in self.faces().enumerate() {
             // Sum oriented area vectors before taking the norm, including for concave faces.
             let a = p(face[0]);
             let mut normal = [0.; 3];
             for pair in face[1..].windows(2) {
                 let v = cross(sub(p(pair[0]), a), sub(p(pair[1]), a));
                 for i in 0..3 {
-                    normal[i] += v[i];
+                    normal[i] += 0.5 * v[i];
                 }
             }
-            area += 0.5 * dot(normal, normal).sqrt();
-            volume6 += dot(sub(a, origin), normal);
+            area += normal[0].hypot(normal[1]).hypot(normal[2]);
+            if let Some(ids) = &shell_ids {
+                let id = ids[i];
+                if id == shells.len() {
+                    shells.push(Shell {
+                        origin: a,
+                        bounds: Bounds { min: a, max: a },
+                        volume: 0.,
+                    });
+                }
+                let shell = &mut shells[id];
+                for &index in face {
+                    shell.bounds.include(p(index));
+                }
+                shell.volume += dot(sub(a, shell.origin), normal.map(|x| x / 3.));
+            }
         }
         Measurements {
             bounds: self.bounds(),
             vertex_count: self.vertex_count(),
             face_count: self.face_count(),
             surface_area: area,
-            volume: self.closed().then_some(volume6.abs() / 6.0),
+            volume: total_volume(&shells),
         }
     }
 }

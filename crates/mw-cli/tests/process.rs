@@ -2,6 +2,57 @@ use serde_json::{Value, json};
 use std::{fs, process::Command};
 
 #[test]
+fn invalid_calls_retain_context_and_failed_operations_report_stats() {
+    let path = std::env::temp_dir().join(format!("mw-errors-{}", std::process::id()));
+    fs::create_dir(&path).unwrap();
+    let fail = |call: Value| {
+        let recipe = json!({
+            "nodes":{"b":call,"r":{"op":"rotate","inputs":["b"],"params":{"axis":[0,0,0]}}},
+            "outputs":{"thing":"r"}
+        });
+        fs::write(path.join("input.json"), recipe.to_string()).unwrap();
+        let output = Command::new(env!("CARGO_BIN_EXE_mw"))
+            .current_dir(&path)
+            .args(["run", "input.json", "--stats"])
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(1));
+        (String::from_utf8(output.stderr).unwrap(), output.stdout)
+    };
+    for mut call in [
+        json!({"params":[1,2,3]}),
+        json!({"version":"1"}),
+        json!({"prams":{}}),
+    ] {
+        call["op"] = json!("box");
+        call["location"] = json!("model:10");
+        let (error, _) = fail(call);
+        assert!(
+            error.contains("model:10: box in node b for thing:"),
+            "{error}"
+        );
+    }
+    let (error, stdout) = fail(json!({"op":"box"}));
+    assert!(error.contains("rotate in node r") && error.contains("axis"));
+    let result: Value = serde_json::from_slice(&stdout).unwrap();
+    let stats = &result["stats"];
+    assert_eq!(stats["computed"], 1);
+    assert_eq!(stats["cache_hits"], 0);
+    assert_eq!(stats["operations"][0]["source"], "computed");
+    let failed = &stats["operations"][1];
+    assert_eq!(failed["operation"], "rotate");
+    assert_eq!(failed["source"], "failed");
+    assert!(failed["elapsed_ns"].is_u64());
+    assert!(
+        fs::read_dir(path.join(".matterwright/revisions"))
+            .unwrap()
+            .next()
+            .is_none()
+    );
+    fs::remove_dir_all(path).unwrap();
+}
+
+#[test]
 fn edited_branch_reuses_unchanged_disk_objects_across_processes() {
     let path = std::env::temp_dir().join(format!("mw-process-{}", std::process::id()));
     fs::create_dir(&path).unwrap();

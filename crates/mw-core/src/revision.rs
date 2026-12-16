@@ -47,6 +47,7 @@ impl Store {
 
 impl<T: Artifact> Session<T> {
     pub fn save_revision(&self, scene: &Scene, parent: Option<Id>) -> Result<Id> {
+        self.check_scene(scene)?;
         let store = self.store();
         if let Some(id) = parent {
             store.revision(id)?;

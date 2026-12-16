@@ -67,6 +67,9 @@ impl<T> Operation<T> {
                     .clone()
                     .ok_or_else(|| format!("missing {}", p.name))?,
             };
+            let value = value
+                .store_large_literal(store)
+                .map_err(|e| format!("{}: {e}", p.name))?;
             bound.insert(p.name.into(), value);
         }
         if let Some(key) = call.params.keys().next() {

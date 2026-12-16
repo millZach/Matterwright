@@ -49,12 +49,16 @@ fn execute(
                 }
             }
             let file = File::open(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-            let recipe: Recipe = serde_json::from_reader(BufReader::new(file))?;
+            let recipe = Recipe::read_json(BufReader::new(file))?;
             let mut session = Session::open(project, registry, Session::<Mesh>::DEFAULT_BUDGET)?;
             let scene = session.prepare(recipe)?;
             let mut parts = Map::new();
             for (part, id) in scene.roots() {
-                let mesh = session.evaluate(&scene, &part)?;
+                let mesh = session.evaluate(&scene, &part).inspect_err(|_| {
+                    if stats {
+                        println!("{}", json!({"stats": session.stats()}));
+                    }
+                })?;
                 parts.insert(part, json!({"id": id, "measurements": mesh.measure()}));
             }
             let revision = session.save_revision(&scene, None)?;

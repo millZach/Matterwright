@@ -2,6 +2,8 @@ use crate::{Error, Id, Params, Registry, Result, Store, field};
 use serde::{Deserialize, Serialize};
 use serde_json::Value as Json;
 use std::collections::{BTreeMap, BTreeSet};
+use std::io::{Read, Seek};
+use std::sync::Arc;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -55,6 +57,7 @@ pub struct Node {
 /// Validated, immutable nodes and named roots. Geometry is evaluated separately.
 #[derive(Debug)]
 pub struct Scene {
+    pub(crate) session: Arc<()>,
     pub(crate) nodes: BTreeMap<String, Node>,
     pub(crate) outputs: BTreeMap<String, String>,
     pub(crate) settings: Settings,
@@ -150,6 +153,47 @@ fn parts<'a>(
 }
 
 impl Recipe {
+    /// Decode a recipe file, recovering call context only if typed decoding failed.
+    pub fn read_json(mut reader: impl Read + Seek) -> Result<Self> {
+        let original = match serde_json::from_reader(&mut reader) {
+            Ok(recipe) => return Ok(recipe),
+            Err(e) if e.is_data() => e,
+            Err(e) => return Err(Error::new(e)),
+        };
+
+        #[derive(Deserialize)]
+        struct Raw {
+            nodes: BTreeMap<String, Json>,
+            outputs: BTreeMap<String, String>,
+        }
+        reader.rewind().map_err(Error::new)?;
+        let Ok(raw) = serde_json::from_reader::<_, Raw>(reader) else {
+            return Err(Error::new(original));
+        };
+        let mut recipe = Self {
+            outputs: raw.outputs,
+            ..Self::default()
+        };
+        let mut invalid = None;
+        for (name, value) in raw.nodes {
+            let call = Call::deserialize(&value).unwrap_or_else(|e| {
+                invalid.get_or_insert((name.clone(), e));
+                Call {
+                    op: value["op"].as_str().unwrap_or_default().into(),
+                    location: value["location"].as_str().map(String::from),
+                    inputs: Vec::deserialize(&value["inputs"]).unwrap_or_default(),
+                    version: None,
+                    params: BTreeMap::new(),
+                }
+            });
+            recipe.nodes.insert(name, call);
+        }
+        match invalid {
+            Some((name, error)) => Err(recipe.error(&name, error)),
+            None => Err(Error::new(original)),
+        }
+    }
+
     fn error(&self, name: &str, message: impl ToString) -> Box<Error> {
         let call = &self.nodes[name];
         Box::new(Error {
@@ -194,7 +238,12 @@ impl Recipe {
         Ok(order)
     }
 
-    pub(crate) fn prepare<T>(mut self, registry: &Registry<T>, store: &Store) -> Result<Scene> {
+    pub(crate) fn prepare<T>(
+        mut self,
+        registry: &Registry<T>,
+        store: &Store,
+        session: Arc<()>,
+    ) -> Result<Scene> {
         if self.outputs.is_empty() || self.settings.units.trim().is_empty() {
             return Err(Error::new("expected named outputs and units"));
         }
@@ -243,6 +292,7 @@ impl Recipe {
             );
         }
         Ok(Scene {
+            session,
             nodes,
             outputs: self.outputs,
             settings: self.settings,

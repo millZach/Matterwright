@@ -69,6 +69,40 @@ fn box_is_exact_and_the_memory_budget_controls_reuse() {
 }
 
 #[test]
+fn only_the_preparing_session_can_use_a_scene() {
+    let project = Project::new("owner");
+    let mut owner = project.open(0);
+    let scene = owner.prepare(block()).unwrap();
+    owner.evaluate(&scene, "body").unwrap();
+    let mut empty = Session::<Mesh>::open(&project.0, Registry::default(), 0).unwrap();
+    assert!(empty.save_revision(&scene, None).is_err());
+    assert!(empty.evaluate(&scene, "body").is_err());
+    assert!(empty.stats().operations.is_empty());
+    let mut shared = project.open(1 << 20);
+    let local = shared.prepare(scene.recipe()).unwrap();
+    shared.evaluate(&local, "body").unwrap();
+    assert_eq!(shared.stats().operations[0].source, CacheSource::Disk);
+    assert!(shared.evaluate(&scene, "body").is_err());
+}
+
+#[test]
+fn extreme_cube_measurements_stay_in_range() {
+    let project = Project::new("extremes");
+    let mut session = project.open(0);
+    for side in [1e-90, 1e90, 4e102] {
+        let recipe = serde_json::from_value(json!({
+            "nodes":{"b":{"op":"box","params":{"size":[side, side, side]}}},
+            "outputs":{"body":"b"}
+        }))
+        .unwrap();
+        let scene = session.prepare(recipe).unwrap();
+        let m = session.evaluate(&scene, "body").unwrap().measure();
+        assert!((m.surface_area / (6. * side * side) - 1.).abs() < 1e-14);
+        assert!((m.volume.unwrap() / (side * side * side) - 1.).abs() < 1e-14);
+    }
+}
+
+#[test]
 fn script_names_and_spelling_do_not_change_identity_but_float_bits_do() {
     let project = Project::new("hash");
     let mut session = project.open(0);
@@ -160,6 +194,8 @@ fn revisions_reopen_large_literals_and_diff_only_changed_roots() {
     let Value::Blob { blob } = first.node("patch").unwrap().params["vertices"] else {
         panic!("large literal was not stored")
     };
+    let other = Project::new("other");
+    assert!(other.open(0).save_revision(&first, None).is_err());
     let mut edited = first.recipe();
     edited.inputs.insert("points".into(), blob);
     let before = session.save_revision(&first, None).unwrap();
@@ -185,6 +221,45 @@ fn revisions_reopen_large_literals_and_diff_only_changed_roots() {
     assert_eq!(fin.positions(), points);
     assert_eq!(fin.measure().volume, None);
     assert_eq!(fs::read_dir(project.0.join("literals")).unwrap().count(), 1);
+}
+
+#[test]
+fn omitted_and_explicit_large_defaults_save_the_same_revision() {
+    let project = Project::new("defaults");
+    let mut reg = Registry::<Mesh>::default();
+    reg.register(mw_core::Operation {
+        name: "sample",
+        version: 1,
+        description: "test",
+        inputs: &[],
+        output: "mesh",
+        params: vec![mw_core::Parameter {
+            name: "points",
+            kind: Kind::Points,
+            unit: "scene",
+            default: Some(Value::Points(vec![[0.; 3]; 200])),
+        }],
+        evaluate: |_, _| unreachable!(),
+    })
+    .unwrap();
+    let mut session = Session::open(&project.0, reg, 0).unwrap();
+    let mut recipe = Recipe::default();
+    recipe
+        .nodes
+        .insert("x".into(), session.registry().get("sample").unwrap().call());
+    recipe.outputs.insert("part".into(), "x".into());
+    let mut without_defaults = recipe.clone();
+    without_defaults.nodes.get_mut("x").unwrap().params.clear();
+    let omitted = session.prepare(without_defaults).unwrap();
+    assert!(matches!(
+        omitted.node("x").unwrap().params["points"],
+        Value::Blob { .. }
+    ));
+    let id = session.save_revision(&omitted, None).unwrap();
+    let reopened = session.reopen(id).unwrap();
+    assert_eq!(id, session.save_revision(&reopened, None).unwrap());
+    let explicit = session.prepare(recipe).unwrap();
+    assert_eq!(id, session.save_revision(&explicit, None).unwrap());
 }
 
 #[test]

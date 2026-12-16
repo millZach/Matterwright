@@ -75,6 +75,8 @@ impl fmt::Display for Error {
         }
         if !self.operation.is_empty() {
             write!(f, "{} in node {}", self.operation, self.name)?;
+        } else if !self.name.is_empty() {
+            write!(f, "node {}", self.name)?;
         }
         if let Some(id) = self.node {
             write!(f, " ({id})")?;
@@ -82,7 +84,7 @@ impl fmt::Display for Error {
         if !self.parts.is_empty() {
             write!(f, " for {}", self.parts.join(", "))?;
         }
-        if !self.operation.is_empty() {
+        if !self.operation.is_empty() || !self.name.is_empty() {
             write!(f, ": ")?;
         }
         f.write_str(&self.message)

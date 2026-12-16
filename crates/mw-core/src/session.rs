@@ -54,6 +54,7 @@ impl<T: Artifact> Cache<T> {
 
 /// One host's project folder, registry, object cache and run counters.
 pub struct Session<T> {
+    token: Arc<()>,
     registry: Registry<T>,
     store: Store,
     cache: Cache<T>,
@@ -66,6 +67,7 @@ impl<T: Artifact> Session<T> {
 
     pub fn open(project: impl AsRef<Path>, registry: Registry<T>, budget: usize) -> Result<Self> {
         Ok(Self {
+            token: Arc::new(()),
             registry,
             store: Store::open(project).map_err(Error::new)?,
             cache: Cache {
@@ -89,7 +91,16 @@ impl<T: Artifact> Session<T> {
     /// Start a run. Reuse objects across runs, but reset the operation counters.
     pub fn prepare(&mut self, recipe: Recipe) -> Result<Scene> {
         self.stats = RunStats::default();
-        recipe.prepare(&self.registry, &self.store)
+        recipe.prepare(&self.registry, &self.store, self.token.clone())
+    }
+
+    pub(crate) fn check_scene(&self, scene: &Scene) -> Result<()> {
+        if !Arc::ptr_eq(&self.token, &scene.session) {
+            return Err(Error::new(
+                "scene belongs to another session, prepare its recipe here first",
+            ));
+        }
+        Ok(())
     }
 
     pub fn stats(&mut self) -> &RunStats {
@@ -99,6 +110,7 @@ impl<T: Artifact> Session<T> {
 
     /// Evaluate only the requested part. A hit skips the entire input subgraph.
     pub fn evaluate(&mut self, scene: &Scene, part: &str) -> Result<Arc<T>> {
+        self.check_scene(scene)?;
         let root = scene
             .outputs
             .get(part)
@@ -110,34 +122,34 @@ impl<T: Artifact> Session<T> {
             let start = Instant::now();
             let (value, source) = if ready {
                 let first = values.len() - node.inputs.len();
-                let value = self
-                    .compute(node, &values[first..])
-                    .map_err(|e| scene.error(name, e))?;
+                let value = self.compute(node, &values[first..]).map(Arc::new);
                 values.truncate(first);
-                (Arc::new(value), CacheSource::Computed)
+                (value, CacheSource::Computed)
             } else if let Some(value) = self.cache.get(node.id) {
-                (value, CacheSource::Memory)
-            } else if let Some(value) = self
-                .store
-                .object(node.id)
-                .map_err(|e| scene.error(name, e))?
-            {
-                (Arc::new(value), CacheSource::Disk)
+                (Ok(value), CacheSource::Memory)
+            } else if let Some(value) = self.store.object(node.id).transpose() {
+                (value.map(Arc::new), CacheSource::Disk)
             } else {
                 stack.push((name, true));
                 stack.extend(node.inputs.iter().rev().map(|n| (n, false)));
                 continue;
             };
-            if source != CacheSource::Memory {
+            if source != CacheSource::Memory
+                && let Ok(value) = &value
+            {
                 self.cache.insert(node.id, value.clone());
             }
-            values.push(value);
             self.stats.record(OperationStats {
                 operation: node.op.clone(),
                 node: node.id,
-                source,
+                source: if value.is_err() {
+                    CacheSource::Failed
+                } else {
+                    source
+                },
                 elapsed_ns: start.elapsed().as_nanos() as u64,
             });
+            values.push(value.map_err(|e| scene.error(name, e))?);
         }
         Ok(values.pop().unwrap())
     }
