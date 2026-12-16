@@ -1,0 +1,14 @@
+{
+  "nodes": {
+    "sheet": {
+      "op": "mesh",
+      "params": {
+        "vertices": [[0, 0, 0], [2, 0, 0], [1, 1, 0], [0, 1, 0], [1, 2, 1]],
+        "faces": [[0, 1, 2, 3], [3, 2, 4]]
+      }
+    },
+    "stretched": { "op": "scale", "inputs": ["sheet"], "params": { "factors": [1, 2, 1] } },
+    "turned": { "op": "rotate", "inputs": ["stretched"], "params": { "angle": 90 } }
+  },
+  "outputs": { "wind_sail": "turned" }
+}

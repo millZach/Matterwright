@@ -1,0 +1,162 @@
+use crate::{
+    Artifact, CacheSource, Error, Id, Node, OperationStats, Recipe, Registry, Result, RunStats,
+    Scene, Store, Value, stats,
+};
+use std::{collections::HashMap, path::Path, sync::Arc, time::Instant};
+
+struct Entry<T> {
+    value: Arc<T>,
+    bytes: usize,
+    last_used: u64,
+}
+
+struct Cache<T> {
+    entries: HashMap<Id, Entry<T>>,
+    budget: usize,
+    used: usize,
+    clock: u64,
+}
+
+impl<T: Artifact> Cache<T> {
+    fn get(&mut self, id: Id) -> Option<Arc<T>> {
+        let entry = self.entries.get_mut(&id)?;
+        self.clock += 1;
+        entry.last_used = self.clock;
+        Some(entry.value.clone())
+    }
+
+    fn insert(&mut self, id: Id, value: Arc<T>) {
+        let bytes = value.byte_size().max(1);
+        if bytes > self.budget {
+            return;
+        }
+        while self.budget - self.used < bytes {
+            let oldest = *self
+                .entries
+                .iter()
+                .min_by_key(|(_, v)| v.last_used)
+                .unwrap()
+                .0;
+            self.used -= self.entries.remove(&oldest).unwrap().bytes;
+        }
+        self.clock += 1;
+        self.used += bytes;
+        self.entries.insert(
+            id,
+            Entry {
+                value,
+                bytes,
+                last_used: self.clock,
+            },
+        );
+    }
+}
+
+/// One host's project folder, registry, object cache and run counters.
+pub struct Session<T> {
+    registry: Registry<T>,
+    store: Store,
+    cache: Cache<T>,
+    stats: RunStats,
+}
+
+impl<T: Artifact> Session<T> {
+    pub const DEFAULT_BUDGET: usize = 16 * 1024 * 1024;
+    pub const DEFAULT_PROJECT: &'static str = ".matterwright";
+
+    pub fn open(project: impl AsRef<Path>, registry: Registry<T>, budget: usize) -> Result<Self> {
+        Ok(Self {
+            registry,
+            store: Store::open(project).map_err(Error::new)?,
+            cache: Cache {
+                entries: HashMap::new(),
+                budget,
+                used: 0,
+                clock: 0,
+            },
+            stats: RunStats::default(),
+        })
+    }
+
+    pub fn registry(&self) -> &Registry<T> {
+        &self.registry
+    }
+
+    pub fn store(&self) -> &Store {
+        &self.store
+    }
+
+    /// Start a run. Reuse objects across runs, but reset the operation counters.
+    pub fn prepare(&mut self, recipe: Recipe) -> Result<Scene> {
+        self.stats = RunStats::default();
+        recipe.prepare(&self.registry, &self.store)
+    }
+
+    pub fn stats(&mut self) -> &RunStats {
+        self.stats.peak_memory_bytes = stats::peak_memory();
+        &self.stats
+    }
+
+    /// Evaluate only the requested part. A hit skips the entire input subgraph.
+    pub fn evaluate(&mut self, scene: &Scene, part: &str) -> Result<Arc<T>> {
+        let root = scene
+            .outputs
+            .get(part)
+            .ok_or_else(|| Error::new(format!("unknown part {part}")))?;
+        let mut stack = vec![(root, false)];
+        let mut values = Vec::new();
+        while let Some((name, ready)) = stack.pop() {
+            let node = &scene.nodes[name];
+            let start = Instant::now();
+            let (value, source) = if ready {
+                let first = values.len() - node.inputs.len();
+                let value = self
+                    .compute(node, &values[first..])
+                    .map_err(|e| scene.error(name, e))?;
+                values.truncate(first);
+                (Arc::new(value), CacheSource::Computed)
+            } else if let Some(value) = self.cache.get(node.id) {
+                (value, CacheSource::Memory)
+            } else if let Some(value) = self
+                .store
+                .object(node.id)
+                .map_err(|e| scene.error(name, e))?
+            {
+                (Arc::new(value), CacheSource::Disk)
+            } else {
+                stack.push((name, true));
+                stack.extend(node.inputs.iter().rev().map(|n| (n, false)));
+                continue;
+            };
+            if source != CacheSource::Memory {
+                self.cache.insert(node.id, value.clone());
+            }
+            values.push(value);
+            self.stats.record(OperationStats {
+                operation: node.op.clone(),
+                node: node.id,
+                source,
+                elapsed_ns: start.elapsed().as_nanos() as u64,
+            });
+        }
+        Ok(values.pop().unwrap())
+    }
+
+    fn compute(&self, node: &Node, inputs: &[Arc<T>]) -> Result<T, String> {
+        let op = self.registry.get(&node.op)?;
+        if op.version != node.version {
+            return Err("operation version changed, prepare the recipe again".into());
+        }
+        let mut params = node.params.clone();
+        for p in &op.params {
+            if let Value::Blob { blob } = params[p.name] {
+                params.insert(p.name.into(), p.kind.load(blob, &self.store)?);
+            }
+        }
+        let value = (op.evaluate)(params, inputs)?;
+        self.store
+            .write("objects", node.id, |writer| value.encode(writer))
+            .map_err(|e| e.to_string())?;
+        Ok(value)
+    }
+}

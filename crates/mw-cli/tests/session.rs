@@ -1,0 +1,208 @@
+use mw_core::{Artifact, CacheSource, Kind, Recipe, Registry, Session, Value};
+use mw_geom::{Bounds, Measurements, Mesh};
+use serde_json::json;
+use std::{fs, path::PathBuf, sync::Arc};
+
+struct Project(PathBuf);
+
+impl Project {
+    fn new(test: &str) -> Self {
+        let path = std::env::temp_dir().join(format!("mw-{test}-{}", std::process::id()));
+        fs::create_dir(&path).unwrap();
+        Self(path)
+    }
+
+    fn open(&self, budget: usize) -> Session<Mesh> {
+        let mut registry = Registry::default();
+        mw_geom::register(&mut registry).unwrap();
+        Session::open(&self.0, registry, budget).unwrap()
+    }
+}
+
+impl Drop for Project {
+    fn drop(&mut self) {
+        fs::remove_dir_all(&self.0).unwrap();
+    }
+}
+
+fn block() -> Recipe {
+    serde_json::from_str(include_str!("../../../examples/box.recipe.json")).unwrap()
+}
+
+#[test]
+fn box_is_exact_and_the_memory_budget_controls_reuse() {
+    let project = Project::new("budget");
+    let mut session = project.open(1 << 20);
+    let scene = session.prepare(block()).unwrap();
+    assert_eq!(fs::read_dir(project.0.join("objects")).unwrap().count(), 0);
+    let mesh = session.evaluate(&scene, "body").unwrap();
+    assert_eq!(
+        mesh.measure(),
+        Measurements {
+            vertex_count: 8,
+            face_count: 6,
+            bounds: Bounds {
+                min: [-1., -2., 0.],
+                max: [1., 2., 6.]
+            },
+            surface_area: 88.,
+            volume: Some(48.),
+        }
+    );
+    assert!(Arc::ptr_eq(
+        &mesh,
+        &session.evaluate(&scene, "body").unwrap()
+    ));
+    assert_eq!(
+        session.stats().operations.last().unwrap().source,
+        CacheSource::Memory
+    );
+    let mut tiny = project.open(mesh.byte_size() - 1);
+    let scene = tiny.prepare(block()).unwrap();
+    for _ in 0..2 {
+        assert_eq!(mesh, tiny.evaluate(&scene, "body").unwrap());
+        assert_eq!(
+            tiny.stats().operations.last().unwrap().source,
+            CacheSource::Disk
+        );
+    }
+}
+
+#[test]
+fn script_names_and_spelling_do_not_change_identity_but_float_bits_do() {
+    let project = Project::new("hash");
+    let mut session = project.open(0);
+    let mut recipe: Recipe = serde_json::from_value(json!({
+        "nodes":{"x":{"op":"box"},"y":{"op":"translate","inputs":["x"]}},
+        "outputs":{"part":"y"}
+    }))
+    .unwrap();
+    let original = session.prepare(recipe.clone()).unwrap();
+    let expected = original.roots()["part"];
+    assert!(original.recipe().nodes["x"].version.is_some());
+    recipe
+        .nodes
+        .get_mut("x")
+        .unwrap()
+        .params
+        .insert("size".into(), json!([1.0, 1, 1]));
+    let mut call = recipe.nodes.remove("y").unwrap();
+    call.location = Some("script:1".into());
+    call.params.insert("offset".into(), json!([0, 0, 0]));
+    recipe.nodes.insert("z".into(), call);
+    recipe.outputs = [("renamed".into(), "z".into())].into();
+    assert_eq!(
+        project.open(0).prepare(recipe.clone()).unwrap().roots()["renamed"],
+        expected
+    );
+    recipe
+        .nodes
+        .get_mut("z")
+        .unwrap()
+        .params
+        .insert("offset".into(), json!([0, -0.0, 0]));
+    assert_ne!(
+        session.prepare(recipe).unwrap().roots()["renamed"],
+        expected
+    );
+}
+
+#[test]
+fn bad_parameters_report_operation_affected_parts_id_and_source() {
+    let project = Project::new("errors");
+    let mut session = project.open(0);
+    let mut recipe = block();
+    recipe.outputs.insert("also".into(), "block".into());
+    let node = recipe.nodes.get_mut("block").unwrap();
+    node.location = Some("model:12".into());
+    node.params.insert("size".into(), json!([1, -1, 2]));
+    let scene = session.prepare(recipe.clone()).unwrap();
+    let err = session.evaluate(&scene, "body").unwrap_err();
+    assert_eq!(err.parts, ["also", "body"]);
+    assert_eq!(err.operation, "box");
+    assert_eq!(err.node, Some(scene.node("block").unwrap().id));
+    assert_eq!(err.location.as_deref(), Some("model:12"));
+    assert!(err.to_string().contains("size"));
+    recipe
+        .nodes
+        .get_mut("block")
+        .unwrap()
+        .params
+        .insert("size".into(), json!([1, 2]));
+    let invalid = session.prepare(recipe).unwrap_err();
+    assert_eq!(invalid.operation, "box");
+    assert_eq!(invalid.parts, ["also", "body"]);
+    assert_eq!(invalid.name, "block");
+    assert_eq!(invalid.node, None);
+    let mut cycle = block();
+    cycle.nodes.get_mut("raised").unwrap().inputs[0] = "raised".into();
+    assert!(
+        session
+            .prepare(cycle)
+            .unwrap_err()
+            .message
+            .contains("cycle")
+    );
+}
+
+#[test]
+fn revisions_reopen_large_literals_and_diff_only_changed_roots() {
+    let project = Project::new("revisions");
+    let mut session = project.open(0);
+    let mut recipe = block();
+    let mut raw = session.registry().get("mesh").unwrap().call();
+    let points: Vec<_> = (0..200).map(|i| [i as f64, (i % 2) as f64, 0.]).collect();
+    raw.params.insert("vertices".into(), json!(points));
+    raw.params.insert("faces".into(), json!([[0, 1, 2]]));
+    recipe.nodes.insert("patch".into(), raw);
+    recipe.outputs.insert("fin".into(), "patch".into());
+    let first = session.prepare(recipe).unwrap();
+    let Value::Blob { blob } = first.node("patch").unwrap().params["vertices"] else {
+        panic!("large literal was not stored")
+    };
+    let mut edited = first.recipe();
+    edited.inputs.insert("points".into(), blob);
+    let before = session.save_revision(&first, None).unwrap();
+    edited
+        .nodes
+        .get_mut("raised")
+        .unwrap()
+        .params
+        .insert("offset".into(), json!([0, 0, 5]));
+    let second = session.prepare(edited).unwrap();
+    let after = session.save_revision(&second, Some(before)).unwrap();
+    drop(session);
+    let mut next = project.open(0);
+    let parent = next.store().revision(before).unwrap();
+    let child = next.store().revision(after).unwrap();
+    assert_eq!(child.parent, Some(before));
+    assert_eq!(child.inputs["points"], blob);
+    assert_eq!(child.settings.units, "mm");
+    assert_eq!(child.diff(&parent), ["body".to_owned()].into());
+    let restored = next.reopen(after).unwrap();
+    assert_eq!(restored.roots(), second.roots());
+    let fin = next.evaluate(&restored, "fin").unwrap();
+    assert_eq!(fin.positions(), points);
+    assert_eq!(fin.measure().volume, None);
+    assert_eq!(fs::read_dir(project.0.join("literals")).unwrap().count(), 1);
+}
+
+#[test]
+fn nonfinite_defaults_cannot_enter_the_registry() {
+    let mut reg = Registry::<Mesh>::default();
+    let op = mw_core::Operation {
+        name: "test",
+        version: 1,
+        description: "test",
+        inputs: &[],
+        output: "mesh",
+        params: vec![mw_core::Parameter {
+            name: "n",
+            kind: Kind::Float,
+            unit: "",
+            default: Some(Value::Float(f64::NAN)),
+        }],
+        evaluate: |_, _| unreachable!(),
+    };
+    assert!(reg.register(op).is_err());
+}

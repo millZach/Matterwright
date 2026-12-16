@@ -1,0 +1,18 @@
+[package]
+name = "mw-cli"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "mw"
+path = "src/main.rs"
+
+[dependencies]
+mw-core.workspace = true
+mw-geom.workspace = true
+serde_json.workspace = true

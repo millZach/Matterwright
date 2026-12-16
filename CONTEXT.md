@@ -13,6 +13,11 @@ Use the same terms for measured objects and imaginary ones.
 | Blockout | A low-cost first representation of the main shapes, volumes and relationships. |
 | Rig | An optional set of controls and relationships that drives pose, deformation or motion. A rigid assembly may use only joints. |
 | Revision | A reproducible state of the source, inputs and settings. A revision should identify what changed and what should remain intact. |
+| Operation | A versioned declaration and the function that implements it, such as `translate`. |
+| Recipe | An acyclic graph of operation calls with named outputs, such as a box followed by a translation. |
+| Node | One validated call in a recipe, identified by its operation, version, parameters and input identities. |
+| Store | The project folder's collection of objects, literals, recipes and revisions, each addressed by identity. |
+| Session | A host's registry, store and object cache for one project folder, shared across edits. |
 | Core | The Rust process that stays running. It manages the scene and named parts, stores operation history and revisions on disk, and loads geometry on demand. |
 | Helper | A separate process that starts on demand and exits when its work is done, freeing its memory. Examples include Cycles for final renders and Blender for optional `.blend` export. |
 | Verifier | The tool that measures relevant properties of a revision and prepares evidence for review. A check can pass, fail, be inapplicable or lack evidence. |

@@ -25,13 +25,17 @@ Before a feature or fix, look for existing work in open issues, open and merged 
 
 ## How to verify work today
 
-This is a planning repository. There is no installed package, product entry point, test suite or required CI job yet. Check staged changes with `git diff --cached --check`. Follow changed links in the rendered documentation and verify the remote revision after pushing.
+Read the [architecture](docs/architecture.md). Try `cargo run -p mw-cli -- ops` and run `cargo run -p mw-cli -- run examples/box.recipe.json --stats` twice. The second run should hit disk without recomputing geometry.
+
+Run focused checks locally, such as `cargo test -p mw-cli --test process`. Check staged changes with `git diff --cached --check`. Follow changed links in the rendered documentation and verify the remote revision after pushing.
+
+CI jobs `Rust (ubuntu-latest)` and `Rust (windows-latest)` run `cargo fmt --all -- --check`, `cargo clippy --locked --workspace --all-targets -- -D warnings` and `cargo test --locked --workspace`. `Licenses` runs `cargo deny check licenses`.
 
 The optional visual study lives at Git tag `prototype/visual-feedback`. The [overview](README.md) explains how to open it. It illustrates an inspection decision with synthetic inputs. It cannot validate the production design.
 
 Start with stage 1 (Spine) of the plan. Compare RAM and edit speed with headless Blender at equivalent accuracy. Test the Python library and compact command language on the same briefs. Record the brief, inputs, revision, views, measurements, expected result and remaining gaps.
 
-Add CI with the first executable check and document the job here. Build native components and run full suites on GitHub Actions. Run only focused checks locally. Ask before heavy rendering, GPU use or paid compute.
+Build native components and run full suites on GitHub Actions. Ask before heavy rendering, GPU use or paid compute.
 
 ## Agent skills
 

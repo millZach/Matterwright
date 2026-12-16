@@ -1,0 +1,9 @@
+# 0003 · Store evaluated geometry on disk
+
+**Accepted**
+
+Keeping every result in memory makes large revisions expensive and loses reuse when a host exits.
+
+Make the project store authoritative. Write each evaluated object under its node identity in the project folder, normally `.matterwright/`. Keep a byte-budgeted cache of shared results in memory.
+
+Fresh processes and multiple revisions can reuse the same files. Evicting an object costs a disk read when it is needed again.
