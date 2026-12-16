@@ -2,7 +2,7 @@
 
 **Design stage** · [Overview](../README.md) · [Research](research.md)
 
-Matterwright will be a **standalone 3D engine for agents only**. It will have no human interface. An agent should be able to model, inspect, revise, rig, animate, light and render any real or imagined subject. A text brief is enough to start.
+Matterwright will be a **[standalone 3D engine for agents only](adr/0001-standalone-engine.md)**. It will have no human interface. An agent should be able to model, inspect, revise, rig, animate, light and render any real or imagined subject. A text brief is enough to start.
 
 **Low system RAM use during modeling and revision is a primary goal.** The engine will need Blender only to export an optional editable `.blend` file. Modeling and rendering will run without it.
 
@@ -26,10 +26,10 @@ Support Windows and Linux. The full workflow must run on CPU. Use a GPU for fina
 
 ### How an agent works
 
-1. **Describe the intent.** Record requirements, references, inferences, design choices, outputs and what an edit must preserve. Turn requirements into named checks. State the target, evidence and any units and tolerances. Keep visual judgments separate. Preserve deliberate asymmetry, open surfaces, detached parts and impossible motion when the brief calls for them.
+1. **Describe the intent.** Record requirements, references, inferences, design choices, outputs and what an edit must preserve. Treat physical realism, symmetry, watertightness, connectivity, scale and even gravity as conditional requirements. A floating island is allowed to float. Turn requirements into named checks. State the target, evidence and any units and tolerances. Keep creative judgments separate from numerical checks. Preserve deliberate asymmetry, open surfaces, detached parts and impossible motion when the brief calls for them.
 2. **Build in the representation that fits.** Mix a dimensioned solid, a subdivided face, a sculpted surface, curves or instances in one scene. Accept supplied meshes. An agent can create unfamiliar geometry without registering an object type.
 3. **Identify what matters.** Give parts, regions, controls and parameters stable names. A continuous surface can expose landmarks without being cut apart. Rigs are optional. Preserve source, inputs, seeds, known units, rest state, pose and revision identity. Never silently replace approved inputs or publish private references.
-4. **Inspect the evaluated result.** Check the geometry the camera or exporter receives after subdivision and deformation. Look for invalid numbers. Show the whole asset even if the final shot is cropped. Check a second angle. Distinguish camera, pose and shape errors. Name each finding, show the evidence and report uncertainty or missing checks.
+4. **Inspect the evaluated result.** Check the geometry the camera or exporter receives after subdivision and deformation. Look for invalid numbers. Show the whole asset even if the final shot is cropped. Check a second angle. Distinguish camera, pose and shape errors. Additional diagnostics can warn without failing an intentional design. Name each finding, show the evidence and report uncertainty. If a check cannot run, report what is unknown.
 5. **Revise and deliver.** Keep the last good revision. Compare unaffected regions and verify a clean rebuild within tolerance. Deliver the requested renders, GLB and USD files, and optionally an editable `.blend`. Reopen saved assets and verify the requested controls, motion, materials, cameras and lighting.
 
 ## Stages
@@ -63,7 +63,7 @@ Matterwright will own the scene model, revision store, verifier and agent interf
 | Exact solids | OpenCascade via opencascade-rs, or Truck and vcad | LGPL-2.1 for OpenCascade, Apache-2.0 for the Rust kernels |
 | Organic forms | Fidget and OpenVDB | MPL-2.0 and Apache-2.0 respectively |
 | Mesh processing and UVs | PMP, geometry-central, meshoptimizer and xatlas | MIT |
-| Rigs and motion | BoneDry or ozz-animation, optional UniRig for automatic rigging | MIT or Apache-2.0 for BoneDry, MIT for the others |
+| Rigs and motion | BoneDry or ozz-animation, optional UniRig for automatic rigging | MIT or Apache-2.0 for BoneDry, MIT for ozz-animation (per its own documentation) and UniRig |
 | GLB and USD exchange | gltf and openusd | Apache-2.0 / MIT |
 | Python binding | PyO3 | Apache-2.0 or MIT |
 
@@ -90,7 +90,7 @@ Selective detail reduced measured RAM by 29%. After restoring full detail, all 2
 
 **Our estimate.** Flat position and index arrays for the same 2.06 million faces would take roughly 60 MB. This covers only the arrays.
 
-**Proposed targets (our estimates).** Use under 50 MiB of RAM when idle and at least 50% less RAM than headless Blender on equivalent modeling workloads. Complete routine geometry revisions in under 100 ms at equivalent geometric accuracy. Run the core workflow without Blender.
+**Proposed targets.** We have yet to measure these capabilities. Keep idle engine RAM under 50 MiB. With no helpers running, this is the core’s RAM alone. Use at least 50% less RAM than headless Blender on equivalent modeling workloads. Complete routine geometry revisions in under 100 ms at equivalent geometric accuracy. Run the core workflow without Blender.
 
 ## Efficient visual feedback
 
@@ -130,7 +130,7 @@ Apply these checks as each stage makes them possible.
 
 1. **Set the standard.** Define hard pass criteria and a separate visual rubric for each brief. For inventions, use a fresh reviewer who sees only the brief and the review sheet. Judge faithfulness to intent, coherence and visual quality without seeing the code or method. Compare judgments with a small set of the user’s own ratings before treating them as reliable. Until then, keep them advisory. Never compare inventions against a fabricated ground truth.
 2. **Verify existing scenes.** Demonstrate useful measurements and visible feedback on all three initial inputs, including an unannotated scene. Confirm that a vision-capable agent actually receives the image. Record unresolved visual checks for text-only runs.
-3. **Prove editability.** Revise a rigid assembly, a deforming asset and a free-form design. Check surface contact independently of named anchors. Evaluate animation limits, skin collapse, loop continuity and foot slip only when relevant. Reopen saved scenes and exercise any requested controls.
+3. **Prove editability.** Revise a measured assembly, a deforming organic form and an invention described only in words. Check surface contact independently of named anchors. Evaluate animation limits, skin collapse, loop continuity and foot slip only when relevant. Reopen saved scenes and exercise any requested controls.
 4. **Measure what helps.** Use headless Blender as the baseline. Compare against the Sculta family where tasks overlap, with Sculta for hard surfaces, BoneDry for motion and Jolteon for rendering. Test measurements alone and with images. Hold the model, brief, budgets and grading constant. Track RAM, accuracy, retries, time, image and text tokens, failure rate and cost per verified revision. Report individual task results and group summaries, including the spread across repeated trials. Check whether the conclusion changes if the strongest task is removed.
 5. **Add operations where they help.** Prefer operations that transfer across unrelated briefs. Profile geometry, scene updates, inspection and rendering separately. Measure the cost of starting a helper separately from routine edit time.
 
