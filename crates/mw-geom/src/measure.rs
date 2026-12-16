@@ -20,22 +20,61 @@ impl Bounds {
     }
 }
 
-struct Shell {
-    origin: Point,
+struct Shell<'a> {
     bounds: Bounds,
-    volume: f64,
+    faces: Vec<&'a [u32]>,
 }
 
-fn total_volume(shells: &[Shell]) -> Option<f64> {
-    let mut volume = 0.;
-    for (i, shell) in shells.iter().enumerate() {
-        // Overlapping bounds cannot distinguish a cavity from a separate solid.
-        if shells[..i].iter().any(|s| s.bounds.overlaps(&shell.bounds)) {
-            return None;
+impl Shell<'_> {
+    // Fans to a common point cover the solid. They may overestimate a concave
+    // shell, so require a proven gap for every pair, including interior regions.
+    fn tetrahedra(&self, positions: &[Point]) -> impl Iterator<Item = [Point; 4]> + Clone {
+        let p = move |index: u32| positions[index as usize];
+        let mut center = [0.; 3];
+        let count = self.faces.iter().map(|f| f.len()).sum::<usize>() as f64;
+        for &index in self.faces.iter().copied().flatten() {
+            for (x, v) in center.iter_mut().zip(p(index)) {
+                *x += v / count;
+            }
         }
-        volume += shell.volume.abs();
+        self.faces.iter().flat_map(move |face| {
+            face[1..]
+                .windows(2)
+                .map(move |pair| [center, p(face[0]), p(pair[0]), p(pair[1])])
+        })
     }
-    (!shells.is_empty()).then_some(volume)
+
+    fn separated(&self, other: &Self, positions: &[Point]) -> bool {
+        let right = other.tetrahedra(positions);
+        self.tetrahedra(positions)
+            .all(|a| right.clone().all(|b| tetrahedra_separated(a, b)))
+    }
+
+    fn volume(&self, positions: &[Point]) -> f64 {
+        // Balance each axis before the cross products. A face area can underflow
+        // even when the volume it contributes is representable.
+        const LIMIT: i32 = 1 - f64::MIN_EXP;
+        let exponents: [i32; 3] = std::array::from_fn(|i| {
+            let max = self.bounds.min[i].abs().max(self.bounds.max[i].abs());
+            (max.log2() as i32).clamp(-LIMIT, LIMIT)
+        });
+        let scale = exponents.map(|e| 2_f64.powi(-e));
+        let p = |index: u32| std::array::from_fn(|i| positions[index as usize][i] * scale[i]);
+        let origin = p(self.faces[0][0]);
+        let mut sum = 0.;
+        for face in &self.faces {
+            sum += dot(sub(p(face[0]), origin), area_vector(face, p));
+        }
+        let mut volume = sum.abs() / 3.;
+        // The combined power of two need not itself fit in a float.
+        let mut exponent = exponents.iter().sum::<i32>();
+        while exponent != 0 {
+            let step = exponent.clamp(-LIMIT, LIMIT);
+            volume *= 2_f64.powi(step);
+            exponent -= step;
+        }
+        volume
+    }
 }
 
 #[derive(Debug, Serialize, PartialEq)]
@@ -57,6 +96,59 @@ pub(crate) fn dot(a: Point, b: Point) -> f64 {
 
 fn sub(a: Point, b: Point) -> Point {
     std::array::from_fn(|i| a[i] - b[i])
+}
+
+// Separating axes for two tetrahedra are face normals or crosses of skew edges.
+fn tetrahedra_separated(a: [Point; 4], b: [Point; 4]) -> bool {
+    let gap = |axis: Point| {
+        let project = |points: &[Point; 4]| {
+            let mut min = f64::INFINITY;
+            let mut max = f64::NEG_INFINITY;
+            for &p in points {
+                let v = sub(p, a[0]);
+                let x = dot(v, axis);
+                // Widen the interval for rounding in the difference and dot product.
+                let magnitude = dot(v.map(f64::abs), axis.map(f64::abs));
+                let error = 8. * f64::EPSILON * magnitude.max(f64::MIN_POSITIVE);
+                if !x.is_finite() || !error.is_finite() {
+                    return (f64::NEG_INFINITY, f64::INFINITY);
+                }
+                min = min.min(x - error);
+                max = max.max(x + error);
+            }
+            (min, max)
+        };
+        let (low_a, high_a) = project(&a);
+        let (low_b, high_b) = project(&b);
+        high_a < low_b || high_b < low_a
+    };
+    for p in [&a, &b] {
+        for [i, j, k] in [[1, 2, 3], [0, 1, 2], [0, 1, 3], [0, 2, 3]] {
+            if gap(cross(sub(p[j], p[i]), sub(p[k], p[i]))) {
+                return true;
+            }
+        }
+    }
+    let edges = |p: &[Point; 4]| {
+        [[0, 1], [0, 2], [0, 3], [1, 2], [1, 3], [2, 3]].map(|[i, j]| sub(p[i], p[j]))
+    };
+    let right = edges(&b);
+    edges(&a)
+        .into_iter()
+        .any(|u| right.iter().any(|&v| gap(cross(u, v))))
+}
+
+// Sum oriented area vectors before taking the norm, including for concave faces.
+fn area_vector(face: &[u32], p: impl Fn(u32) -> Point) -> Point {
+    let a = p(face[0]);
+    let mut normal = [0.; 3];
+    for pair in face[1..].windows(2) {
+        let v = cross(sub(p(pair[0]), a), sub(p(pair[1]), a));
+        for i in 0..3 {
+            normal[i] += 0.5 * v[i];
+        }
+    }
+    normal
 }
 
 impl Mesh {
@@ -122,44 +214,49 @@ impl Mesh {
         Some(parent)
     }
 
-    pub fn measure(&self) -> Measurements {
-        let mut area = 0.0;
-        let shell_ids = self.closed_shells();
-        let mut shells = Vec::new();
+    fn volume(&self) -> Option<f64> {
+        let ids = self.closed_shells()?;
         let p = |index: u32| self.positions()[index as usize];
-        for (i, face) in self.faces().enumerate() {
-            // Sum oriented area vectors before taking the norm, including for concave faces.
-            let a = p(face[0]);
-            let mut normal = [0.; 3];
-            for pair in face[1..].windows(2) {
-                let v = cross(sub(p(pair[0]), a), sub(p(pair[1]), a));
-                for i in 0..3 {
-                    normal[i] += 0.5 * v[i];
+        let mut shells = Vec::new();
+        for (id, face) in ids.into_iter().zip(self.faces()) {
+            if id == shells.len() {
+                let a = p(face[0]);
+                shells.push(Shell {
+                    bounds: Bounds { min: a, max: a },
+                    faces: Vec::new(),
+                });
+            }
+            let shell = &mut shells[id];
+            shell.faces.push(face);
+            for &index in face {
+                shell.bounds.include(p(index));
+            }
+        }
+        let mut volume = 0.;
+        for (i, shell) in shells.iter().enumerate() {
+            for other in &shells[..i] {
+                if shell.bounds.overlaps(&other.bounds) && !shell.separated(other, self.positions())
+                {
+                    return None;
                 }
             }
-            area += normal[0].hypot(normal[1]).hypot(normal[2]);
-            if let Some(ids) = &shell_ids {
-                let id = ids[i];
-                if id == shells.len() {
-                    shells.push(Shell {
-                        origin: a,
-                        bounds: Bounds { min: a, max: a },
-                        volume: 0.,
-                    });
-                }
-                let shell = &mut shells[id];
-                for &index in face {
-                    shell.bounds.include(p(index));
-                }
-                shell.volume += dot(sub(a, shell.origin), normal.map(|x| x / 3.));
-            }
+            volume += shell.volume(self.positions());
+        }
+        (!shells.is_empty()).then_some(volume)
+    }
+
+    pub fn measure(&self) -> Measurements {
+        let mut area = 0.;
+        for face in self.faces() {
+            let [x, y, z] = area_vector(face, |i| self.positions()[i as usize]);
+            area += x.hypot(y).hypot(z);
         }
         Measurements {
             bounds: self.bounds(),
             vertex_count: self.vertex_count(),
             face_count: self.face_count(),
             surface_area: area,
-            volume: total_volume(&shells),
+            volume: self.volume(),
         }
     }
 }

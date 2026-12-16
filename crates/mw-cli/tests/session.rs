@@ -86,20 +86,44 @@ fn only_the_preparing_session_can_use_a_scene() {
 }
 
 #[test]
-fn extreme_cube_measurements_stay_in_range() {
+fn extreme_box_measurements_stay_in_range() {
     let project = Project::new("extremes");
     let mut session = project.open(0);
-    for side in [1e-90, 1e90, 4e102] {
+    for [x, y, z] in [[1e-90; 3], [1e90; 3], [4e102; 3], [1e200, 1e-200, 1e-200]] {
         let recipe = serde_json::from_value(json!({
-            "nodes":{"b":{"op":"box","params":{"size":[side, side, side]}}},
+            "nodes":{"b":{"op":"box","params":{"size":[x, y, z]}}},
             "outputs":{"body":"b"}
         }))
         .unwrap();
         let scene = session.prepare(recipe).unwrap();
         let m = session.evaluate(&scene, "body").unwrap().measure();
-        assert!((m.surface_area / (6. * side * side) - 1.).abs() < 1e-14);
-        assert!((m.volume.unwrap() / (side * side * side) - 1.).abs() < 1e-14);
+        assert!((m.surface_area / (2. * (x * y + y * z + z * x)) - 1.).abs() < 1e-14);
+        assert!((m.volume.unwrap() / (x * y * z) - 1.).abs() < 1e-14);
     }
+}
+
+#[test]
+fn rotation_preserves_direction_at_extreme_scales_and_whole_turns() {
+    let project = Project::new("rotation");
+    let mut session = project.open(0);
+    let mut rotate = |axis: [f64; 3], angle: f64| {
+        let recipe = serde_json::from_value(json!({
+            "nodes":{
+                "b":{"op":"box"},
+                "r":{"op":"rotate","inputs":["b"],"params":{"axis":axis,"angle":angle}}
+            },
+            "outputs":{"body":"r"}
+        }))
+        .unwrap();
+        let scene = session.prepare(recipe).unwrap();
+        session.evaluate(&scene, "body").unwrap()
+    };
+    let expected = rotate([1., 1., 0.], 180.);
+    for x in [f64::from_bits(1), f64::MAX] {
+        assert_eq!(rotate([x, x, 0.], 180.), expected);
+    }
+    let z = [0., 0., 1.];
+    assert_eq!(rotate(z, 360. * 2_f64.powi(53)), rotate(z, 0.));
 }
 
 #[test]
@@ -139,6 +163,20 @@ fn script_names_and_spelling_do_not_change_identity_but_float_bits_do() {
         session.prepare(recipe).unwrap().roots()["renamed"],
         expected
     );
+}
+
+#[test]
+fn out_of_range_numbers_retain_call_and_affected_parts() {
+    let input = r#"{"nodes":{
+        "x":{"op":"box","params":{"size":[1,2,1e309]},"location":"model:9"},
+        "y":{"op":"translate","inputs":["x"]}},"outputs":{"body":"x","copy":"y"}}"#;
+    let error = Recipe::read_json(std::io::Cursor::new(input)).unwrap_err();
+    assert_eq!(error.name, "x");
+    assert_eq!(error.operation, "box");
+    assert_eq!(error.parts, ["body", "copy"]);
+    assert_eq!(error.location.as_deref(), Some("model:9"));
+    assert_eq!(error.node, None);
+    assert!(error.message.contains("number out of range"));
 }
 
 #[test]

@@ -65,6 +65,31 @@ fn unused_vertices_do_not_shift_the_volume_origin() {
 }
 
 #[test]
+fn overlapping_bounds_require_a_separation_check() {
+    let (points, mut faces) = tetrahedron();
+    faces.extend(
+        tetrahedron()
+            .1
+            .iter()
+            .map(|face| face.iter().map(|i| i + 4).collect()),
+    );
+    let pair = |offset: f64| {
+        let mut both = points.clone();
+        both.extend(points.iter().map(|&[x, y, z]| [x + offset, y + offset, z]));
+        Mesh::from_faces(both, &faces).unwrap()
+    };
+    let separate = pair(0.75);
+    assert_eq!(separate.measure().volume, Some(1. / 3.));
+    let k = std::f64::consts::FRAC_1_SQRT_2;
+    let turned = separate
+        .transform(|[x, y, z]| [(x + y) * k, (y - x) * k, z])
+        .unwrap();
+    assert!((turned.measure().volume.unwrap() - 1. / 3.).abs() < 1e-14);
+    assert_eq!(pair(0.5).measure().volume, None);
+    assert_eq!(pair(0.25).measure().volume, None);
+}
+
+#[test]
 fn opposite_shells_add_when_separate_and_may_be_ambiguous_when_nested() {
     let (mut points, mut faces) = tetrahedron();
     let (other, reversed) = tetrahedron();

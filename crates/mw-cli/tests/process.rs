@@ -32,6 +32,10 @@ fn invalid_calls_retain_context_and_failed_operations_report_stats() {
             "{error}"
         );
     }
+    let (error, stdout) = fail(json!({"op":"box","params":{"size":[1,2]}}));
+    assert!(error.contains("size"));
+    let result: Value = serde_json::from_slice(&stdout).unwrap();
+    assert_eq!(result["stats"]["operations"], json!([]));
     let (error, stdout) = fail(json!({"op":"box"}));
     assert!(error.contains("rotate in node r") && error.contains("axis"));
     let result: Value = serde_json::from_slice(&stdout).unwrap();
@@ -49,6 +53,31 @@ fn invalid_calls_retain_context_and_failed_operations_report_stats() {
             .next()
             .is_none()
     );
+    fs::remove_dir_all(path).unwrap();
+}
+
+#[test]
+fn failed_revision_save_retains_completed_visits() {
+    let path = std::env::temp_dir().join(format!("mw-save-{}", std::process::id()));
+    fs::create_dir(&path).unwrap();
+    let recipe = r#"{"nodes":{"b":{"op":"box"}},"outputs":{"body":"b"}}"#;
+    fs::write(path.join("input.json"), recipe).unwrap();
+    let run = |project: &str| {
+        Command::new(env!("CARGO_BIN_EXE_mw"))
+            .current_dir(&path)
+            .args(["run", "input.json", "--project", project, "--stats"])
+            .output()
+            .unwrap()
+    };
+    let first: Value = serde_json::from_slice(&run("good").stdout).unwrap();
+    let id = first["revision"].as_str().unwrap();
+    fs::create_dir_all(path.join("bad/revisions").join(id)).unwrap();
+    let failed = run("bad");
+    assert_eq!(failed.status.code(), Some(1));
+    assert!(!failed.stderr.is_empty());
+    let result: Value = serde_json::from_slice(&failed.stdout).unwrap();
+    assert_eq!(result["stats"]["computed"], 1);
+    assert_eq!(result["stats"]["operations"][0]["operation"], "box");
     fs::remove_dir_all(path).unwrap();
 }
 

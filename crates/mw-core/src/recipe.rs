@@ -1,6 +1,6 @@
 use crate::{Error, Id, Params, Registry, Result, Store, field};
 use serde::{Deserialize, Serialize};
-use serde_json::Value as Json;
+use serde_json::{Value as Json, value::RawValue};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Read, Seek};
 use std::sync::Arc;
@@ -157,13 +157,13 @@ impl Recipe {
     pub fn read_json(mut reader: impl Read + Seek) -> Result<Self> {
         let original = match serde_json::from_reader(&mut reader) {
             Ok(recipe) => return Ok(recipe),
-            Err(e) if e.is_data() => e,
-            Err(e) => return Err(Error::new(e)),
+            Err(e) if e.is_io() || e.is_eof() => return Err(Error::new(e)),
+            Err(e) => e,
         };
 
         #[derive(Deserialize)]
         struct Raw {
-            nodes: BTreeMap<String, Json>,
+            nodes: BTreeMap<String, Box<RawValue>>,
             outputs: BTreeMap<String, String>,
         }
         reader.rewind().map_err(Error::new)?;
@@ -174,23 +174,29 @@ impl Recipe {
             outputs: raw.outputs,
             ..Self::default()
         };
-        let mut invalid = None;
+        let mut invalid = Vec::new();
         for (name, value) in raw.nodes {
-            let call = Call::deserialize(&value).unwrap_or_else(|e| {
-                invalid.get_or_insert((name.clone(), e));
+            let call = serde_json::from_str(value.get()).unwrap_or_else(|e| {
+                invalid.push((name.clone(), e));
+                // Even a valid JSON number can be too large to decode into a Value.
+                let fields = serde_json::from_str::<BTreeMap<String, &RawValue>>(value.get())
+                    .unwrap_or_default();
+                let field = |key: &str| fields.get(key).map_or("null", |v| v.get());
                 Call {
-                    op: value["op"].as_str().unwrap_or_default().into(),
-                    location: value["location"].as_str().map(String::from),
-                    inputs: Vec::deserialize(&value["inputs"]).unwrap_or_default(),
+                    op: serde_json::from_str(field("op")).unwrap_or_default(),
+                    location: serde_json::from_str(field("location")).unwrap_or_default(),
+                    inputs: serde_json::from_str(field("inputs")).unwrap_or_default(),
                     version: None,
                     params: BTreeMap::new(),
                 }
             });
             recipe.nodes.insert(name, call);
         }
-        match invalid {
-            Some((name, error)) => Err(recipe.error(&name, error)),
-            None => Err(Error::new(original)),
+        match invalid.as_slice() {
+            [] => Err(Error::new(original)),
+            // Retain file coordinates when the failing call is unambiguous.
+            [(name, _)] => Err(recipe.error(name, original)),
+            [(name, error), ..] => Err(recipe.error(name, format!("within call: {error}"))),
         }
     }
 

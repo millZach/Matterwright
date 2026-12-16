@@ -51,19 +51,11 @@ fn execute(
             let file = File::open(&path).map_err(|e| format!("{}: {e}", path.display()))?;
             let recipe = Recipe::read_json(BufReader::new(file))?;
             let mut session = Session::open(project, registry, Session::<Mesh>::DEFAULT_BUDGET)?;
-            let scene = session.prepare(recipe)?;
-            let mut parts = Map::new();
-            for (part, id) in scene.roots() {
-                let mesh = session.evaluate(&scene, &part).inspect_err(|_| {
-                    if stats {
-                        println!("{}", json!({"stats": session.stats()}));
-                    }
-                })?;
-                parts.insert(part, json!({"id": id, "measurements": mesh.measure()}));
-            }
-            let revision = session.save_revision(&scene, None)?;
-            let mut result =
-                json!({"revision":revision, "units":scene.settings().units, "parts":parts});
+            let mut result = run(&mut session, recipe).inspect_err(|_| {
+                if stats {
+                    println!("{}", json!({"stats": session.stats()}));
+                }
+            })?;
             if stats {
                 result["stats"] = json!(session.stats());
             }
@@ -71,6 +63,17 @@ fn execute(
         }
         _ => Err(USAGE.into()),
     }
+}
+
+fn run(session: &mut Session<Mesh>, recipe: Recipe) -> mw_core::Result<serde_json::Value> {
+    let scene = session.prepare(recipe)?;
+    let mut parts = Map::new();
+    for (part, id) in scene.roots() {
+        let mesh = session.evaluate(&scene, &part)?;
+        parts.insert(part, json!({"id": id, "measurements": mesh.measure()}));
+    }
+    let revision = session.save_revision(&scene, None)?;
+    Ok(json!({"revision":revision, "units":scene.settings().units, "parts":parts}))
 }
 
 #[cfg(test)]

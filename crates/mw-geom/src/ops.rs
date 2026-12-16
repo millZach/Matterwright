@@ -59,7 +59,7 @@ pub fn register(registry: &mut Registry<Mesh>) -> Result<(), String> {
     registry.register(Operation {
         name: "rotate",
         description: "Rotate about an axis through the origin by the right-hand rule.",
-        version: 1,
+        version: 2,
         params: vec![
             vector("axis", "", [0., 0., 1.]),
             Parameter {
@@ -139,15 +139,17 @@ fn scale(params: Params, inputs: &[Arc<Mesh>]) -> Result<Mesh, String> {
 
 fn rotate(params: Params, inputs: &[Arc<Mesh>]) -> Result<Mesh, String> {
     let axis = vec3(&params, "axis");
-    let length = axis[0].hypot(axis[1]).hypot(axis[2]);
-    if length == 0. || !length.is_finite() {
+    let largest = axis.into_iter().map(f64::abs).fold(0., f64::max);
+    if largest == 0. || !largest.is_finite() {
         return Err("axis must have finite, nonzero length".into());
     }
+    let axis = axis.map(|x| x / largest);
+    let length = axis[0].hypot(axis[1]).hypot(axis[2]);
     let unit = axis.map(|x| x / length);
     let Value::Float(angle) = params["angle"] else {
         unreachable!("registry validated angle")
     };
-    let (sin, cos) = angle.to_radians().sin_cos();
+    let (sin, cos) = (angle % 360.).to_radians().sin_cos();
     inputs[0].transform(|p| {
         let tangent = cross(unit, p);
         let parallel = dot(unit, p) * (1. - cos);
