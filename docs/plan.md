@@ -2,9 +2,9 @@
 
 **Design stage** · [Overview](../README.md) · [Research](research.md)
 
-An agent should be able to create, inspect, revise, rig, animate and light **any real or imagined subject**. The brief might be a photograph, a dimensioned drawing, a rough sketch, a paragraph about a creature that has never existed, or a combination. A reference is optional. The agent needs to see the result even when it started from words alone.
+Matterwright will be a **standalone 3D engine for agents only**. It will have no human interface. An agent should be able to model, inspect, revise, rig, animate, light and render any real or imagined subject. A text brief is enough to start.
 
-This is a design goal. We have a visual inspection study and research. We have yet to build or validate the Blender toolchain.
+**Low system RAM use during modeling and revision is a primary goal.** The engine will need Blender only to export an optional editable `.blend` file. Modeling and rendering will run without it.
 
 ## Two ways to start
 
@@ -16,15 +16,81 @@ These can coexist in one asset. A measured bicycle frame can grow imaginary wing
 
 ## The architecture
 
-Start with Python and a warm Blender process. Make inspection useful on arbitrary Blender builds before designing a new modeling language. Keep native Blender scripting available when a high-level operation falls short.
+**A small Rust core stays running.** It manages the scene and named parts, stores the operation history and revisions on disk, and loads geometry on demand. When an agent reruns an edited script, the core rebuilds only what changed. Revisions share unchanged geometry.
 
-1. **Describe the intent.** Record hard requirements, creative choices, uncertainties, relevant references, output needs and things an edit must preserve. Treat physical realism, symmetry, watertightness, connectivity, scale and even gravity as conditional requirements. A floating island is allowed to float. Before building, translate the requirements into named checks, each with its target, units, tolerance and evidence. Record what an edit must preserve. Keep creative judgments separate from numerical checks.
-2. **Build in the representation that fits.** Support construction through ordinary Python and Blender operations. A precise part can use a parametric solid. A face may need subdivision and sculpted detail. A cable can be a curve, a forest can use instances, and mist can be a volume. Mix methods within one model. Accept supplied meshes. Keep construction methods replaceable.
-3. **Identify what matters.** Give objects, regions, controls or parameters meaningful stable names. Parts, skeletons and joints are optional. A continuous surface can expose regions or landmarks without being cut into components. Preserve source, inputs, seeds, units where known, rest state, pose and revision identity.
-4. **Inspect the evaluated result.** Check what the camera or export actually receives after modifiers and deformation. Always check for invalid numerical data, a usable review view, clean rebuilds within declared tolerances and a file that reopens. A deliberately cropped final shot is allowed. Select other pass criteria from the brief. Additional diagnostics can warn without failing an intentional design. Return a named finding, its evidence, uncertainty and a way to inspect it. If a check cannot run, report what is unknown.
-5. **Revise and deliver.** Rebuild from a clean state, retain the last good revision and compare unaffected areas. Save an editable Blender scene with the required controls, materials, cameras, lighting and clips. Reopen it and verify that it can be revised and rendered. Export other formats only when the brief calls for them.
+**Helpers start on demand and exit.** The final render helper links Cycles directly. A path tracer keeps its own copy of the scene. That memory returns to the system when the helper exits. Blender runs separately for `.blend` export. An optional helper uses a GPU to rig assets automatically.
 
-The shared interface is the brief, a reproducible build, a way to inspect the result and a way to revise it. No asset category, template, specific joint layout or preselected camera is a prerequisite.
+**Inspection is built in.** The verifier measures the evaluated scene, produces inexpensive review sheets and runs checks derived from the brief. No asset category, template, joint layout or camera is required up front.
+
+Support Windows and Linux. The full workflow must run on CPU. Use a GPU for final renders when available. Build native components on GitHub Actions and run only focused checks locally.
+
+### How an agent works
+
+1. **Describe the intent.** Record requirements, references, inferences, design choices, outputs and what an edit must preserve. Turn requirements into named checks. State the target, evidence and any units and tolerances. Keep visual judgments separate. Preserve deliberate asymmetry, open surfaces, detached parts and impossible motion when the brief calls for them.
+2. **Build in the representation that fits.** Mix a dimensioned solid, a subdivided face, a sculpted surface, curves or instances in one scene. Accept supplied meshes. An agent can create unfamiliar geometry without registering an object type.
+3. **Identify what matters.** Give parts, regions, controls and parameters stable names. A continuous surface can expose landmarks without being cut apart. Rigs are optional. Preserve source, inputs, seeds, known units, rest state, pose and revision identity. Never silently replace approved inputs or publish private references.
+4. **Inspect the evaluated result.** Check the geometry the camera or exporter receives after subdivision and deformation. Look for invalid numbers. Show the whole asset even if the final shot is cropped. Check a second angle. Distinguish camera, pose and shape errors. Name each finding, show the evidence and report uncertainty or missing checks.
+5. **Revise and deliver.** Keep the last good revision. Compare unaffected regions and verify a clean rebuild within tolerance. Deliver the requested renders, GLB and USD files, and optionally an editable `.blend`. Reopen saved assets and verify the requested controls, motion, materials, cameras and lighting.
+
+## Stages
+
+Test **every stage on three unrelated subjects** before moving on. Use a measured assembly, a deforming organic form and an invention described only in words. Revise each and check what should stay unchanged.
+
+| Stage | What gets built | What it must prove |
+| --- | --- | --- |
+| 1. Spine | Rust core, Python library and compact command language, meshes, cuts, subdivision, inspection, previews and GLB export | Compare RAM and edit speed with headless Blender at equivalent accuracy. Choose the agent language. |
+| 2. Light | Cycles helper, materials, lights, environment lighting, cameras, USD export and static `.blend` export | Reopen the exported file and check that the scene matches the render. |
+| 3. Organic and textures | Blended implicit shapes, displacement, UV unwrapping and texture baking | Check that creatures and soft forms hold up from a second angle. |
+| 4. Rig and motion | Skeletons, skin weights, reach-to-target posing and clips | Move the controls after reopening the `.blend` and verify the resulting motion. |
+| 5. Hair, fur and cloth | Strand grooms and a cloth solver | Verify static grooms first, then test motion. |
+
+**Stage 1 language test.** Expose the same operations through a Python library and a compact command language. Run both on the same briefs with the same model, examples, feedback, budgets and grader. Compare accuracy, token use and retries before choosing. Count tokens spent on documentation and repeated attempts.
+
+Try Jolteon for cheap previews in stage 1 and BoneDry for rigs and motion in stage 4. Keep each only if it wins in Matterwright’s own measurements.
+
+Support both painted and baked texture maps. Smoke, fire and fluid simulation are out of scope for now.
+
+## What to reuse and what to write
+
+Matterwright will own the scene model, revision store, verifier and agent interface. Keep the scene in the Rust core and use USD for exchange. The [library survey](research.md#libraries-to-build-on) gives the license details and limits of each candidate.
+
+| Need | Open-source candidates | License |
+| --- | --- | --- |
+| Previews and inspection rays | Jolteon and Embree | MIT and Apache-2.0 respectively |
+| Final renders and materials | Cycles, Open Image Denoise, OpenPBR and MaterialX | Apache-2.0 |
+| Cuts, joins and hulls | Manifold | Apache-2.0 |
+| Smooth subdivision | OpenSubdiv | Tomorrow Open Source Technology License (Apache-style, per project) |
+| Exact solids | OpenCascade via opencascade-rs, or Truck and vcad | LGPL-2.1 for OpenCascade, Apache-2.0 for the Rust kernels |
+| Organic forms | Fidget and OpenVDB | MPL-2.0 and Apache-2.0 respectively |
+| Mesh processing and UVs | PMP, geometry-central, meshoptimizer and xatlas | MIT |
+| Rigs and motion | BoneDry or ozz-animation, optional UniRig for automatic rigging | MIT or Apache-2.0 for BoneDry, MIT for the others |
+| GLB and USD exchange | gltf and openusd | Apache-2.0 / MIT |
+| Python binding | PyO3 | Apache-2.0 or MIT |
+
+Matterwright stays MIT. Do not copy or link GPL source, including Blender’s modeling and rigging code. Run Sculta only as a separate program. Keep LGPL code dynamically linked or in a separate process.
+
+We found no permissively licensed library to fill these gaps.
+
+- **Polygon editing.** Implement bevels, insets and loop cuts.
+- **Editable rig controls.** Store the controls in Matterwright and rebuild them inside Blender during `.blend` export. Open exchange formats do not carry them.
+- **Materials.** Write the bridge from the material description to Cycles. Its OpenPBR support is still in progress.
+
+## Memory and edit speed
+
+We [measured headless Blender 5.2](research.md#memory-measurements) on one Windows laptop without rendering.
+
+| Modeling workload | Measured system RAM |
+| --- | ---: |
+| Empty scene | 169 MiB |
+| Editing one mesh with 516,096 faces | 266 MiB |
+| Four subdivided objects, about 2.06 million faces, all at full detail | 478 MiB |
+| Same scene, only the edited object at full detail | 338 MiB |
+
+Selective detail reduced measured RAM by 29%. After restoring full detail, all 2,064,392 vertex positions matched.
+
+**Our estimate.** Flat position and index arrays for the same 2.06 million faces would take roughly 60 MB. This covers only the arrays.
+
+**Proposed targets (our estimates).** Use under 50 MiB of RAM when idle and at least 50% less RAM than headless Blender on equivalent modeling workloads. Complete routine geometry revisions in under 100 ms at equivalent geometric accuracy. Run the core workflow without Blender.
 
 ## Efficient visual feedback
 
@@ -38,11 +104,11 @@ Return measurements on routine changes. At initial blockout and before acceptanc
 | Deliberately stylized, translucent or luminous form | A neutral shape view where useful and a lit study | Judge layering, value, highlights, emission and visual hierarchy under suitable lighting. An opaque clay view can conceal the defining feature. |
 | Rigged or changing asset | Rest state and an informative pose, with a failing frame or short motion sample when needed | Check movement, deformations, contact and timing against the intended behavior. Report which frames were sampled. |
 
-Use [neutral previews](https://docs.blender.org/manual/en/latest/render/workbench/index.html) where suitable. Keep [depth, normal and object data](https://docs.blender.org/manual/en/latest/render/layers/passes.html) available for diagnosis. Prefer a local measurement to an aggregate score. Store older evidence by revision and retrieve it only as needed. Use the intended lighting and [Cycles](https://www.blender.org/features/rendering/) for final appearance review. Record whether an agent, a person or a deterministic check made each judgment.
+Use the engine’s cheap previews where suitable. Keep depth, normal and object data available for diagnosis. Prefer a local measurement to an aggregate score. Store older evidence by revision and retrieve it only as needed. Use the Cycles helper with the intended lighting for final appearance review. Record whether an agent, a person or a deterministic check made each judgment.
 
 ## How to avoid designing for a single example
 
-Test the first inspection loop on three unrelated inputs. Use a dimensioned assembly, a continuous organic form, and an invented asset described only in words. Give each a meaningful edit and check what was supposed to stay unchanged. The examples below illustrate coverage. They are neither a fixed catalog nor the hidden evaluation set.
+Test the first inspection loop on three unrelated inputs. Use a measured assembly, a deforming organic form and an invention described only in words. Give each a meaningful edit and check what was supposed to stay unchanged. The examples below illustrate coverage. They are neither a fixed catalog nor the hidden evaluation set.
 
 | Capability | Illustrative assignment | Edit that exposes a brittle approach |
 | --- | --- | --- |
@@ -54,17 +120,19 @@ Test the first inspection loop on three unrelated inputs. Use a dimensioned asse
 | Original anatomy and nonphysical motion | A wingless animal that swims through the air on ribbons of cloud | Change the gait while preserving detached elements and the creature’s identity. |
 | Abstract form with no canonical front | A continuous folded ribbon casting different shadows from two directions | Revise one shadow and verify the other from its original light. |
 
-**Protect the evaluation from overfitting.** Define briefs and independent checks before designing helpers. Use three evaluation groups covering measured objects, deforming subjects and invented forms. Run at least three different tasks per group with repeat trials. In each group reserve at least two independently authored tasks that remain unseen until the interface is frozen. Include an unfamiliar combination of techniques, a task without an image, and a deliberate exception to a usual rule. Hold out a view or requirement for independent evaluation where possible. Count a task-specific workaround separately from a general success. Never give the agent the hidden grader or target-building code.
+**Protect the evaluation from overfitting.** Define briefs and independent checks before designing the capabilities they test. Use three evaluation groups covering measured objects, deforming subjects and invented forms. Run at least three different tasks per group with repeat trials. In each group reserve at least two independently authored tasks that remain unseen until the interface is frozen. Include an unfamiliar combination of techniques, a task without an image, and a deliberate exception to a usual rule. Hold out a view or requirement for independent evaluation where possible. Count a task-specific workaround separately from a general success. Never give the agent the hidden grader or target-building code.
 
 Test cases where the correct action is to leave the model alone. Examples include a camera-only change, an intentional opening in cloth, overlapping leaves and a deliberately disconnected magical effect. Run the same checks after removing semantic labels. Missing metadata should reduce the precision of a diagnosis while leaving basic inspection usable.
 
 ## Order of work and decision points
 
+Apply these checks as each stage makes them possible.
+
 1. **Set the standard.** Define hard pass criteria and a separate visual rubric for each brief. For inventions, use a fresh reviewer who sees only the brief and the review sheet. Judge faithfulness to intent, coherence and visual quality without seeing the code or method. Compare judgments with a small set of the user’s own ratings before treating them as reliable. Until then, keep them advisory. Never compare inventions against a fabricated ground truth.
 2. **Verify existing scenes.** Demonstrate useful measurements and visible feedback on all three initial inputs, including an unannotated scene. Confirm that a vision-capable agent actually receives the image. Record unresolved visual checks for text-only runs.
-3. **Prove editability.** Revise a rigid assembly, a deforming asset and a free-form design. Check actual surfaces as well as named anchors when contact is required. Evaluate animation limits, skin collapse, loop continuity and foot slip only when relevant. Reopen saved scenes and move a control.
-4. **Measure what helps.** Compare plain Blender Python, Python with measurements, and Python with measurements and images first. Once the feedback policy is settled, compare a compact library against raw Python using identical feedback. Hold the model, brief, budgets and grading constant. Track accuracy, retries, time, image and text tokens, failure rate and cost per verified revision. Report individual task results and group summaries, including the spread across repeated trials. Check whether the conclusion changes if the strongest task is removed.
-5. **Add leverage where demonstrated.** Prefer operations that transfer across unrelated briefs. Keep a path to raw Blender Python. Profile geometry, scene updates, inspection and rendering separately. Try native Blender and array operations first. Consider Rust for a measured bottleneck with a stable interface. Revisit a custom language only if a fair comparison shows an advantage.
+3. **Prove editability.** Revise a rigid assembly, a deforming asset and a free-form design. Check surface contact independently of named anchors. Evaluate animation limits, skin collapse, loop continuity and foot slip only when relevant. Reopen saved scenes and exercise any requested controls.
+4. **Measure what helps.** Use headless Blender as the baseline. Compare against the Sculta family where tasks overlap, with Sculta for hard surfaces, BoneDry for motion and Jolteon for rendering. Test measurements alone and with images. Hold the model, brief, budgets and grading constant. Track RAM, accuracy, retries, time, image and text tokens, failure rate and cost per verified revision. Report individual task results and group summaries, including the spread across repeated trials. Check whether the conclusion changes if the strongest task is removed.
+5. **Add operations where they help.** Prefer operations that transfer across unrelated briefs. Profile geometry, scene updates, inspection and rendering separately. Measure the cost of starting a helper separately from routine edit time.
 
 ## Example of turning intent into checks
 
@@ -80,8 +148,15 @@ A brief calls for a ceramic bird with three detached rings orbiting its body. A 
 
 A generic rule that rejects detached parts would mark a required design feature as a defect. The same verifier should instead flag a ring that becomes fused to the body.
 
+## Risks
+
+- The Cycles helper may be difficult to build on Windows.
+- Stage 3 is the least certain. The survey found no open-source library that matches Blender’s sculpting tools.
+- Rig controls may lose behavior when rebuilt for `.blend` export.
+- Cycles renders strands. Simulating how hair moves remains difficult.
+
 ## Evidence and limits
 
-The [desk-lamp study](https://github.com/millZach/Matterwright/archive/refs/tags/prototype/visual-feedback.zip) is a synthetic illustration of visual feedback. It is excluded from the generalization results. Review of the initial design exposed three traps. Test combined errors, check landmarks independently and distinguish anchor alignment from surface contact. The study handles 2D translation with known scale and orientation, supplied landmarks and two coaxial contact faces. It cannot establish automatic photo interpretation, general collision detection or modeling quality.
+The standalone engine has yet to be built or measured. Our RAM measurements cover only headless Blender. The [Sculta family’s benchmarks](research.md) are self-reported. We have yet to run those engines.
 
-The [GitHub survey](research.md) covers existing engines and the limits of their benchmarks. Keep camera, pose and shape separate without requiring a particular anatomy. Automatic photo calibration, learned landmark detection, a general view cache and a new geometry engine remain open options.
+The [desk-lamp study](https://github.com/millZach/Matterwright/archive/refs/tags/prototype/visual-feedback.zip) is a synthetic illustration of visual feedback. It is excluded from the generalization results. Review of the initial design exposed three traps. Test combined errors, check landmarks independently and distinguish anchor alignment from surface contact. The study handles 2D translation with known scale and orientation, supplied landmarks and two coaxial contact faces. It cannot establish automatic photo interpretation, general collision detection or modeling quality.

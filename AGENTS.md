@@ -1,21 +1,27 @@
 # Working on Matterwright
 
-Build a general 3D creation and inspection tool for agents. Start with Blender Python. A short creative brief, an arbitrary Blender scene and a dimensioned assembly must each be valid starting points. Preserve the ability to create unfamiliar geometry without registering an object type. References, rigs and connected parts are all optional.
+Build a standalone 3D engine for agents only. Keep a small Rust core running and start helpers on demand. Use Blender only for the optional export of an editable `.blend` file.
+
+A short creative brief, an imported scene or mesh and a dimensioned assembly must each be valid starting points. Preserve the ability to create unfamiliar geometry without registering an object type. References, rigs and connected parts are all optional.
 
 ## Read first
 
 - [Overview](README.md) gives the current status and the scope of the next experiment.
-- [Build plan](docs/plan.md) describes behavior and evaluation. [Research](docs/research.md) records existing tools and benchmark limits.
+- [Build plan](docs/plan.md) defines the stages and evaluation criteria. Check [Research](docs/research.md) for library licenses and benchmark limits.
 - [Vocabulary](CONTEXT.md) separates measured facts, inferences, design choices and user requirements.
 
 Before a feature or fix, look for existing work in open issues, open and merged pull requests, branches and other active threads. If work overlaps, surface what it covers before duplicating it.
 
 ## What is expensive to get wrong
 
+- Keep Matterwright MIT-licensed. Check each dependency's license before adding it. Never copy or link GPL code, including Blender's and Sculta's. Link LGPL code dynamically or run it in a separate process.
+- Keep the core workflow independent of Blender. Test modeling, inspection, revision and rendering without Blender installed.
+- Low system RAM use during modeling and revision is a primary goal. Measure it with every core change. Run heavy work in helpers that exit so the system reclaims their memory.
+- For each number, say whether this project measured it, another project reported it or it is an estimate.
 - Do not tune the interface or acceptance criteria to a single demo. Test a change against unrelated subjects, including an invented one without reference images. Keep held-out briefs independent.
 - Preserve authored asymmetry, open surfaces, intentional separation and impossible motion when the brief calls for them. Report unknowns and avoid false precision.
 - Inspect evaluated geometry, a second view, and unaffected regions after relevant edits. Keep reference camera, pose and shape distinct. Check contact surfaces independently of rig anchors.
-- Verify requested rigs, motion, materials and lighting after saving and reopening. Keep source, provenance and revision state reproducible. Never silently replace approved inputs or publish private references.
+- Save and reopen each requested export (GLB, USD and optionally `.blend`). Verify the requested rigs, motion, materials and lighting in each file. Keep source, provenance and revision state reproducible. Never silently replace approved inputs or publish private references.
 
 ## How to verify work today
 
@@ -23,7 +29,9 @@ This is a planning repository. There is no installed package, product entry poin
 
 The optional visual study lives at Git tag `prototype/visual-feedback`. The [overview](README.md) explains how to open it. It illustrates an inspection decision with synthetic inputs. It cannot validate the production design.
 
-For the first implementation, reproduce the actual agent journey in Blender. Record the brief, inputs, revision, views, measurements, expected result and remaining gaps. Add CI with the first executable check and document the job here. Run only focused checks on a local Windows laptop. Use GitHub Actions for full suites. Ask before heavy rendering, GPU use or paid compute.
+Start with stage 1 (Spine) of the plan. Compare RAM and edit speed with headless Blender at equivalent accuracy. Test the Python library and compact command language on the same briefs. Record the brief, inputs, revision, views, measurements, expected result and remaining gaps.
+
+Add CI with the first executable check and document the job here. Build native components and run full suites on GitHub Actions. Run only focused checks locally. Ask before heavy rendering, GPU use or paid compute.
 
 ## Agent skills
 
