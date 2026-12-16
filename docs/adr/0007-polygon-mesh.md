@@ -1,6 +1,6 @@
-# 0006 · Preserve immutable polygon meshes
+# 0007 · Preserve immutable polygon meshes
 
-**Accepted**
+16 December 2026 · Status: Accepted
 
 Triangulating every input loses authored polygon boundaries needed for editing and subdivision.
 

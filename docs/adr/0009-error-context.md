@@ -1,6 +1,6 @@
-# 0008 · Identify failed operations and affected parts
+# 0009 · Identify failed operations and affected parts
 
-**Accepted**
+16 December 2026 · Status: Accepted
 
 A failure inside a shared subgraph can affect more than one requested output.
 

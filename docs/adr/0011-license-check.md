@@ -1,6 +1,6 @@
-# 0010 · Enforce the license policy in CI
+# 0011 · Enforce the license policy in CI
 
-**Accepted**
+16 December 2026 · Status: Accepted
 
 A transitive dependency can introduce obligations that conflict with the MIT distribution policy.
 

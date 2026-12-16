@@ -1,6 +1,6 @@
-# 0009 · Measure runs in the host process
+# 0010 · Measure runs in the host process
 
-**Accepted**
+16 December 2026 · Status: Accepted
 
 An elapsed time alone cannot distinguish recalculation from reuse or show the memory cost of a run.
 

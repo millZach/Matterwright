@@ -1,6 +1,6 @@
-# 0007 · Keep literal geometry available
+# 0008 · Keep literal geometry available
 
-**Accepted**
+16 December 2026 · Status: Accepted
 
 A short list of primitives cannot anticipate every form an agent may invent.
 

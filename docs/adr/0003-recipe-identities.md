@@ -1,6 +1,6 @@
-# 0002 · Stable identities for recipe nodes
+# 0003 · Stable identities for recipe nodes
 
-**Accepted**
+16 December 2026 · Status: Accepted
 
 An edit to one branch should preserve work on unrelated branches.
 

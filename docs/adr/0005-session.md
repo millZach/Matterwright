@@ -1,6 +1,6 @@
-# 0004 · Let the host own a session
+# 0005 · Let the host own a session
 
-**Accepted**
+16 December 2026 · Status: Accepted
 
 The CLI, Python and a future long-running host need the same behavior with separate project lifetimes.
 

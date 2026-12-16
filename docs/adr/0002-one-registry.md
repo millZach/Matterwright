@@ -1,6 +1,6 @@
-# 0001 · One operation registry
+# 0002 · One operation registry
 
-**Accepted**
+16 December 2026 · Status: Accepted
 
 Independent operation lists can drift across scripts, help and saved recipes.
 

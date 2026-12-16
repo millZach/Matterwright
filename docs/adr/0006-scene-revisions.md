@@ -1,6 +1,6 @@
-# 0005 · Record named outputs in revisions
+# 0006 · Record named outputs in revisions
 
-**Accepted**
+16 December 2026 · Status: Accepted
 
 Agents need to compare edits and recover a previous state without duplicating a scene.
 

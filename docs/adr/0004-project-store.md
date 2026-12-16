@@ -1,6 +1,6 @@
-# 0003 · Store evaluated geometry on disk
+# 0004 · Store evaluated geometry on disk
 
-**Accepted**
+16 December 2026 · Status: Accepted
 
 Keeping every result in memory makes large revisions expensive and loses reuse when a host exits.
 
