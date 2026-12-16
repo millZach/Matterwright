@@ -2,6 +2,55 @@ use mw_core::Artifact;
 use mw_geom::{Crease, Mesh};
 
 #[test]
+fn area_weighted_normals_and_nonmanifold_edge_uses() {
+    let vertices = vec![
+        [0., 0., 0.],
+        [2., 0., 0.],
+        [0., 1., 0.],
+        [0., 0., 2.],
+        [1., -1., 0.],
+    ];
+    let mut faces = vec![vec![0, 1, 2], vec![1, 0, 3]];
+    let folded = Mesh::from_faces(vertices.clone(), &faces).unwrap();
+    assert_eq!(folded.face_normals(), [[0., 0., 1.], [0., 1., 0.]]);
+    let n = folded.vertex_normals();
+    let d = 5_f64.sqrt();
+    assert_eq!(n[0], [0., 2. / d, 1. / d]);
+    assert_eq!(n[1], n[0]);
+    assert_eq!(n[4], [0.; 3]);
+    faces.push(vec![1, 0, 4]);
+    let fork = Mesh::from_faces(vertices, &faces).unwrap().edge_topology();
+    let (edge, uses) = fork.edges().next().unwrap();
+    assert_eq!(edge, [0, 1]);
+    assert_eq!(uses.iter().map(|u| u.face).collect::<Vec<_>>(), [0, 1, 2]);
+    assert_eq!(fork.connected_shells(), [0, 0, 0]);
+    assert!(!fork.is_closed());
+    assert!(fork.boundary_loops().is_err());
+}
+
+#[test]
+fn triangulation_keeps_a_reflex_vertex_on_a_rounded_diagonal() {
+    let positions = vec![
+        [0., 0., 0.],
+        [0.2, 1., 0.],
+        [-0.3, 1.1, 0.],
+        [-0.4, 0.6, 0.],
+        [-0.9, 0.7, 0.],
+        [-1., 0.2, 0.],
+    ];
+    let m = Mesh::from_faces(positions.clone(), &[vec![0, 1, 2, 3, 4, 5]]).unwrap();
+    let triangles: Vec<_> = m
+        .triangulate()
+        .unwrap()
+        .iter()
+        .map(|t| t.indices.to_vec())
+        .collect();
+    let split = Mesh::from_faces(positions, &triangles).unwrap();
+    assert!((split.measure().surface_area - 0.78).abs() < 1e-14);
+    assert!(split.face_normals().iter().all(|v| v[2] > 0.));
+}
+
+#[test]
 fn creases_require_face_edges_with_consistent_sharpness() {
     let quad = |creases| {
         Mesh::new(

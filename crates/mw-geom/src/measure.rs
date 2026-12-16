@@ -1,4 +1,7 @@
-use crate::{Mesh, Point};
+use crate::{
+    Mesh, Point,
+    math::{area_vector, cross, dot, length, sub},
+};
 use serde::Serialize;
 
 #[derive(Debug, Serialize, PartialEq)]
@@ -86,18 +89,6 @@ pub struct Measurements {
     pub volume: Option<f64>,
 }
 
-pub(crate) fn cross([a, b, c]: Point, [x, y, z]: Point) -> Point {
-    [b * z - c * y, c * x - a * z, a * y - b * x]
-}
-
-pub(crate) fn dot(a: Point, b: Point) -> f64 {
-    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
-}
-
-fn sub(a: Point, b: Point) -> Point {
-    std::array::from_fn(|i| a[i] - b[i])
-}
-
 // Separating axes for two tetrahedra are face normals or crosses of skew edges.
 fn tetrahedra_separated(a: [Point; 4], b: [Point; 4]) -> bool {
     let gap = |axis: Point| {
@@ -138,19 +129,6 @@ fn tetrahedra_separated(a: [Point; 4], b: [Point; 4]) -> bool {
         .any(|u| right.iter().any(|&v| gap(cross(u, v))))
 }
 
-// Sum oriented area vectors before taking the norm, including for concave faces.
-fn area_vector(face: &[u32], p: impl Fn(u32) -> Point) -> Point {
-    let a = p(face[0]);
-    let mut normal = [0.; 3];
-    for pair in face[1..].windows(2) {
-        let v = cross(sub(p(pair[0]), a), sub(p(pair[1]), a));
-        for i in 0..3 {
-            normal[i] += 0.5 * v[i];
-        }
-    }
-    normal
-}
-
 impl Mesh {
     pub fn bounds(&self) -> Bounds {
         let first = self.positions()[0];
@@ -172,50 +150,14 @@ impl Mesh {
         self.face_offsets().len() - 1
     }
 
-    // Each undirected edge must occur exactly twice in opposite directions.
-    fn closed_shells(&self) -> Option<Vec<usize>> {
-        fn root(parent: &mut [usize], mut i: usize) -> usize {
-            while parent[i] != i {
-                parent[i] = parent[parent[i]];
-                i = parent[i];
-            }
-            i
-        }
-
-        let mut edges = Vec::with_capacity(self.indices().len());
-        for (i, face) in self.faces().enumerate() {
-            for (&a, &b) in face.iter().zip(face.iter().cycle().skip(1)) {
-                edges.push((a, b, i as u32));
-            }
-        }
-        edges.sort_unstable_by_key(|&(a, b, _)| (a.min(b), a.max(b)));
-        let mut parent: Vec<_> = (0..self.face_count()).collect();
-        for group in edges.chunk_by(|&(a, b, _), &(c, d, _)| (a, b) == (c, d) || (a, b) == (d, c)) {
-            let &[(a, b, i), (c, d, j)] = group else {
-                return None;
-            };
-            if a == b || a != d || b != c {
-                return None;
-            }
-            let left = root(&mut parent, i as usize);
-            let right = root(&mut parent, j as usize);
-            parent[left.max(right)] = left.min(right);
-        }
-        // Parents precede their children, so one pass assigns dense shell indices.
-        let mut count = 0;
-        for i in 0..parent.len() {
-            if parent[i] == i {
-                parent[i] = count;
-                count += 1;
-            } else {
-                parent[i] = parent[parent[i]];
-            }
-        }
-        Some(parent)
-    }
-
     fn volume(&self) -> Option<f64> {
-        let ids = self.closed_shells()?;
+        let ids = {
+            let edges = self.edge_topology();
+            if !edges.is_closed() {
+                return None;
+            }
+            edges.connected_shells()
+        };
         let p = |index: u32| self.positions()[index as usize];
         let mut shells = Vec::new();
         for (id, face) in ids.into_iter().zip(self.faces()) {
@@ -248,8 +190,7 @@ impl Mesh {
     pub fn measure(&self) -> Measurements {
         let mut area = 0.;
         for face in self.faces() {
-            let [x, y, z] = area_vector(face, |i| self.positions()[i as usize]);
-            area += x.hypot(y).hypot(z);
+            area += length(self.face_area_vector(face));
         }
         Measurements {
             bounds: self.bounds(),

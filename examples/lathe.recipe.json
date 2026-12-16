@@ -1,0 +1,17 @@
+{
+  "settings": { "units": "mm" },
+  "nodes": {
+    "spindle": {
+      "op": "revolve",
+      "params": {
+        "profile": [[0,0,-6], [3,0,-6], [3,0,-3], [5,0,-2], [5,0,2], [3,0,3], [3,0,6], [0,0,6]],
+        "segments": 32
+      }
+    },
+    "roller": { "op": "cylinder", "params": { "height": 4, "segments": 16 } },
+    "first": { "op": "translate", "inputs": ["roller"], "params": { "offset": [7,0,0] } },
+    "rollers": { "op": "repeat", "inputs": ["first"], "params": { "count": 8, "angle": 45 } },
+    "assembly": { "op": "join", "inputs": ["spindle", "rollers"] }
+  },
+  "outputs": { "assembly": "assembly" }
+}

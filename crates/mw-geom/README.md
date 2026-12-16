@@ -1,0 +1,65 @@
+# mw-geom
+
+Polygon meshes, modeling operations and measurements for Matterwright.
+Call `mw_geom::register(&mut registry)` once for a `Registry<Mesh>`.
+Run `mw ops` for parameter types, units and defaults. Try the [lathe recipe](../../examples/lathe.recipe.json).
+
+## Recipe operations
+
+Use right-handed XYZ triples, +Z up, scene lengths and degrees.
+[Coordinate and group conventions](../../docs/adr/0012-coordinates-and-face-groups.md) define the stable region names.
+The following limits and defaults are design choices.
+
+| Operation | Behavior |
+| --- | --- |
+| `mesh` | Supply `vertices` and zero-based polygon `faces`. Open surfaces and disconnected parts are valid. |
+| `box@2` | Center positive XYZ lengths `size` at the origin. Each face has a group. |
+| `cylinder` | Center `height` on Z. Set either `bottom_radius` or `top_radius` to zero for a cone. Disable `caps` for an open wall. |
+| `sphere` | Set `radius`, `segments` around Z and `rings` from pole to pole, counting both triangle bands (minimum two bands). |
+| `torus` | Use `major_radius > minor_radius > 0` and independent `major_segments` and `minor_segments`. |
+| `grid` | Center an open +Z sheet of X `width` and Y `depth` with positive `x_divisions` and `y_divisions`. |
+| `extrude` | Extend a closed XY `profile` from Z zero to positive `height`. Preserve polygon caps. |
+| `revolve` | Turn an XZ `profile` with X ≥ 0 about Z by `angle` in (0, 360]. Set `closed` to connect its ends. Only closed contours get angular caps. |
+| `sweep` | Carry a closed XY `profile` along an XYZ `path`. Set `closed` for a loop. On open paths interpolate positive `end_scale` by distance. |
+| `translate`, `rotate`, `scale` | Add `offset`, rotate by `angle` about `axis` through the origin or apply XYZ `factors`. These share topology. |
+| `join` | Append one or more mesh inputs in order. Coincident vertices remain separate. |
+| `mirror` | Reflect across the origin plane with the given `normal` and reverse winding. With `keep_original`, share seam vertices and omit interior plane caps of closed shells. |
+| `repeat` | Include the original in `count`. Copy i rotates by i × `angle` about `axis` through the origin, then moves by i × `offset`. |
+| `weld` | Merge connected sets of vertices strictly closer than `distance`, retaining the earliest position. Drop collapsed or pinched faces. |
+| `flip` | Reverse every face. |
+| `triangulate` | Split simple polygons into triangles, preserving winding and source groups. |
+
+Use at least three segments per turn and three points per profile. Profiles must be simple, without holes.
+XY profiles have Z zero and XZ profiles have Y zero. Repeating the first point closes a profile or path.
+Closed contours accept either winding. Open meridians follow point order unless both ends meet the axis.
+A path needs two points, or three for a loop. Avoid zero-length segments and reversals.
+Sweeps project the least aligned coordinate axis onto the first section for local X, breaking ties in XYZ order.
+They parallel transport the frame through tangent bisectors and distribute closing roll by arc length.
+A loop requires unit end scale. Tight bends can self-intersect. Check clearance separately.
+
+Mirror shares each vertex only with its reflection within floating-point roundoff. It does not cut crossing faces.
+Groups of the same name combine. Surviving edges retain creases, with maximum sharpness on a weld.
+Removed faces leave their groups. A group may become empty. Added diagonals have no crease.
+
+## Rust API
+
+- `Mesh::new` validates flat buffers, groups and creases. `Mesh::from_faces` takes positions and polygon lists.
+  Read `positions`, `indices`, `face_offsets`, `faces`, `face_groups`, `creases`, `vertex_count` and `face_count`.
+  `transform` maps positions while sharing topology. `mw_core::Artifact` provides binary I/O and byte estimates.
+- `Mesh::bounds` and `measure` give extents, counts, planar area and optional volume.
+  Open, inconsistently wound or ambiguously overlapping shells give no volume. Self-intersection is unchecked.
+- `Mesh::triangulate()` returns ordered `Triangle { indices, face }` records. Ear clipping uses the dominant projection.
+  Use simple planar faces. Warped quads are approximate and degenerate projections can fail.
+- `Mesh::face_normals()` and `vertex_normals()` give unit vectors in mesh order. Vertex normals weight by area
+  and ignore creases. Undefined normals are zero.
+- `Mesh::edge_topology()` indexes all face corners. `EdgeTopology::edges()` pairs sorted endpoints with
+  directed `EdgeUse { from, to, face }` records. `is_closed()` checks for two opposite uses per edge.
+  `boundary_loops()` follows single-use edges without repeating the first vertex and rejects ambiguous walks.
+  `connected_shells()` returns a dense edge-connected shell ID per face, in first-face order.
+- `MeshBuilder::default()`, `append(&mesh)` and `finish()` implement the same remapping as `join`.
+
+## One cold run
+
+This project measured a unit grid with 512 × 512 divisions (262,144 quads) on one Windows laptop.
+The debug `mw run` process peaked at 29.6 MiB and took 2.91 s including measurement and storage.
+Within that run, `--stats` recorded 178 ms for grid evaluation and publication. Compilation was excluded.

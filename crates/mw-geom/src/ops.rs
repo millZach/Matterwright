@@ -1,8 +1,9 @@
 use crate::{
     Mesh, Point,
-    measure::{cross, dot},
+    math::{cross, dot},
+    modify, primitives, sweep,
 };
-use mw_core::{Kind, Operation, Parameter, Params, Registry, Value};
+use mw_core::{Evaluate, Kind, Operation, Parameter, Params, Registry, Value};
 use std::sync::Arc;
 
 fn vector(name: &'static str, unit: &'static str, default: Point) -> Parameter {
@@ -14,12 +15,78 @@ fn vector(name: &'static str, unit: &'static str, default: Point) -> Parameter {
     }
 }
 
+fn number(name: &'static str, unit: &'static str, default: f64) -> Parameter {
+    Parameter {
+        name,
+        kind: Kind::Float,
+        unit,
+        default: Some(Value::Float(default)),
+    }
+}
+
+fn integer(name: &'static str, default: i64) -> Parameter {
+    Parameter {
+        name,
+        kind: Kind::Integer,
+        unit: "",
+        default: Some(Value::Integer(default)),
+    }
+}
+
+fn switch(name: &'static str, default: bool) -> Parameter {
+    Parameter {
+        name,
+        kind: Kind::Boolean,
+        unit: "",
+        default: Some(Value::Boolean(default)),
+    }
+}
+
+fn points(name: &'static str) -> Parameter {
+    Parameter {
+        name,
+        kind: Kind::Points,
+        unit: "scene",
+        default: None,
+    }
+}
+
+fn primitive(
+    name: &'static str,
+    description: &'static str,
+    params: Vec<Parameter>,
+    evaluate: Evaluate<Mesh>,
+) -> Operation<Mesh> {
+    Operation {
+        name,
+        description,
+        params,
+        evaluate,
+        version: 1,
+        inputs: &[],
+        repeat_last: false,
+        output: "mesh",
+    }
+}
+
+fn modifier(
+    name: &'static str,
+    description: &'static str,
+    params: Vec<Parameter>,
+    evaluate: Evaluate<Mesh>,
+) -> Operation<Mesh> {
+    Operation {
+        inputs: &["mesh"],
+        ..primitive(name, description, params, evaluate)
+    }
+}
+
 /// Add the geometry operations to the host's common registry.
 pub fn register(registry: &mut Registry<Mesh>) -> Result<(), String> {
     registry.register(Operation {
         name: "box",
         description: "Make a centered box with positive side lengths.",
-        version: 1,
+        version: 2,
         params: vec![vector("size", "scene", [1.; 3])],
         inputs: &[],
         repeat_last: false,
@@ -86,7 +153,128 @@ pub fn register(registry: &mut Registry<Mesh>) -> Result<(), String> {
         repeat_last: false,
         output: "mesh",
         evaluate: scale,
-    })
+    })?;
+    let segments = || integer("segments", 32);
+    let height = || number("height", "scene", 1.);
+    registry.register(primitive(
+        "cylinder",
+        "Center a cylinder, frustum or cone on Z.",
+        vec![
+            number("bottom_radius", "scene", 1.),
+            number("top_radius", "scene", 1.),
+            height(),
+            segments(),
+            switch("caps", true),
+        ],
+        primitives::cylinder,
+    ))?;
+    registry.register(primitive(
+        "sphere",
+        "Make a sphere with quad bands and triangular poles.",
+        vec![
+            number("radius", "scene", 1.),
+            segments(),
+            integer("rings", 16),
+        ],
+        primitives::sphere,
+    ))?;
+    registry.register(primitive(
+        "torus",
+        "Turn a circular section about Z.",
+        vec![
+            number("major_radius", "scene", 1.),
+            number("minor_radius", "scene", 0.25),
+            integer("major_segments", 32),
+            integer("minor_segments", 12),
+        ],
+        primitives::torus,
+    ))?;
+    registry.register(primitive(
+        "grid",
+        "Make a centered XY sheet facing +Z.",
+        vec![
+            number("width", "scene", 1.),
+            number("depth", "scene", 1.),
+            integer("x_divisions", 1),
+            integer("y_divisions", 1),
+        ],
+        primitives::grid,
+    ))?;
+    registry.register(primitive(
+        "extrude",
+        "Push a closed XY profile along +Z and cap both ends.",
+        vec![points("profile"), height()],
+        sweep::extrude,
+    ))?;
+    registry.register(primitive(
+        "revolve",
+        "Turn an XZ profile (x >= 0) about Z. Close the profile for end caps on partial turns.",
+        vec![
+            points("profile"),
+            switch("closed", false),
+            number("angle", "deg", 360.),
+            segments(),
+        ],
+        primitives::revolve,
+    ))?;
+    registry.register(primitive(
+        "sweep",
+        "Carry a closed XY profile along an open or closed XYZ path.",
+        vec![
+            points("profile"),
+            points("path"),
+            switch("closed", false),
+            number("end_scale", "", 1.),
+        ],
+        sweep::sweep,
+    ))?;
+    registry.register(Operation {
+        repeat_last: true,
+        ..modifier(
+            "join",
+            "Append meshes in order without welding or cutting.",
+            vec![],
+            modify::join,
+        )
+    })?;
+    registry.register(modifier(
+        "mirror",
+        "Reflect across an origin plane. Keeping the original welds the seam.",
+        vec![
+            vector("normal", "", [1., 0., 0.]),
+            switch("keep_original", false),
+        ],
+        modify::mirror,
+    ))?;
+    registry.register(modifier(
+        "repeat",
+        "Step copies by rotation and offset, counting the original.",
+        vec![
+            integer("count", 2),
+            vector("offset", "scene", [0.; 3]),
+            vector("axis", "", [0., 0., 1.]),
+            number("angle", "deg", 0.),
+        ],
+        modify::repeat,
+    ))?;
+    registry.register(modifier(
+        "weld",
+        "Merge vertices closer than the given distance and drop collapsed faces.",
+        vec![number("distance", "scene", 1e-6)],
+        modify::weld,
+    ))?;
+    registry.register(modifier(
+        "flip",
+        "Reverse every polygon's winding.",
+        vec![],
+        modify::flip,
+    ))?;
+    registry.register(modifier(
+        "triangulate",
+        "Split simple polygons into triangles with the same winding.",
+        vec![],
+        modify::triangulate,
+    ))
 }
 
 fn make_box(mut params: Params, _: &[Arc<Mesh>]) -> Result<Mesh, String> {
@@ -94,7 +282,7 @@ fn make_box(mut params: Params, _: &[Arc<Mesh>]) -> Result<Mesh, String> {
     if x <= 0. || y <= 0. || z <= 0. {
         return Err("size must have three positive lengths".into());
     }
-    Mesh::from_faces(
+    Mesh::new(
         vec![
             [-x, -y, -z],
             [x, -y, -z],
@@ -105,14 +293,16 @@ fn make_box(mut params: Params, _: &[Arc<Mesh>]) -> Result<Mesh, String> {
             [x, y, z],
             [-x, y, z],
         ],
-        &[
-            vec![0, 3, 2, 1],
-            vec![4, 5, 6, 7],
-            vec![0, 1, 5, 4],
-            vec![1, 2, 6, 5],
-            vec![2, 3, 7, 6],
-            vec![3, 0, 4, 7],
+        vec![
+            0, 3, 2, 1, 4, 5, 6, 7, 0, 1, 5, 4, 1, 2, 6, 5, 2, 3, 7, 6, 3, 0, 4, 7,
         ],
+        vec![0, 4, 8, 12, 16, 20, 24],
+        ["z_min", "z_max", "y_min", "x_max", "y_max", "x_min"]
+            .into_iter()
+            .enumerate()
+            .map(|(i, name)| (name.into(), vec![i as u32]))
+            .collect(),
+        vec![],
     )
 }
 
