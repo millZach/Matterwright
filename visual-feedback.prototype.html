@@ -1,0 +1,303 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Visual feedback · Matterwright design study</title>
+<style>
+*{box-sizing:border-box} :root{color-scheme:light;--bg:#f5f6f6;--paper:#fff;--ink:#172328;--muted:#526168;--rule:#d9e0e0;--brand:#116862;--wash:#e5f2ef;--diff:#078a7a;--shadow:rgba(24,50,47,.055)}
+body{margin:0;background:var(--sotto-background,var(--bg));color:var(--sotto-text,var(--ink));font:15px/1.5 var(--sotto-font, "Segoe UI", system-ui, sans-serif);-webkit-font-smoothing:antialiased}
+main{max-width:1030px;margin:0 auto;padding:clamp(18px,3.8vw,48px) clamp(14px,3vw,36px) 24px}
+h1,h2,p,figure,dl,dd{margin:0} header{margin:0 0 20px}.eyebrow{font-size:11px;letter-spacing:.14em;font-weight:700;text-transform:uppercase;color:var(--sotto-muted,var(--muted));margin-bottom:8px}
+h1{font-size:clamp(25px,3.1vw,34px);line-height:1.17;font-weight:640;letter-spacing:-.035em}header p, .sub{color:var(--sotto-muted,var(--muted));max-width:77ch;margin-top:8px}header p{font-size:15px}
+button,input{font:inherit}button{border:1px solid transparent;color:inherit;cursor:pointer;white-space:nowrap;font-weight:600;line-height:1.25;touch-action:manipulation}button:focus-visible,input:focus-visible{outline:3px solid #35aaa1;outline-offset:3px}
+nav{display:flex;align-items:center;gap:8px;margin:0 0 14px}nav button{font-size:14px;border-radius:8px;padding:9px 16px;color:var(--sotto-muted,var(--muted));background:transparent}nav button:hover,.reset:hover{background:var(--sotto-group-fill,#e7ecec)}nav button[aria-pressed=true]{color:var(--sotto-text,var(--brand));background:var(--sotto-note-fill,var(--wash));border-color:var(--sotto-border,#b5d7d2)}
+.sheet{background:var(--sotto-surface,var(--paper));border:1px solid var(--sotto-border,var(--rule));border-radius:16px;overflow:hidden;box-shadow:0 4px 18px var(--shadow)}
+.views{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));border-bottom:1px solid var(--sotto-border,var(--rule));background:linear-gradient(165deg,#fdfefe,#e7ebec)}
+figure{position:relative;isolation:isolate}figure+figure{border-left:1px solid #d8dfdf}figcaption{position:absolute;z-index:1;top:13px;left:16px;color:#3c5057;font-size:13px;font-weight:600}canvas{display:block;width:100%;height:auto;aspect-ratio:1;margin:15px 0 -4px}#legend{position:absolute;bottom:7px;left:0;right:0;text-align:center;font-size:11px;color:#37535b;line-height:1.2;display:flex;align-items:center;justify-content:center;gap:6px;font-weight:540}#legend::before{content:"";width:10px;height:10px;border-radius:2px;display:block;background:var(--diff)}#legend[hidden]{display:none}#legend[data-kind=extra]::before{background:repeating-linear-gradient(135deg,#274c56 0 2px,#b2ccc9 2px 4px)}#legend[data-kind=ghost]::before{border-radius:50%;background:none;border:1px dashed #678083}
+#report{padding:20px 24px 18px}.headline{display:flex;gap:10px;align-items:baseline;flex-wrap:wrap}h2{font-size:clamp(18px,2.1vw,22px);line-height:1.3;letter-spacing:-.025em;font-weight:640}.sub{font-size:14px;margin-top:5px;max-width:none}.metrics{margin-top:17px;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:13px}
+.metric{border-left:2px solid var(--sotto-line,var(--rule));padding-left:12px}.metric b{font-size:17px;font-weight:600;font-variant-numeric:tabular-nums;display:block;line-height:1.4}.metric span{color:var(--sotto-muted,var(--muted));font-size:12px;display:block;margin-bottom:3px}
+.controls{display:flex;align-items:center;column-gap:22px;row-gap:12px;flex-wrap:wrap;padding:16px 24px;border-top:1px solid var(--sotto-border,var(--rule));background:var(--sotto-background,#f9faf9)}.range{display:flex;flex:1 1 300px;align-items:center;gap:14px;min-width:0}.range input{flex:1;min-width:60px;width:110px;margin:0;accent-color:var(--sotto-accent,var(--brand));cursor:pointer}label,output{font-size:13px;font-weight:600}output{font-variant-numeric:tabular-nums;min-width:52px;text-align:right}.actions{display:flex;align-items:center;gap:9px}.reset,.accept{font-size:14px;border-radius:8px;padding:11px 15px}.reset{background:transparent}.accept{background:var(--brand);color:white}.accept:hover{background:#0d5551}
+footer{font-size:12px;line-height:1.55;color:var(--sotto-muted,var(--muted));margin:13px 2px 0}footer span{font-weight:600}
+@media(max-width:740px){main{padding-top:18px}header{margin-bottom:12px}nav{gap:4px}nav button{font-size:13px;padding:8px 11px}figcaption{left:9px;top:8px;font-size:12px}canvas{margin:17px 0 4px}#report{padding:16px}.controls{padding:14px 16px;gap:12px}.range{flex:1 1 245px;gap:9px}.actions{margin-left:auto}.metrics{margin-top:13px;gap:8px}.metric{padding-left:8px}.metric b{font-size:15px}#legend{font-size:10px;bottom:7px}.eyebrow{margin-bottom:6px}header p{font-size:14px}}
+@media(max-width:510px){main{padding:16px 12px}h1{font-size:24px}nav{justify-content:space-between}nav button{padding:8px 7px;font-size:12px;flex-grow:1}figcaption{top:7px;left:0;width:100%;text-align:center;font-size:11px}canvas{margin:24px 0 15px}#legend{font-size:9px;bottom:6px;gap:3px}#legend::before{width:7px;height:7px}#report{padding:13px 12px}.sub{font-size:13px}.metric span{font-size:11px;line-height:1.3}.metric b{font-size:14px}.metric{padding-left:6px}.controls{padding:14px 12px;gap:12px}.range{flex-basis:100%}.actions{width:100%}.accept{flex:1}.sheet{border-radius:12px}.reset,.accept{font-size:13px}footer{font-size:11px}}
+.sliders{flex:1 1 420px;min-width:0;display:flex;gap:22px}.range{min-width:0;display:grid;grid-template-columns:auto 1fr;gap:4px 5px;flex:1}.range input{grid-column:1/3;width:100%;min-width:0}.range output{font-size:12px;color:var(--sotto-muted,var(--muted));min-width:0}.range label{white-space:nowrap}.controls{column-gap:24px;padding:14px 24px}.actions{margin-left:auto}.metric b{font-size:16px}.sub{line-height:1.4}footer{max-width:105ch}#report{padding:16px 24px 17px}.metrics{margin-top:13px}
+@media(max-width:780px){.controls{padding:14px 16px}.sliders{gap:17px}#report{padding:15px 16px}.sliders{flex-basis:100%}nav{gap:2px;justify-content:space-between}nav button{padding:8px 10px}#legend{bottom:4px}.actions{width:100%}.accept{flex:1}}
+@media(max-width:550px){nav{display:grid;grid-template-columns:1fr 1fr;gap:4px}nav button{padding:7px 4px}.sliders{gap:11px}.range label,.range output{font-size:11px}.range label{white-space:normal}.metric b{font-size:14px}.metric span{font-size:11px}.controls{padding:13px}#report{padding:13px}#legend{font-size:10px}.range{display:flex;flex-direction:column;align-items:flex-start;gap:3px}.range input{width:100%;flex:auto}.range output{align-self:flex-start}.range label{font-size:12px}footer{font-size:11px}}
+</style></head><body>
+<main>
+<header><div class="eyebrow">Matterwright &nbsp; / &nbsp; Design study</div>
+<h1>What can the agent see?</h1>
+<p>Can an agent spot a narrow lamp shade when the camera also moves? Try mixed errors, then change the arm bend or remove the reference.</p></header>
+<nav aria-label="Inspection scenarios"><button aria-pressed="true">Known view</button><button aria-pressed="false">Mixed errors</button><button aria-pressed="false">Photo only</button><button aria-pressed="false">No reference</button></nav>
+<div class="sheet">
+<div class="views">
+<figure><figcaption id="cap0">Reference</figcaption><canvas width="512" height="512" id="v0" role="img" aria-labelledby="cap0"></canvas></figure>
+<figure><figcaption id="cap1">Model</figcaption><canvas width="512" height="512" id="v1" role="img" aria-labelledby="cap1"></canvas></figure>
+<figure><figcaption id="cap2">Overlay</figcaption><canvas width="512" height="512" id="v2" role="img" aria-labelledby="cap2"></canvas><div id="legend"></div></figure>
+</div>
+<section id="report" aria-live="polite" aria-atomic="true"><h2 id="result"></h2><p class="sub" id="advice"></p><div id="metrics" class="metrics"></div></section>
+<div class="controls">
+<div class="sliders" id="sliders"></div>
+<div class="actions"><button class="reset" id="reset">Reset</button><button id="fix" class="accept">Match rim width</button></div>
+</div></div>
+<footer><span>Illustrative prototype.</span> All four cases use a synthetic 3D lamp. Known views share scale and orientation. The overlay uses the base and shoulder to align the views, then checks the elbow and socket. The photo example withholds camera data. No real photographs or Blender jobs are involved.</footer>
+</main>
+<script>
+// A self-contained model of the inspection states. No browser state is read here.
+const Study = (()=>{
+const choices=[
+ {kind:'known',rim:68,shift:0,tilt:0},
+ {kind:'known',rim:68,shift:40,tilt:0},
+ {kind:'unknown',rim:82,shift:0,tilt:0},
+ {kind:'none',rim:100,shift:0,tilt:0,offset:56,gap:6}
+];
+const ranges={
+ rim:['Rim scale',55,130,'%'],shift:['Framing',0,55,' px'],tilt:['Arm bend',0,15,'°'],offset:['Anchor offset',0,72,' mm'],gap:['Face setback',0,20,' mm']
+};
+const controls={known:['rim','shift','tilt'],unknown:['rim','tilt'],none:['offset','gap']};
+const initial=i=>({i,...choices[i]});
+function step(s,action,v){
+ if(action==='select')return initial(v);
+ if(action==='reset')return initial(s.i);
+ if(action==='next')return initial((s.i+1)%choices.length);
+ if(ranges[action]){
+  const [,lo,hi]=ranges[action];
+  return {...s,[action]:Math.min(hi,Math.max(lo,Math.round(v)))};
+ }
+ return s;
+}
+const add=(a,b)=>[a[0]+b[0],a[1]+b[1],a[2]+b[2]],mul=(a,s)=>[a[0]*s,a[1]*s,a[2]*s],sub=(a,b)=>add(a,mul(b,-1));
+const dot=(a,b)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2],cross=(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]];
+const length=v=>Math.hypot(...v),unit=v=>mul(v,1/(length(v)||1));
+const N=512,rad=Math.PI/180;
+const clay=[109,124,130],lacquer=[44,65,74],joint=[48,61,66],chrome=[168,177,177],silver=[133,148,151],rubber=[35,39,42],lining=[207,202,181];
+const Y=[0,1,0],Z=[0,0,1];
+function construct(width=1,offset=0,tilt=0,gap=0){
+ const parts=[];
+ function lathe(origin,axis,profile,color,segments=30){parts.push({origin,axis:unit(axis),profile,color,segments})}
+ function rod(a,b,r,c,seg=20){let v=sub(b,a),n=length(v);lathe(a,v,[[0,0],[0,r],[n,r],[n,0]],c,seg)}
+ function along(o,d,p){return add(o,mul(d,p))}
+ const A=[-31,0,49],B=[-131,0,213],D=add(B,[0,offset,0]),U=add(D,[0,gap,0]),C=add(U,[195*Math.cos(tilt*rad)+113*Math.sin(tilt*rad),0,113*Math.cos(tilt*rad)-195*Math.sin(tilt*rad)]),O=[-31,0,0];
+ lathe(O,Z,[[0,0],[0,72],[2.5,74],[5,74],[5,0]],rubber,64);
+ lathe(O,Z,[[3,0],[3,78],[5,81],[9,81],[12,79],[15,74],[17,63],[19,26],[19,0]],lacquer,72);
+ lathe(O,Z,[[18,0],[18,26],[19,26],[21,24],[21,15],[29,15],[30,14],[30,0]],joint,48);
+ rod([-31,0,30],A,10,chrome,36);
+ rod([17,0,16],[17,0,20],6,joint);
+ rod([17,0,20],[17,0,23],4,chrome);
+ function axle(p,r,span,cap=0){
+  lathe(p,Y,[[-span,0],[-span,r*.90],[-span+1,r],[span-1,r],[span,r*.90],[span,0]],joint,42);
+  for(const sign of cap?[cap]:[-1,1]){
+   let v=mul(Y,sign);
+   lathe(along(p,v,span),v,[[0,0],[0,r*.75],[1,r*.75],[2.6,r*.63],[2.6,0]],silver,32);
+   lathe(along(p,v,span+2.6),v,[[0,0],[0,r*.44],[.9,r*.41],[.9,0]],lacquer,28);
+   rod(along(p,v,span+3.5),along(p,v,span+4),r*.18,chrome,6);
+  }
+ }
+ function linkage(p,q,space){
+  const d=unit(sub(q,p)),normal=unit(cross(d,Y)),len=length(sub(q,p));
+  const pt=(t,h,u=0)=>add(add(along(p,d,t),mul(normal,h)),mul(Y,u));
+  for(const h of [-space,space]){
+   rod(pt(4,h),pt(len-4,h),4.1,lacquer);
+   rod(pt(14,h),pt(21,h),4.8,silver);
+   rod(pt(len-21,h),pt(len-14,h),4.8,silver);
+  }
+  for(const t of [11,len-11])rod(pt(t,-space),pt(t,space),4.7,joint);
+  const end=len*.46;
+  rod(pt(end,-space),pt(end,space),3.5,silver);
+  let last=pt(21,0);
+  for(let k=0;k<=130;k++){
+   let angle=k*Math.PI*2/9;
+   let next=pt(22+(end-22)*k/130,4.8*Math.cos(angle),4.8*Math.sin(angle));
+   rod(last,next,1.05,silver,6);last=next;
+  }
+ }
+ linkage(A,B,10);linkage(U,C,10);
+ axle(A,16,15);axle(C,13,13);
+ // Two coaxial barrels have opposing planar end faces. Record the surfaces actually drawn.
+ const lowerIndex=parts.length;axle(add(B,[0,-7,0]),17,7,-1);
+ const upperIndex=parts.length;axle(add(U,[0,7,0]),12,7,1);
+ const barrels=[parts[lowerIndex],parts[upperIndex]];
+ const jointView={parts:parts.slice()},barrelView={parts:parts.slice(lowerIndex)};
+ const head=unit([.51,0,-.86]),v=unit(cross(head,Y)),rim=65*width;
+ lathe(C,head,[[9,0],[9,9],[22,9],[22,15],[25,16],[45,16],[45,0]],joint,40);
+ lathe(C,head,[[27,16],[27,17],[31,17],[31,16]],chrome,42);
+ lathe(C,head,[[36,0],[36,20],[38,24],[44,26],[55,26],[59,27],[69,26+(.18*(rim-26))],[119,rim-3],[123,rim],[127,rim],[128,rim-2],[128,rim-4]],lacquer,72);
+ lathe(C,head,[[128,rim-4],[121,rim-6],[59,23],[59,0]],lining,64);
+ lathe(C,head,[[124,rim+.15],[125.5,rim+.15]],silver,70);
+ const mid=along(C,head,125);
+ return {parts,jointView,barrelView,barrels,A,B,D,C,marks:[O,A,B,C],rim:[add(mid,mul(v,rim)),add(mid,mul(v,-rim))]};
+}
+function camera(az=0,el=8,span=435,target=[19,0,169],drift=0){
+ const a=az*rad,e=el*rad,right=[Math.cos(a),Math.sin(a),0],toEye=[Math.sin(a)*Math.cos(e),-Math.cos(a)*Math.cos(e),Math.sin(e)],up=cross(toEye,right);
+ const project=p=>{const w=sub(p,target);return [N/2+dot(w,right)*N/span+0.8*drift,N/2-dot(w,up)*N/span-0.6*drift,dot(w,toEye)]};
+ return {right,toEye,up,project,span,el}
+}
+function raster(model,cam){
+ const z=new Float32Array(N*N);z.fill(-Infinity);
+ const pix=new Uint8ClampedArray(N*N*4),mask=new Uint8Array(N*N);
+ const key=unit(add(add(mul(cam.up,.92),mul(cam.toEye,.6)),mul(cam.right,-.77)));
+ const refl=unit(add(key,cam.toEye)),edge=unit(add(add(mul(cam.up,.42),mul(cam.toEye,-.68)),mul(cam.right,.92)));
+ function vertex(point,normal,color){
+  let diffuse=.56+.54*Math.max(0,dot(key,normal))+.12*dot(cam.up,normal);
+  let spec=(color===chrome||color===silver)?92:43;
+  let s=spec*Math.pow(Math.max(0,dot(refl,normal)),22)+66*Math.pow(Math.max(0,dot(edge,normal)),5)+12*Math.pow(1-Math.abs(dot(cam.toEye,normal)),3);
+  let p=cam.project(point);p.push(color[0]*diffuse+s,color[1]*diffuse+s,color[2]*diffuse+s);return p;
+ }
+ function triangle(a,b,c){
+  const x0=Math.max(0,Math.ceil(Math.min(a[0],b[0],c[0]))),x1=Math.min(N-1,Math.floor(Math.max(a[0],b[0],c[0])));
+  const y0=Math.max(0,Math.ceil(Math.min(a[1],b[1],c[1]))),y1=Math.min(N-1,Math.floor(Math.max(a[1],b[1],c[1])));
+  if(x0>x1||y0>y1)return;
+  const ux=b[0]-a[0],uy=b[1]-a[1],vx=c[0]-a[0],vy=c[1]-a[1],d=ux*vy-vx*uy;
+  if(Math.abs(d)<1e-8)return;
+  const inv=1/d;
+  for(let y=y0;y<=y1;y++)for(let x=x0;x<=x1;x++){
+   const p=((x-a[0])*vy-(y-a[1])*vx)*inv,q=(ux*(y-a[1])-uy*(x-a[0]))*inv;
+   if(p<-.00001||q<-.00001||p+q>1.00001)continue;
+   const w=1-p-q,j=y*N+x,h=a[2]*w+b[2]*p+c[2]*q;
+   if(h<z[j])continue;
+   z[j]=h;mask[j]=1;
+   const k=j*4;pix[k]=a[3]*w+b[3]*p+c[3]*q;pix[k+1]=a[4]*w+b[4]*p+c[4]*q;pix[k+2]=a[5]*w+b[5]*p+c[5]*q;pix[k+3]=255;
+  }
+ }
+ for(const {origin,axis,profile,color,segments} of model.parts){
+  const u=unit(cross(axis,Math.abs(axis[2])<.95?Z:Y)),v=cross(axis,u);
+  const ring=Array.from({length:segments},(_,j)=>{const a=j*2*Math.PI/segments;return add(mul(u,Math.cos(a)),mul(v,Math.sin(a)))});
+  for(let i=1;i<profile.length;i++){
+   const [t0,r0]=profile[i-1],[t1,r1]=profile[i];
+   const a=add(origin,mul(axis,t0)),b=add(origin,mul(axis,t1));
+   const dl=t1-t0,dr=r1-r0;
+   let first,last;
+   for(let j=0;j<=segments;j++){
+    const radial=ring[j%segments],normal=unit(add(mul(radial,dl),mul(axis,-dr)));
+    const va=vertex(add(a,mul(radial,r0)),normal,color),vb=vertex(add(b,mul(radial,r1)),normal,color);
+    if(j){triangle(first,last,va);triangle(last,vb,va)}
+    first=va;last=vb;
+   }
+  }
+ }
+ return {pix,mask,base:cam.project([-31,0,0]),scale:N/cam.span,el:cam.el};
+}
+function diff(ref,obj,aligned){
+ const pix=new Uint8ClampedArray(N*N*4);
+ let intersection=0,union=0;
+ for(let i=0;i<ref.mask.length;i++){
+  const a=ref.mask[i],b=obj.mask[i];
+  if(!(a||b))continue;
+  union++;const k=i*4;
+  if(a&&b){intersection++;pix[k]=145;pix[k+1]=159;pix[k+2]=165;pix[k+3]=220}
+  else if(!aligned){
+   const c=b?[72,93,102,230]:[146,166,171,154];
+   pix[k]=c[0];pix[k+1]=c[1];pix[k+2]=c[2];pix[k+3]=c[3]
+  }else if(a){pix[k]=7;pix[k+1]=138;pix[k+2]=122;pix[k+3]=255}
+  else{let line=(Math.floor(i/N)+i%N)%12<6;pix[k]=line?39:174;pix[k+1]=line?76:207;pix[k+2]=line?86:202;pix[k+3]=255}
+ }
+ return {pix,overlap:aligned?intersection/union:null};
+}
+const length2=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1]);
+const projected=(model,cam)=>({points:model.marks.map(p=>cam.project(p).slice(0,2)),rim:model.rim.map(p=>cam.project(p).slice(0,2))});
+// Inspect only 2D observations. This narrow example knows orientation and scale.
+// Estimate a common offset from the base and shoulder, then check two unused points.
+function compareMarks(goal,observed){
+ const d=goal.points.map((p,j)=>[p[0]-observed.points[j][0],p[1]-observed.points[j][1]]);
+ const x=(d[0][0]+d[1][0])/2, y=(d[0][1]+d[1][1])/2;
+ const errors=d.map(p=>length2(p,[x,y])),residual=Math.max(...errors.slice(2));
+ const names=['base','shoulder','elbow','socket'];
+ const point=names[errors.indexOf(residual,2)];
+ const aligned=residual<=2 && Math.max(...errors.slice(0,2))<=2;
+ const width=aligned?Math.round(100*length2(...observed.rim)/length2(...goal.rim)):null;
+ return {x,y,residual,point,aligned,width,shift:Math.hypot(x,y)};
+}
+// Valid only for this lamp's coaxial, parallel barrel ends. It is independent of anchor offsets.
+function faceGap(barrels){
+ const extents=barrels.map(p=>p.profile.map(([t])=>p.origin[1]+p.axis[1]*t));
+ return Math.max(0,Math.min(...extents[1])-Math.max(...extents[0]));
+}
+function inspections(){
+ const goal=construct(),fixed=camera(),ref=raster(goal,fixed),marks=projected(goal,fixed);
+ const unknownPhoto=raster(goal,camera(29,17,441,[10,0,168]));
+ return s=>{
+  const model=construct(s.rim/100,s.offset||0,s.tilt,s.gap||0);
+  if(s.kind==='none'){
+   const a=camera(0,0),b=camera(-53,13,450,[0,11,171]);
+   const anchor=length(sub(model.D,model.B)),face=length2(a.project(model.B),a.project(model.D)),clearance=faceGap(model.barrels);
+   const loose=anchor>.01,open=clearance>.01;
+   const zoom=loose?camera(69,12,174,add(model.B,[0,33,0])):camera(90,0,82,add(model.B,[0,clearance/2,0]));
+   const points=loose?[model.B,model.D]:[model.B,add(model.B,[0,clearance,0])];
+   return {views:[raster(model,a),raster(model,b),raster(loose?model.jointView:model.barrelView,zoom)],captions:['Front','Three-quarter',loose?'Elbow pins':'Contact faces'],pin:points.map(zoom.project),
+   result:loose?'The elbow looks connected from the front.':open?'The anchors meet, but the parts still have a gap.':'The elbow anchors and contact faces meet.',
+   advice:loose?'A second angle shows a depth offset. Align the anchors, then check the flat ends of the two hinge barrels.':open?'The pin centers align in the rig. Bring the upper barrel face into contact without moving the anchor.':'This joint passes both checks. No reference was supplied, so likeness remains unverified.',
+   metrics:[['Anchor distance',Math.round(anchor)+' mm'],['Face gap',Math.round(clearance)+' mm'],['Front offset',Math.round(face)+' px']],
+   fix:loose?['Seat the elbow','offset',0]:open?['Close face gap','gap',0]:['Back to start','next']};
+  }
+  if(s.kind==='unknown'){
+   return {views:[unknownPhoto,raster(model,fixed),raster(model,camera(-52,12,440,[4,0,169]))],captions:['Photo example','Front','Three-quarter'],
+   result:'The photo has no verified camera or pose.',
+   advice:'Compare the shade, arm and base by eye. Perspective can change their apparent sizes. Keep the model editable and request a known view only if a precise match is needed.',
+   metrics:[['Camera','Unknown'],['Pose','Unverified'],['Shape score','Withheld']],fix:['Try no reference','next']};
+  }
+  const cam=camera(0,8,435,[19,0,169],s.shift);
+  const raw=raster(model,cam);
+  const m=compareMarks(marks,projected(model,cam));
+  const corrected={...cam,project:p=>{const q=cam.project(p);return [q[0]+m.x,q[1]+m.y,q[2]]}};
+  const aligned=m.shift>.01?raster(model,corrected):raw;
+  const overlay=diff(ref,aligned,m.aligned),w=m.width;
+  const framing=m.shift>.01, ok=m.aligned&&w===100;
+  const restored=framing?'The overlay corrects the framing. ':'';
+  const pct=m.aligned?(overlay.overlap*100).toFixed(1)+'%':'';
+  return {views:[ref,raw,overlay],captions:['Reference',framing?'Raw model':'Model',m.aligned?(framing?'After alignment':'Difference'):'Pose overlay'],
+   legend:!m.aligned?'Check pose':w<100?'Missing area':w>100?'Excess area':'',legendKind:!m.aligned?'ghost':w>100?'extra':'missing',
+   result:!m.aligned?'The '+m.point+' is still out of place.':ok?(framing?'Only the framing differs.':'The outline matches from this angle.'):'The shade opening looks '+Math.abs(100-w)+'% too '+(w<100?'narrow.':'wide.'),
+   advice:!m.aligned?'Check the pose or the marked points first. The '+Math.round(m.residual)+' px error exceeds the 2 px limit in this example.':ok?restored+'The rim and mount align. Another view is needed to check depth.':restored+(w<100?'Widen':'Narrow')+' the rim and keep the socket fixed. The overall '+pct+' silhouette overlap hides this local error.',
+   metrics:[['Rim vs. target',m.aligned?w+'%':'Withheld'],['Framing shift',Math.round(m.shift)+' px'],['Landmark error',Math.round(m.residual)+' px']],
+   fix:!m.aligned?['Match arm pose','tilt',0]:!ok?['Match rim width','rim',Math.round(s.rim*100/w)]:['Next case →','next']};
+ }
+}
+return {N,step,initial,choices,inspections,controls,ranges};
+})();
+</script>
+<script>
+const byId=s=>document.getElementById(s);
+const inspect=Study.inspections(),N=Study.N;
+const tabs=Array.from(document.querySelectorAll('nav button'));
+let state=Study.initial(0),frame=0;
+function show(canvas,view,pins){
+ const ctx=canvas.getContext('2d');ctx.putImageData(new ImageData(view.pix,N,N),0,0);
+ if(view.base){
+  const [x,y]=view.base;
+  ctx.save();ctx.globalCompositeOperation='destination-over';
+  ctx.translate(x,y-1);ctx.scale(112*view.scale,(view.el>0?23:9)*view.scale);
+  const g=ctx.createRadialGradient(0,0,0,0,0,1);
+  g.addColorStop(0,'rgba(24,43,48,.22)');g.addColorStop(.68,'rgba(24,43,48,.115)');g.addColorStop(1,'rgba(24,43,48,0)');
+  ctx.fillStyle=g;ctx.fillRect(-1,-1,2,2);ctx.restore();
+ }
+ if(pins){
+  const [a,b]=pins;
+  ctx.save();ctx.lineWidth=4;ctx.strokeStyle='white';ctx.fillStyle='#087669';
+  for(const p of pins){ctx.beginPath();ctx.arc(p[0],p[1],9,0,Math.PI*2);ctx.fill();ctx.stroke()}
+  if(Math.abs(a[0]-b[0])>.5){ctx.strokeStyle='#087669';ctx.setLineDash([8,6]);ctx.beginPath();ctx.moveTo(a[0],a[1]);ctx.lineTo(b[0],b[1]);ctx.stroke()}
+  ctx.restore()
+ }
+}
+let activeFix=null,activeScenario=-1;
+function render(){
+ const i=state.i,r=inspect(state);
+ tabs.forEach((tab,j)=>tab.setAttribute('aria-pressed',String(i===j)));
+ r.views.forEach((v,j)=>{byId('cap'+j).textContent=r.captions[j];show(byId('v'+j),v,j===2?r.pin:null)});
+ byId('result').textContent=r.result;byId('advice').textContent=r.advice;
+ byId('metrics').innerHTML=r.metrics.map(([key,val])=>'<div class="metric"><span>'+key+'</span><b>'+val+'</b></div>').join('');
+ const l=byId('legend');l.hidden=!r.legend;l.textContent=r.legend||'';l.dataset.kind=r.legendKind||'';
+ const fields=Study.controls[state.kind];
+ if(activeScenario!==i){
+  byId('sliders').innerHTML=fields.map(k=>{
+   const [label,min,max]=Study.ranges[k];
+   return '<div class="range"><label for="'+k+'">'+label+'</label><output id="'+k+'Val" for="'+k+'"></output><input id="'+k+'" type="range" min="'+min+'" max="'+max+'" step="1"></div>';
+  }).join('');
+  activeScenario=i;
+  fields.forEach(k=>byId(k).oninput=e=>dispatch(k,+e.target.value));
+ }
+ fields.forEach(k=>{const suffix=Study.ranges[k][3];byId(k).value=state[k];byId(k).setAttribute('aria-valuetext',state[k]+suffix);byId(k+'Val').textContent=state[k]+suffix});
+ activeFix=r.fix;byId('fix').textContent=r.fix[0];
+}
+function dispatch(type,v){state=Study.step(state,type,v);if(frame)cancelAnimationFrame(frame);frame=requestAnimationFrame(()=>{frame=0;render()})}
+tabs.forEach((tab,j)=>tab.onclick=()=>dispatch('select',j));
+byId('fix').onclick=()=>dispatch(activeFix[1],activeFix[2]);byId('reset').onclick=()=>dispatch('reset');
+render();
+</script></body></html>
