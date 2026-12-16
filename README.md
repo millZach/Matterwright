@@ -40,7 +40,7 @@ The example uses synthetic geometry and known landmarks. It illustrates a feedba
 
 Give the same inspection tool three unfamiliar inputs. Start with a measured assembly, a deforming organic shape and an invention described only in words. Revise each, reopen the saved scenes and check both the intended change and the features that should have stayed fixed.
 
-See the [evaluation plan](docs/plan.md#how-to-avoid-designing-for-a-single-example) for the controls, independent briefs and repeat trials.
+The broader evaluation will repeat at least nine tasks across those three groups. At least six briefs will stay hidden from the developers until the interface is fixed. See [How to avoid designing for a single example](docs/plan.md#how-to-avoid-designing-for-a-single-example) for the full evaluation plan.
 
 ## License
 
