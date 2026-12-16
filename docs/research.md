@@ -12,7 +12,7 @@ This project checked licenses and activity through the GitHub API on 16 December
 
 | Need | Library | License | Note |
 | --- | --- | --- | --- |
-| Final renders and lighting | [Cycles](https://github.com/blender/cycles) with [Open Image Denoise](https://github.com/RenderKit/oidn) | Apache-2.0 | Blender’s renderer can run as a standalone program. |
+| Final renders and lighting | [Cycles](https://github.com/blender/cycles) with [Open Image Denoise](https://github.com/RenderKit/oidn) | Apache-2.0 | Cycles builds as a standalone program without Blender. |
 | Ray queries for inspection | [Embree](https://github.com/RenderKit/embree) | Apache-2.0 | |
 | Cuts, joins, hulls | [Manifold](https://github.com/elalish/manifold) | Apache-2.0 | The Rust bindings in [manifold-csg](https://docs.rs/crate/manifold-csg/latest) use Apache-2.0 or MIT. |
 | Smooth subdivision | [OpenSubdiv](https://github.com/PixarAnimationStudios/OpenSubdiv) | Apache-style, per project | Pixar’s modified Apache 2.0 terms, renamed the Tomorrow Open Source Technology License. |
@@ -51,9 +51,9 @@ Keeping only the edited object at full detail reduced Blender’s RAM use by 29%
 
 A path tracer keeps its own copy of the scene, so memory use rises again during rendering. Running Cycles in a short-lived process lets the operating system reclaim that memory when the process exits.
 
-**Proposed targets (our estimates).** Matterwright has yet to demonstrate these on equivalent workloads.
+**Proposed targets.** We have yet to measure these capabilities.
 
-- Under 50 MiB of idle engine RAM.
+- Under 50 MiB of idle engine RAM. With no helpers running, this is the core’s RAM alone.
 - At least 50% less RAM than headless Blender on equivalent modeling workloads.
 - Routine geometry revisions under 100 ms.
 - Equivalent geometric accuracy.
