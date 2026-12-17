@@ -40,7 +40,7 @@ def expect(checks, name, value, field="target"):
         raise ValueError(f"{name} {field}: recorded {actual}, calculated {value}")
 
 
-def bounds(checks, name, low, high):
+def expect_extent_pair(checks, name, low, high):
     expect(checks, name + " min", low)
     expect(checks, name + " max", high)
 
@@ -63,8 +63,8 @@ for pair in tasks.values():
 for checks, diameter in zip(tasks["measured-locator"], (16, 15.6)):
     bore, pin = 16.2 / 2, diameter / 2
     for axis, length in zip("xyz", (60, 40, 12)):
-        bounds(checks, "guide " + axis, -length / 2, length / 2)
-    bounds(checks, "pin z", -20 / 2, 20 / 2)
+        expect_extent_pair(checks, "guide " + axis, -length / 2, length / 2)
+    expect_extent_pair(checks, "pin z", -20 / 2, 20 / 2)
     expect(checks, "through hole", 1)
     for label, radius, select in (("bore", bore, "inner"), ("pin", pin, "outer")):
         name = label + " roundness and position"
@@ -78,8 +78,8 @@ for checks, diameter in zip(tasks["measured-locator"], (16, 15.6)):
 
 for checks, last in zip(tasks["measured-choir-steps"], (45, 55)):
     levels = (15, 30, last)
-    bounds(checks, "x", -240 / 2, 240 / 2)
-    bounds(checks, "y", 0, 40 * len(levels))
+    expect_extent_pair(checks, "x", -240 / 2, 240 / 2)
+    expect_extent_pair(checks, "y", 0, 40 * len(levels))
     expect(checks, "z min", 0)
     for i, row in enumerate(("front", "middle", "rear")):
         expect(checks, row + " level", levels[i])
@@ -117,7 +117,7 @@ x0, y0, _ = base[0]
 x1, y1, _ = base[-1]
 for checks, middle in zip(tasks["measured-code-stamp"], (4, 12)):
     for axis, coords in zip("xyz", zip(*points)):
-        bounds(checks, "stock " + axis, min(coords), max(coords))
+        expect_extent_pair(checks, "stock " + axis, min(coords), max(coords))
     expect(checks, "blank volume", area * 6)
     expect(checks, "clipped edge", x0 + (-9 - y0) * (x1 - x0) / (y1 - y0))
     expect(checks, "pad seats", 6)
@@ -126,14 +126,14 @@ for checks, middle in zip(tasks["measured-code-stamp"], (4, 12)):
     expect(checks, "flush contact", 6 - max(p[2] for p in points))
     lengths = (4, middle, 4)
     for label, x, length in zip(("left", "middle", "right"), (-10, 0, 10), lengths):
-        bounds(checks, label + " x", x - 4 / 2, x + 4 / 2)
-        bounds(checks, label + " y", -length / 2, length / 2)
+        expect_extent_pair(checks, label + " x", x - 4 / 2, x + 4 / 2)
+        expect_extent_pair(checks, label + " y", -length / 2, length / 2)
     expect(checks, "pad stock", sum(lengths) * 4 * 2)
 
 for checks, width in zip(tasks["organic-manatee"], (14, 20)):
     expect(checks, "nose", 0)
     expect(checks, "overall length", 60)
-    bounds(checks, "paddle", -width / 2, width / 2)
+    expect_extent_pair(checks, "paddle", -width / 2, width / 2)
     expect(checks, "paddle width", width)
 
 broad = tasks["organic-manatee"][1]
