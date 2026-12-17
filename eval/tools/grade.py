@@ -22,6 +22,7 @@ from sections import occupied, radial, section
 
 VERSION = "1.0"
 COMMON = ("name", "kind", "parts", "units", "required")
+PER_METER = {"mm": 1000, "cm": 100}
 FIELDS = {
     "extent": ({"axis", "stat"}, {"region", "against"}),
     "shells": (set(), set()),
@@ -131,9 +132,9 @@ def accepted(c, parts=None, scale=None):
         t, e = c["target"], c["tolerance"]
         return (t-e, t+e), (t-e, t+e)
     a, b = c["min"], c["max"]
-    if parts is None or c["units"] not in ("mm", "cm"):
+    if parts is None or c["units"] not in PER_METER:
         return (a, b), (a, b)
-    factor = 1000 if c["units"] == "mm" else 100
+    factor = PER_METER[c["units"]]
     peak = max(max(p.stored_peak * factor for p in parts),
                max(abs(x)*scale for part in parts for p in part.box for x in p))
     # For cross-file checks the listed parts belong to the phase being judged.
@@ -218,7 +219,7 @@ def measure(c, parts, current, first, factor, limits):
         if c.get("against") == "initial":
             val = abs(val - extent(c, original, Q(factor, first.grid)))
     elif kind == "shells":
-        val = len(part.topology.groups)
+        val = len(part.topology.shells)
     elif kind == "boundaries":
         val = part.topology.boundaries
     elif kind == "volume":
@@ -238,11 +239,11 @@ def measure(c, parts, current, first, factor, limits):
             lo, hi = radial(part.solids, axis, c["select"], c["radius"]/scale)
             return lo*scale, hi*scale
         at = c["at"]/scale
-        outlines = section(part.solids, axis, at, c.get("select", "inner"))
+        contours = section(part.solids, axis, at, c.get("select", "inner"))
         if kind == "occupied":
-            val = occupied(outlines, section(parts[1].solids, axis, at, "outer"))
+            val = occupied(contours, section(parts[1].solids, axis, at, "outer"))
         else:
-            val = len(outlines)
+            val = len(contours)
     return val, val
 
 
@@ -267,7 +268,7 @@ def result(c, current, first, default):
     reference = first if c.get("against") == "initial" or c["units"] == "ratio" else None
     try:
         parts = [current.part(name) for name in c["parts"]]
-        factor = {"mm": 1000, "cm": 100}.get(c["units"].removesuffix("3"), default)
+        factor = PER_METER.get(c["units"].removesuffix("3"), default)
         limits, outer = accepted(c, parts, Q(factor, current.grid))
         # A normalized integer accessor can also give a recurring allowance.
         reported = decimal_interval(limits[0])[0], decimal_interval(limits[1])[1]
@@ -341,6 +342,11 @@ def main():
     parser.add_argument("--revision", help="also grade this revision GLB")
     parser.add_argument("--out", type=Path, help="atomically replace this file instead of stdout")
     args = parser.parse_args()
+    # A delivery and its checks are evidence. Never let the report replace one.
+    for given in (args.checks, args.initial, args.revision):
+        if given and args.out and args.out.exists() and Path(given).exists() \
+                and os.path.samefile(given, args.out):
+            parser.error(f"--out would replace the input {given}")
     try:
         data = encode(grade(args.checks, args.initial, args.revision)) + "\n"
         if args.out is None:

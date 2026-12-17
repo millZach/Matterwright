@@ -142,14 +142,14 @@ def hausdorff2(left, right, limits):
     queue = []
     serial = count()
 
-    def assess(f, tree, parent):
+    def assess(f, tree, parent_upper):
         nonlocal lo
         probes = [nearest(tree, p) for p in f]
         lo = max(lo, *(d for d, _ in probes))
-        if parent <= lo:
+        if parent_upper <= lo:
             return
         # Distance to a *single* convex target is convex on the entire patch.
-        upper = min(parent, *(max(point_face(p, g) for p in f)
+        upper = min(parent_upper, *(max(point_face(p, g) for p in f)
                               for g in {g for _, g in probes}))
         if upper <= lo:
             return

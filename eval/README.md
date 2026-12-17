@@ -34,7 +34,7 @@ python -m pip install -r eval/tools/requirements.txt
 python eval/tools/grade.py <checks.json> --initial <first.glb> [--revision <revised.glb>] [--out <result.json>]
 ```
 
-The grader reopens each delivery and writes JSON to stdout or atomically replaces `--out`.
+The grader reopens each delivery and writes JSON to stdout or atomically replaces `--out`, which must not name an input.
 Omit `--revision` to grade just the initial delivery. A phase is `accepted` if every required check passes.
 
 - `pass` means the entire measurement interval lies inside the inclusive limits.

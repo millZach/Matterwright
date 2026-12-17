@@ -272,7 +272,6 @@ class Delivery:
             instances[i] = (mesh_id, parent, world, peak, error)
             node_names[field(node, "name", str, None)].append(i)
             if "skin" in node:
-                field(node, "skin", int)
                 self.notes.add("Ignored skins")
             if mesh_id is not None:
                 mesh = record(doc, "meshes", mesh_id)

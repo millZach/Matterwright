@@ -14,6 +14,16 @@ buffers. The program resolves scene instances itself and uses integers and
 rational numbers for geometry, including transforms and clipping. This keeps
 seams exact even after a large translation.
 
+NumPy is BSD-3-Clause. Its binary wheels also carry OpenBLAS under
+BSD-3-Clause and the GCC runtime library under GPL-3.0-or-later with the GCC
+Runtime Library Exception, which lets a program under another license use
+that runtime. This project read those terms in the license file of the
+NumPy 2.4.4 wheel. The grader imports NumPy in its own process, installed
+from the package index when the grader runs. Nothing from it is copied into
+this repository, linked into the engine or shipped with it, so the
+[license policy](0011-license-check.md) for the engine's dependency graph
+is unchanged.
+
 Allow a node rotation quaternion to differ from unit length by at most
 0.005 to accommodate rounding. A zero, non-finite or out-of-range rotation
 leaves the affected parts without evidence. For accepted rotations, divide

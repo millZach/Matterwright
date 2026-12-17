@@ -93,7 +93,7 @@ class Topology:
                 fans[b].append((i, j))
 
         # Edge-connected shells stay distinct even if only a vertex is shared.
-        self.groups = []
+        self.shells = []
         self.orientable = True
         # Infer a consistent orientation even when individual stored faces are reversed.
         flip = [None]*len(faces)
@@ -116,7 +116,7 @@ class Topology:
                         stack.append(j)
                     elif flip[j] != expected:
                         self.orientable = False
-            self.groups.append(group)
+            self.shells.append(group)
         del adjacent
         self.manifold = self.solid_incidence and all(len(v) == 2 for v in boundary.values())
         if boundary and self.manifold and interrupted(boundary, fans):
@@ -143,7 +143,7 @@ class Topology:
     def solids(self):
         require(not self.loops and self.solid_incidence and self.orientable,
                 "expected closed orientable shells")
-        return [Solid(group) for group in self.groups]
+        return [Solid(shell) for shell in self.shells]
 
 
 class Solid:

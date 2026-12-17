@@ -367,7 +367,7 @@ class Cases(unittest.TestCase):
             rows = self.assert_rows(raw, [check("shells", 1)], ["no_evidence"])
             self.assertTrue(rows[0]["reason"])
         w = Writer()
-        w.add("A", box(), skin=0)
+        w.add("A", box(), skin="unread")
         w.doc["animations"] = [{}]
         prims = w.doc["meshes"][0]["primitives"]
         prims[0]["targets"] = [{}]
@@ -594,6 +594,12 @@ class Cases(unittest.TestCase):
         self.assertTrue(doc["initial"]["accepted"])
         self.assertEqual(doc["initial"]["counts"]["fail"], 1)
         self.assertEqual(set(self.path.parent.iterdir()), {self.a, self.b, self.path})
+        kept = self.path.read_bytes()
+        for given in (self.a, self.path):
+            refused = self.run_cli("--out", str(given))
+            self.assertEqual((refused.returncode, refused.stdout), (2, ""))
+            self.assertIn("would replace the input", refused.stderr)
+        self.assertEqual((self.a.read_bytes(), self.path.read_bytes()), (raw, kept))
 
 
 if __name__ == "__main__":
