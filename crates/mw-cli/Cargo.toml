@@ -13,6 +13,10 @@ name = "mw"
 path = "src/main.rs"
 
 [dependencies]
+mw-engine = { path = "../mw-engine" }
 mw-core.workspace = true
 mw-geom.workspace = true
 serde_json.workspace = true
+
+[dev-dependencies]
+png = "0.18"

@@ -234,7 +234,9 @@ name = "mw-cli"
 version = "0.1.0"
 dependencies = [
  "mw-core",
+ "mw-engine",
  "mw-geom",
+ "png",
  "serde_json",
 ]
 
@@ -246,6 +248,23 @@ dependencies = [
  "serde",
  "serde_json",
  "windows-sys",
+]
+
+[[package]]
+name = "mw-engine"
+version = "0.1.0"
+dependencies = [
+ "blake3",
+ "mw-core",
+ "mw-geom",
+ "mw-inspect",
+ "mw-io",
+ "mw-lang",
+ "mw-preview",
+ "mw-solid",
+ "mw-subdiv",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

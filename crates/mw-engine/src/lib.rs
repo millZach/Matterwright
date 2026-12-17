@@ -1,0 +1,194 @@
+//! Shared, sequential request interface for Matterwright hosts.
+mod files;
+mod helper;
+mod inspect;
+mod protocol;
+
+use mw_core::{Id, Recipe, Registry, Scene, Session};
+use mw_geom::Mesh;
+pub use protocol::{Action, Failure, Request, Response};
+use serde_json::{Map, Value as Json, json};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
+
+type Outcome = Result<Json, Failure>;
+
+pub fn registry() -> Result<Registry<Mesh>, String> {
+    let mut registry = Registry::default();
+    mw_geom::register(&mut registry)?;
+    mw_subdiv::register(&mut registry)?;
+    mw_solid::register(&mut registry)?;
+    Ok(registry)
+}
+
+#[derive(Default)]
+pub struct Options {
+    /// When set, only reference and show execute in this process.
+    pub helper: Option<PathBuf>,
+}
+
+pub struct Engine {
+    session: Session<Mesh>,
+    options: Options,
+}
+
+impl Engine {
+    pub fn open(project: impl AsRef<Path>, options: Options) -> Result<Self, String> {
+        let session = Session::open(project, registry()?, Session::<Mesh>::DEFAULT_BUDGET)
+            .map_err(|e| e.to_string())?;
+        Ok(Self { session, options })
+    }
+
+    pub fn handle(&mut self, request: Request) -> Response {
+        if let Some(helper) = &self.options.helper
+            && !matches!(request.action, Action::Reference {} | Action::Show { .. })
+        {
+            return match helper::send(helper, self.session.store().root(), &request) {
+                Ok(response) => response,
+                Err(message) => Response::new(request.id, Err(message.into())),
+            };
+        }
+        Response::new(request.id, self.dispatch(request.action))
+    }
+
+    fn dispatch(&mut self, action: Action) -> Outcome {
+        match action {
+            Action::Reference {} => {
+                let text = mw_lang::reference(self.session.registry()) + &protocol::reference();
+                Ok(json!({"text":text}))
+            }
+            Action::Run {
+                script,
+                recipe,
+                parent,
+                parts,
+                stats,
+            } => {
+                let recipe = match (script, recipe) {
+                    (Some(text), None) => mw_lang::parse(&text, self.session.registry())?,
+                    (None, Some(recipe)) => recipe,
+                    _ => {
+                        return Err(
+                            String::from("run requires exactly one of script or recipe").into()
+                        );
+                    }
+                };
+                let parent = parent.as_deref().map(|s| self.resolve(s)).transpose()?;
+                let mut outcome = self.run(recipe, parent, parts);
+                if stats {
+                    let data = match &mut outcome {
+                        Ok(data) => data,
+                        Err(error) => &mut error.details,
+                    };
+                    data["stats"] = json!(self.session.stats());
+                }
+                outcome
+            }
+            Action::Show { revision } => {
+                let id = self.resolve(&revision)?;
+                let record = self.session.store().revision(id)?;
+                let scene = self.session.reopen(id)?;
+                Ok(
+                    json!({"revision":id,"parent":record.parent,"units":record.settings.units,
+                    "parts":record.parts,"inputs":record.inputs,"script":mw_lang::print(&scene.recipe())}),
+                )
+            }
+            Action::Describe {
+                revision,
+                parts,
+                pair_budget,
+            } => self.describe(&revision, parts, pair_budget),
+            Action::Check {
+                revision,
+                checks,
+                before,
+            } => self.check(&revision, &checks, before.as_deref()),
+            Action::Sheet {
+                revision,
+                path,
+                before,
+                options,
+            } => self.sheet(&revision, &path, before.as_deref(), &options),
+            Action::Compare {
+                revision,
+                before,
+                region,
+                samples,
+            } => self.compare(&revision, &before, region.as_ref(), samples.unwrap_or(1024)),
+            Action::Export { revision, path } => self.export(&revision, &path),
+            Action::Import {
+                path,
+                format,
+                units,
+            } => self.import(&path, format.as_deref(), units),
+        }
+    }
+
+    fn resolve(&self, prefix: &str) -> Result<Id, String> {
+        if !(8..=64).contains(&prefix.len()) || !prefix.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err(format!(
+                "expected 8 to 64 hexadecimal digits for revision '{prefix}'"
+            ));
+        }
+        let prefix = prefix.to_ascii_lowercase();
+        let dir = self.session.store().root().join("revisions");
+        let unknown = || format!("unknown revision '{prefix}'");
+        if prefix.len() == 64 {
+            if !dir.join(&prefix).try_exists().map_err(|e| e.to_string())? {
+                return Err(unknown());
+            }
+            return Id::try_from(prefix).map_err(|e| e.to_string());
+        }
+
+        let mut found = None;
+        for entry in fs::read_dir(dir).map_err(|e| e.to_string())? {
+            let entry = entry.map_err(|e| e.to_string())?;
+            let Ok(name) = entry.file_name().into_string() else {
+                continue;
+            };
+            if name.starts_with(&prefix)
+                && let Ok(id) = Id::try_from(name)
+                && entry.file_type().map_err(|e| e.to_string())?.is_file()
+            {
+                if found.is_some() {
+                    return Err(format!("ambiguous revision '{prefix}', supply more digits"));
+                }
+                found = Some(id);
+            }
+        }
+        found.ok_or_else(unknown)
+    }
+
+    fn run(&mut self, recipe: Recipe, parent: Option<Id>, parts: Option<Vec<String>>) -> Outcome {
+        let scene = self.session.prepare(recipe)?;
+        let ids = scene.parts();
+        let mut results = Map::new();
+        for name in selected(&scene, parts) {
+            let mesh = self.session.evaluate(&scene, &name)?;
+            let id = ids[&name];
+            results.insert(name, json!({"id":id,"measurements":mesh.measure()}));
+        }
+        let revision = self.session.save_revision(&scene, parent)?;
+        Ok(json!({"revision":revision, "units":scene.settings().units, "parts":results}))
+    }
+
+    fn scene(&mut self, revision: &str) -> Result<(Id, Scene), Failure> {
+        let id = self.resolve(revision)?;
+        Ok((id, self.session.reopen(id)?))
+    }
+
+    fn meshes(&mut self, scene: &Scene) -> mw_core::Result<Vec<(String, Arc<Mesh>)>> {
+        scene
+            .outputs()
+            .keys()
+            .map(|name| Ok((name.clone(), self.session.evaluate(scene, name)?)))
+            .collect()
+    }
+}
+
+fn selected(scene: &Scene, parts: Option<Vec<String>>) -> Vec<String> {
+    parts.unwrap_or_else(|| scene.outputs().keys().cloned().collect())
+}

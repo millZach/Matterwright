@@ -1,23 +1,47 @@
 //! Matterwright command-line host.
 use mw_core::{Recipe, Registry, Session};
+use mw_engine::{Action, Engine, Options, Request, Response};
 use mw_geom::Mesh;
-use serde_json::{Map, json};
+use serde_json::{Value as Json, json};
 use std::{
-    env, error::Error, ffi::OsString, fs::File, io::BufReader, path::PathBuf, process::ExitCode,
+    env,
+    error::Error,
+    ffi::OsString,
+    fs::{self, File},
+    io::{self, BufRead, BufReader, Read, Write},
+    path::{Path, PathBuf},
+    process::ExitCode,
 };
 
-const USAGE: &str = "usage: mw ops [--json] | mw run <recipe.json> [--project <folder>] [--stats]";
+const USAGE: &str = "\
+usage: mw ops [--json]
+       mw reference
+       mw run <script|recipe.json> [--parent <revision>] [--part <name>]... [--stats]
+       mw show <revision>
+       mw describe <revision> [--part <name>]... [--pair-budget <pairs>]
+       mw check <revision> <checks.json> [--before <revision>]
+       mw sheet <revision> --to <png> [--options <options.json>] [--before <revision>]
+       mw compare <revision> --before <revision> [--region <region.json>] [--samples <count>]
+       mw export <revision> --to <glb>
+       mw import <file> [--format <glb|obj|stl|ply>] [--units <label>]
+       mw request [<file>]
+       mw serve
+All except ops accept [--project <folder>].";
+
+type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
 fn main() -> ExitCode {
-    let mut registry = Registry::default();
-    let result = mw_geom::register(&mut registry)
-        .map_err(Into::into)
-        .and_then(|()| execute(registry, env::args_os().skip(1)));
+    let args: Vec<_> = env::args_os().skip(1).collect();
+    let result = if args.first().is_some_and(|s| s == "ops") {
+        mw_engine::registry()
+            .map_err(Into::into)
+            .and_then(|reg| execute(reg, args.into_iter()))
+            .map(|text| print!("{text}"))
+    } else {
+        command(args)
+    };
     match result {
-        Ok(output) => {
-            print!("{output}");
-            ExitCode::SUCCESS
-        }
+        Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("mw: {e}");
             ExitCode::FAILURE
@@ -25,55 +49,147 @@ fn main() -> ExitCode {
     }
 }
 
-fn execute(
-    registry: Registry<Mesh>,
-    mut args: impl Iterator<Item = OsString>,
-) -> Result<String, Box<dyn Error>> {
-    match args.next().as_deref().and_then(|s| s.to_str()) {
-        Some("ops") => match args.next() {
-            None => Ok(registry.reference()),
-            Some(flag) if flag == "--json" && args.next().is_none() => {
-                Ok(format!("{}\n", serde_json::to_string(&registry)?))
-            }
-            _ => Err(USAGE.into()),
-        },
-        Some("run") => {
-            let path = PathBuf::from(args.next().ok_or(USAGE)?);
-            let mut project = PathBuf::from(Session::<Mesh>::DEFAULT_PROJECT);
-            let mut stats = false;
-            while let Some(flag) = args.next() {
-                match flag.to_str() {
-                    Some("--project") => project = args.next().ok_or(USAGE)?.into(),
-                    Some("--stats") => stats = true,
-                    _ => return Err(USAGE.into()),
-                }
-            }
-            let file = File::open(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-            let recipe = Recipe::read_json(BufReader::new(file))?;
-            let mut session = Session::open(project, registry, Session::<Mesh>::DEFAULT_BUDGET)?;
-            let mut result = run(&mut session, recipe).inspect_err(|_| {
-                if stats {
-                    println!("{}", json!({"stats": session.stats()}));
-                }
-            })?;
-            if stats {
-                result["stats"] = json!(session.stats());
-            }
-            Ok(format!("{result}\n"))
+fn execute(registry: Registry<Mesh>, mut args: impl Iterator<Item = OsString>) -> Result<String> {
+    match (args.next(), args.next(), args.next()) {
+        (Some(cmd), None, None) if cmd == "ops" => Ok(registry.reference()),
+        (Some(cmd), Some(flag), None) if cmd == "ops" && flag == "--json" => {
+            Ok(format!("{}\n", serde_json::to_string(&registry)?))
         }
         _ => Err(USAGE.into()),
     }
 }
 
-fn run(session: &mut Session<Mesh>, recipe: Recipe) -> mw_core::Result<serde_json::Value> {
-    let scene = session.prepare(recipe)?;
-    let mut parts = Map::new();
-    for (part, id) in scene.parts() {
-        let mesh = session.evaluate(&scene, &part)?;
-        parts.insert(part, json!({"id": id, "measurements": mesh.measure()}));
+fn command(args: Vec<OsString>) -> Result<()> {
+    let mut args = args.into_iter();
+    let command = args.next().ok_or(USAGE)?;
+    let name = command.to_str().ok_or(USAGE)?;
+    let mut project = PathBuf::from(Session::<Mesh>::DEFAULT_PROJECT);
+    let mut inputs = Vec::new();
+    let mut fields = json!({"request":name});
+    let mut parent = None;
+    let mut parts = Vec::new();
+    let mut stats = false;
+    while let Some(arg) = args.next() {
+        match (name, arg.to_str()) {
+            (_, Some("--project")) => project = args.next().ok_or(USAGE)?.into(),
+            ("run", Some("--stats")) => stats = true,
+            ("run" | "describe", Some("--part")) => parts.push(word(args.next())?),
+            ("run", Some("--parent")) => parent = Some(word(args.next())?),
+            ("check" | "sheet" | "compare", Some("--before")) => {
+                fields["before"] = word(args.next())?.into()
+            }
+            ("sheet" | "export", Some("--to")) => fields["path"] = word(args.next())?.into(),
+            ("sheet", Some("--options")) => {
+                fields["options"] = read_json(&PathBuf::from(args.next().ok_or(USAGE)?))?
+            }
+            ("compare", Some("--region")) => {
+                fields["region"] = read_json(&PathBuf::from(args.next().ok_or(USAGE)?))?
+            }
+            ("compare", Some("--samples")) => fields["samples"] = count(args.next())?,
+            ("describe", Some("--pair-budget")) => fields["pair_budget"] = count(args.next())?,
+            ("import", Some("--format")) => fields["format"] = word(args.next())?.into(),
+            ("import", Some("--units")) => fields["units"] = word(args.next())?.into(),
+            (_, Some(s)) if s.starts_with('-') => return Err(USAGE.into()),
+            _ => inputs.push(arg),
+        }
     }
-    let revision = session.save_revision(&scene, None)?;
-    Ok(json!({"revision":revision, "units":scene.settings().units, "parts":parts}))
+    match (name, inputs.as_slice()) {
+        ("serve", []) => {
+            return serve(Engine::open(
+                project,
+                Options {
+                    helper: Some(env::current_exe()?),
+                },
+            )?);
+        }
+        ("request", [] | [_]) => {
+            let mut bytes = Vec::new();
+            if let Some(file) = inputs.first() {
+                bytes = fs::read(file)?;
+            } else {
+                io::stdin().read_to_end(&mut bytes)?;
+            }
+            let mut engine = Engine::open(project, Options::default())?;
+            return respond(&mut engine, &bytes);
+        }
+        ("reference", []) => {}
+        ("run", [file]) => {
+            let path = Path::new(file);
+            let open = || File::open(path).map_err(|e| format!("{}: {e}", path.display()));
+            let (script, recipe) = if path.extension().is_some_and(|s| s == "json") {
+                (None, Some(Recipe::read_json(BufReader::new(open()?))?))
+            } else {
+                let mut text = String::new();
+                open()?.read_to_string(&mut text)?;
+                (Some(text), None)
+            };
+            let action = Action::Run {
+                script,
+                recipe,
+                stats,
+                parent,
+                parts: (!parts.is_empty()).then_some(parts),
+            };
+            return print_result(Engine::open(project, Options::default())?.handle(action.into()));
+        }
+        ("import", [path]) => fields["path"] = path.to_str().ok_or(USAGE)?.into(),
+        ("check", [revision, checks]) => {
+            fields["revision"] = revision.to_str().ok_or(USAGE)?.into();
+            fields["checks"] = read_json(Path::new(checks))?;
+        }
+        ("describe" | "show" | "sheet" | "compare" | "export", [revision]) => {
+            fields["revision"] = revision.to_str().ok_or(USAGE)?.into();
+        }
+        _ => return Err(USAGE.into()),
+    }
+    if !parts.is_empty() {
+        fields["parts"] = json!(parts);
+    }
+    let request = serde_json::from_value(fields).map_err(|e| format!("{e}\n{USAGE}"))?;
+    print_result(Engine::open(project, Options::default())?.handle(request))
+}
+
+fn word(arg: Option<OsString>) -> Result<String> {
+    arg.ok_or(USAGE)?.into_string().map_err(|_| USAGE.into())
+}
+
+fn count(arg: Option<OsString>) -> Result<Json> {
+    Ok(json!(word(arg)?.parse::<usize>().map_err(|_| USAGE)?))
+}
+
+fn read_json(path: &Path) -> Result<Json> {
+    let bytes = fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    Ok(serde_json::from_slice(&bytes)?)
+}
+
+fn print_result(response: Response) -> Result<()> {
+    if let Some(error) = response.error {
+        if let Some(stats) = error.details.get("stats") {
+            println!("{}", json!({"stats":stats}));
+        }
+        return Err(error.message.into());
+    }
+    println!("{}", response.result.ok_or("missing result")?);
+    Ok(())
+}
+
+fn respond(engine: &mut Engine, input: &[u8]) -> Result<()> {
+    let response = match serde_json::from_slice::<Request>(input) {
+        Ok(request) => engine.handle(request),
+        Err(e) => Response::invalid(input, e),
+    };
+    let mut out = io::stdout().lock();
+    serde_json::to_writer(&mut out, &response)?;
+    writeln!(out)?;
+    out.flush()?;
+    Ok(())
+}
+
+fn serve(mut engine: Engine) -> Result<()> {
+    for line in io::stdin().lock().split(b'\n') {
+        respond(&mut engine, &line?)?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]
