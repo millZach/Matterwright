@@ -1,0 +1,29 @@
+# 0021 · Build Python recipes from the operation catalog
+
+17 December 2026 · Status: Accepted
+
+The [language comparison](../plan.md#stages) needs the same operations, revisions and evidence
+in both hosts. Keep [mw-py](../../crates/mw-py/README.md) small. PyO3 exposes the registry as
+JSON and an engine with one JSON request method. Release the interpreter lock while opening the
+store and handling requests. Maturin builds a stable ABI wheel for CPython 3.11 and later on
+each system. Leave ordinary Cargo builds with their usual linking for Rust tests.
+
+Generate scene methods at import and node methods for operations with inputs. Chaining
+supplies the first input. Validate arguments when called, pin the catalog version and leave
+omitted defaults to the engine. Save the file name and line for diagnostics without storing
+the caller's directory. Source locations can change revision IDs while geometry IDs stay equal.
+The [tests](../../crates/mw-py/tests/test_host.py) compare part identities, descriptions and
+checks for the [gauge](../../examples/gauge.py), [bud](../../examples/bud.py) and
+[echo trap](../../examples/echo.py) against the corresponding scripts.
+
+Keep checks, regions, options and results as plain lists and dictionaries with the
+[engine's field names](0020-engine-interface.md). Only a revision needs a handle for further
+requests. Generate the guide from the catalog, Python signatures and engine reference.
+Test the printed calls and the worked result against the installed wheel.
+
+This project [measured release builds](../../crates/mw-py/README.md#measurements) on one Windows
+laptop. Import took a median 53.37 ms. Subdividing to 2,048,000 quads gave a median peak
+of 412.02 MiB in Python. With a helper, the peaks were 15.98 MiB for Python and 401.29 MiB
+for the helper.
+The helper limits memory held by the host while both processes still need system RAM.
+The language choice awaits trials of accuracy, token use and retries.

@@ -18,7 +18,7 @@ are project choices unless identified as measurements.
 | [mw-inspect](../crates/mw-inspect/README.md) | Surface queries, inspection, named checks and geometric comparisons |
 | [mw-preview](../crates/mw-preview/README.md) | CPU review and comparison sheets, camera framing and visibility evidence |
 | [mw-io](../crates/mw-io/README.md) | Import GLB, OBJ, STL and PLY meshes, export and verify GLB bytes |
-| [mw-py](../crates/mw-py/) | Empty library reserved for the Python host |
+| [mw-py](../crates/mw-py/README.md) | Python recipe builder, revision methods and a PyO3 bridge to the engine |
 | [mw-bench](../crates/mw-bench/) | Empty library reserved for the benchmark harness |
 
 The workspace uses Rust 1.99 or later, edition 2024 and resolver 3. Serde parses JSON with round-trip floats.
@@ -60,6 +60,12 @@ any error's string `message`, and forwards the result or error as raw JSON. It r
 The server encodes a complete line before writing. A failed launch, abnormal exit, invalid reply
 or encoding error fails that request. See the
 [decision and measured cost](adr/0020-engine-interface.md). One-shot commands use the engine in process.
+
+The [Python host](adr/0021-python-host.md) generates methods on `Scene` and `Node` from the registry.
+A call records a versioned recipe node and the Python file name and line. `Scene.run()` sends one
+`run` request and returns a revision. Inspection and file methods return the engine's result dictionaries.
+PyO3 releases the interpreter lock during each request. Pass `helper` to use the same process isolation
+as `mw serve`. Run `python -m matterwright reference` for Python calls and the shared protocol notes.
 
 ## From script to geometry
 

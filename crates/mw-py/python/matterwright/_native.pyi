@@ -1,0 +1,9 @@
+from os import PathLike
+
+def catalog() -> str: ...
+
+class Engine:
+    def __init__(
+        self, project: str | PathLike[str], helper: str | PathLike[str] | None = None
+    ) -> None: ...
+    def handle(self, request: str) -> str: ...
