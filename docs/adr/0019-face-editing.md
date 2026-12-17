@@ -26,12 +26,15 @@ skips pairing and makes a wall on every side. Adjacent coplanar faces can
 then have coincident walls.
 
 Inset only the boundary. Cross each polygon normal with the directed edge
-to get its inward direction. Use the shortest displacement that projects
-to the requested distance along both inward directions at a corner. This
-gives a constant width on planar regions, including around holes. On warped
-faces it approximates the surface using the polygon area normal. Reject
-undefined directions and local collapses. Check clearance separately since
-distant edges can still cross.
+to get its inward direction. Start with the shortest displacement that
+projects to the requested width along both inward directions at a corner.
+Keep both widths and minimize the sum of squared distances to the two face
+planes, so corners stay on flat surfaces and folds with equal boundary angles.
+Unequal angles force the corner off the surface, so compare volumes or inset
+each side separately when this matters. On warped faces use the polygon
+area normal to approximate the surface. Reject undefined directions and
+local collapses. Check clearance separately since distant edges can still
+cross.
 
 The [operation reference](../../crates/mw-geom/README.md) gives the recipe
 syntax and limits. Keep the existing parameter kinds and mesh format.

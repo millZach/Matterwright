@@ -31,15 +31,15 @@ See the [recess recipe](../../examples/recess.recipe.json) and [face editing dec
 
 | Operation | Behavior |
 | --- | --- |
-| `select` | Make or replace `group` in face order. Union comma-separated names in `from` (empty means all faces), then remove `subtract` names. Other groups and creases stay intact. |
+| `select` | Make or replace `group` in face order. Union comma-separated names in `from` (empty means all faces), then remove `subtract` names. A name containing a comma cannot appear in either list, but other edits accept it as `group`. Other groups and creases stay intact. |
 | `extrude_faces` | Move by signed nonzero `distance` along the normalized sum of selected unit normals at each connected vertex. Set `individual` for separate faces and walls on every side. |
-| `inset_faces` | Offset boundary edges inward by positive `distance` with mitered corners. Interior vertices stay put. Requires a boundary. Both inward projections at each corner must match the width within one part per million, using local polygon normals on warped faces. |
+| `inset_faces` | Requires a boundary. Offset it inward by positive `distance` with mitered corners, leaving interior vertices fixed. Both inward projections must match the width within one part per million, using polygon normals on warped faces. Corners stay on flat surfaces and on folds with equal boundary angles. Unequal angles force the corner off the surface by the least amount that preserves both widths, so compare volumes or inset each side separately when this matters. |
 | `move_faces` | Apply XYZ `factors`, rotate by `angle` around `axis`, then add `offset`. Pivot at the mean of distinct selected vertices or supply `pivot=[[x,y,z]]`. Shared vertices move once. Reject moves that cause an edge or face to collapse or a corner to double back, even on unselected neighbors. Groups and creases stay intact. |
-| `delete_faces` | Leave a hole. Remove unused vertices and remap groups and surviving creases. At least one face must remain. |
+| `delete_faces` | Leave a hole. Remove only vertices that become unused in this edit. Keep previously unused vertices and remap groups and surviving creases. At least one face must remain. |
 | `crease` | Set `sharpness` in [0, 1] for subdivision. Zero clears. Use `mode` of `boundary` (one selected use), `all`, or `angle` (two faces meeting above the threshold, at least one selected). Keep groups and other creases. |
 
 - Combine `select` filters by intersection. A nonzero `normal` selects within `angle` degrees, inclusive. Use `bounds=[min,max]` for inclusive XYZ limits on the mean of each face's corners. Pass zero-based `face_ids` as one row, e.g. `[[2,5]]`. Empty arrays disable those filters.
-- Regardless of the starting corner, a centroid counts as inside if it misses a bound by at most `4 × f64::EPSILON` times the largest magnitude among that bound and the face's coordinates on the same axis. Angles within `1e-9` degrees of the threshold count as equal, so the cone includes those faces and the angle rule leaves those edges unmarked.
+- Regardless of the starting corner, the mean of a face's corners counts as inside if it misses a bound by at most `4 × f64::EPSILON` times the largest magnitude among that bound and the face's coordinates on the same axis. Angles within `1e-9` degrees of the threshold count as equal, so the cone includes those faces and the angle rule leaves those edges unmarked.
 - Inset and extrusion keep all cap memberships. Name new quads with a fresh `rim` or `walls` group (defaults match the keys). Open edges get quads too, leaving the original base open. Surviving and moved edges inherit creases. Connecting edges start smooth.
 - Use consistently wound regions for inset and extrusion. Edges on caps, rims and walls must have nonzero length and cannot double back at a corner. Normal-based rules need defined normals. Check for intersections separately, especially with large offsets or coincident walls from individual extrusion.
 
@@ -76,4 +76,4 @@ This project measured debug `mw run` processes on one Windows laptop, the last r
 | --- | ---: | ---: | ---: |
 | Unit grid with 512 × 512 divisions (262,144 quads) | 29.6 MiB | 1.58 s | Grid 127 ms |
 | Rotate a 256 × 256 grid onto the mirror plane and mirror with the original | 16.3 MiB | 0.77 s | Mirror 388 ms |
-| Grid of 512 × 512 unit quads, select the central 256 × 256 by bounds and extrude by 8 | 39.0 MiB | 2.09 to 2.15 s | Select 136 to 140 ms, extrude faces 564 to 583 ms |
+| Grid of 512 × 512 unit quads, select the central 256 × 256 by bounds and extrude by 8. This project measured 263,168 faces and a surface area of 270,336. | 39.0 MiB | 2.09 to 2.15 s | Select 136 to 140 ms, extrude faces 564 to 583 ms |

@@ -51,9 +51,13 @@ impl Mesh {
             .collect())
     }
 
-    fn polygon(&self, id: usize) -> &[u32] {
+    fn corner_range(&self, id: usize) -> std::ops::Range<usize> {
         let offsets = self.face_offsets();
-        &self.indices()[offsets[id] as usize..offsets[id + 1] as usize]
+        offsets[id] as usize..offsets[id + 1] as usize
+    }
+
+    fn polygon(&self, id: usize) -> &[u32] {
+        &self.indices()[self.corner_range(id)]
     }
 
     fn normal(&self, id: usize) -> Result<Point, String> {
@@ -342,7 +346,15 @@ pub(crate) fn move_faces(mut p: Params, inputs: &[Arc<Mesh>]) -> Result<Mesh, St
 pub(crate) fn delete(mut p: Params, inputs: &[Arc<Mesh>]) -> Result<Mesh, String> {
     let mesh = &inputs[0];
     let selected = mesh.selection(&p.take_text("group")?)?;
-    let mut remap = vec![u32::MAX; mesh.vertex_count()];
+    if selected.iter().all(|&remove| remove) {
+        return Err("cannot delete every face: at least one face must remain".into());
+    }
+    // Only previously used vertices can become orphaned. A surviving face
+    // clears the removal mark even if other faces at the vertex are deleted.
+    let mut remap = vec![0; mesh.vertex_count()];
+    for &i in mesh.indices() {
+        remap[i as usize] = u32::MAX;
+    }
     for (face, &remove) in mesh.faces().zip(&selected) {
         if !remove {
             for &i in face {
@@ -356,9 +368,6 @@ pub(crate) fn delete(mut p: Params, inputs: &[Arc<Mesh>]) -> Result<Mesh, String
             *v = out.positions.len() as u32;
             out.positions.push(point);
         }
-    }
-    if out.positions.is_empty() {
-        return Err("cannot delete every face: a mesh needs at least one vertex".into());
     }
     let mut starts = Vec::with_capacity(mesh.face_count() + 1);
     for (face, remove) in mesh.faces().zip(selected) {

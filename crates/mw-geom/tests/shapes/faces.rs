@@ -1,6 +1,7 @@
-use super::{close_point, evaluate, solid};
-use mw_geom::Crease;
+use super::{close, close_point, evaluate, solid};
+use mw_geom::{Crease, Mesh};
 use serde_json::{Value, json};
+use std::sync::Arc;
 
 #[test]
 fn inset_and_move_refuse_new_reversals_at_a_corner() {
@@ -162,6 +163,60 @@ fn offsets_refuse_collapsed_edges_even_when_the_cap_has_area() {
         }))
         .unwrap_err();
         assert!(err.contains("edge [") && err.contains("collapses"), "{err}");
+    }
+}
+
+#[test]
+fn inset_keeps_both_triangles_on_their_planes_at_a_fold() {
+    let m = evaluate(json!({
+        "m":{"op":"mesh","params":{"vertices":[[0,0,0],[2,0,0],[1,1,0],[1,0,1]],"faces":[[0,1,2],[1,0,3]]}},
+        "g":{"op":"select","inputs":["m"],"params":{"group":"fold"}},
+        "out":{"op":"inset_faces","inputs":["g"],"params":{"group":"fold","distance":0.25}}
+    })).unwrap();
+    let corner = m.faces().next().unwrap()[0];
+    close_point(
+        m.positions()[corner as usize],
+        [0.25 * std::f64::consts::SQRT_2, 0., 0.],
+    );
+    for (face, axis) in m.faces().zip([2, 1]) {
+        for &v in face {
+            close(m.positions()[v as usize][axis], 0.);
+        }
+    }
+}
+
+fn tapered_walls(width: f64) -> (Arc<Mesh>, Arc<Mesh>) {
+    let mut nodes = json!({
+        "b":{"op":"box","params":{"size":[width,8,4]}},
+        "e":{"op":"extrude_faces","inputs":["b"],"params":{"group":"z_max","distance":3}},
+        "out":{"op":"move_faces","inputs":["e"],"params":{"group":"z_max","factors":[0.5,0.5,1]}}
+    });
+    let before = evaluate(nodes.clone()).unwrap();
+    nodes["taper"] = nodes["out"].take();
+    nodes["out"] =
+        json!({"op":"inset_faces","inputs":["taper"],"params":{"group":"walls","distance":0.5}});
+    (before, evaluate(nodes).unwrap())
+}
+
+#[test]
+fn inset_preserves_volume_on_equally_sloped_walls() {
+    let (before, after) = tapered_walls(8.);
+    close(solid(&after), solid(&before));
+}
+
+#[test]
+fn inset_keeps_both_widths_near_unequally_sloped_walls() {
+    let (before, after) = tapered_walls(10.);
+    let wall = before.group_faces("walls").unwrap()[0] as usize;
+    let corner = |m: &Mesh| m.positions()[m.faces().nth(wall).unwrap()[0] as usize];
+    let [x, y, z] = corner(&before);
+    let [a, b, c] = corner(&after);
+    // From the lower left corner the two walls run inward by 2.5 and 2 over a rise of 3.
+    for (inward, run) in [(a - x, 2.5_f64), (b - y, 2.)] {
+        let slope_length = run.hypot(3.);
+        close((run * inward + 3. * (c - z)) / slope_length, 0.5);
+        let gap = (3. * inward - run * (c - z)).abs() / slope_length;
+        assert!(gap < 0.5 / 10., "wall gap {gap}");
     }
 }
 
@@ -381,6 +436,24 @@ fn move_uses_shared_vertices_and_a_single_pivot() {
     assert_eq!(pivot.positions()[4], [3., -4., 10.]);
     let scaled = run(json!({"group":"z_max","factors":[1,2,1],"pivot":[[1e30,0,0]]}));
     assert_eq!(scaled.positions()[4], [-1., -4., 3.]);
+}
+
+#[test]
+fn deletion_keeps_previously_unused_vertices_but_requires_a_surviving_face() {
+    let mut nodes = json!({
+        "m":{"op":"mesh","params":{"vertices":[[0,0,0],[1,0,0],[1,1,0],[0,1,0],[3,4,5]],"faces":[[0,1,2],[0,2,3]]}},
+        "g":{"op":"select","inputs":["m"],"params":{"group":"cut","face_ids":[[0]]}},
+        "out":{"op":"delete_faces","inputs":["g"],"params":{"group":"cut"}}
+    });
+    let m = evaluate(nodes.clone()).unwrap();
+    assert_eq!(
+        m.positions(),
+        &[[0., 0., 0.], [1., 1., 0.], [0., 1., 0.], [3., 4., 5.]]
+    );
+    assert_eq!(m.indices(), [0, 1, 2]);
+    nodes["g"]["params"]["face_ids"] = json!([[0, 1]]);
+    let err = evaluate(nodes).unwrap_err();
+    assert!(err.contains("at least one face must remain"), "{err}");
 }
 
 #[test]

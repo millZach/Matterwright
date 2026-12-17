@@ -62,18 +62,13 @@ impl Side {
     }
 }
 
-fn corners(mesh: &Mesh, face: usize) -> std::ops::Range<usize> {
-    let offsets = mesh.face_offsets();
-    offsets[face] as usize..offsets[face + 1] as usize
-}
-
 fn sides(mesh: &Mesh, selected: &[bool]) -> impl Iterator<Item = Side> {
     selected
         .iter()
         .enumerate()
         .filter(|&(_, &yes)| yes)
         .flat_map(|(face, _)| {
-            let range = corners(mesh, face);
+            let range = mesh.corner_range(face);
             range
                 .clone()
                 .zip(range.cycle().skip(1))
@@ -96,7 +91,7 @@ fn split(
         .iter()
         .enumerate()
         .filter(|&(_, &yes)| yes)
-        .map(|(i, _)| corners(mesh, i).len())
+        .map(|(i, _)| mesh.corner_range(i).len())
         .sum();
     let mut sides_by_edge = Vec::with_capacity(count);
     sides_by_edge.extend(sides(mesh, selected));
@@ -160,7 +155,7 @@ fn split(
         if !yes {
             continue;
         }
-        for j in corners(mesh, i) {
+        for j in mesh.corner_range(i) {
             // Union always points to an earlier corner, already remapped.
             if !individual && parents[j] != j {
                 out.indices[j] = out.indices[parents[j]];
@@ -190,7 +185,7 @@ fn displaced(point: Point, delta: Point, distance: f64) -> Result<Point, String>
     Ok(moved)
 }
 
-fn push(
+fn displace_along_normals(
     mesh: &Mesh,
     selected: &[bool],
     distance: f64,
@@ -202,7 +197,7 @@ fn push(
     for (i, &yes) in selected.iter().enumerate() {
         if yes {
             let n = mesh.normal(i)?;
-            for &v in &out.indices[corners(mesh, i)] {
+            for &v in &out.indices[mesh.corner_range(i)] {
                 let sum = &mut out.positions[v as usize];
                 if !pending[v as usize] {
                     *sum = [0.; 3];
@@ -216,7 +211,7 @@ fn push(
     }
     for (i, &yes) in selected.iter().enumerate() {
         if yes {
-            for j in corners(mesh, i) {
+            for j in mesh.corner_range(i) {
                 let v = out.indices[j] as usize;
                 if pending[v] {
                     let original = mesh.indices()[j];
@@ -232,7 +227,34 @@ fn push(
     Ok(())
 }
 
-fn shrink(
+// Work per unit of inset width so a planar miter keeps its original rounding.
+fn inset_miter(u1: Point, n1: Point, u2: Point, n2: Point) -> Result<Point, String> {
+    let bisector: Point = std::array::from_fn(|i| u1[i] + u2[i]);
+    let denominator = 0.5 * dot(bisector, bisector);
+    if denominator == 0. {
+        return Err("inset boundary doubles back at a corner".into());
+    }
+    let shortest = bisector.map(|x| x / denominator);
+    let (h1, h2) = (dot(shortest, n1), dot(shortest, n2));
+    if h1.abs() <= 1e-6 && h2.abs() <= 1e-6 {
+        return Ok(shortest);
+    }
+
+    // Sliding along k preserves both widths. Minimize the sum of squared
+    // distances to the two face planes, reaching zero for equal fold angles.
+    let Some(k) = unit(cross(u1, u2)) else {
+        return Ok(shortest);
+    };
+    let (a, b) = (dot(k, n1), dot(k, n2));
+    let weight = a * a + b * b;
+    if weight == 0. {
+        return Ok(shortest);
+    }
+    let slide = -(h1 * a + h2 * b) / weight;
+    Ok(std::array::from_fn(|i| shortest[i] + slide * k[i]))
+}
+
+fn displace_boundary_inward(
     mesh: &Mesh,
     boundary: &[Side],
     distance: f64,
@@ -241,7 +263,7 @@ fn shrink(
     if boundary.is_empty() {
         return Err("inset requires a region with a boundary".into());
     }
-    let mut first = BTreeMap::<u32, Point>::new();
+    let mut first = BTreeMap::new();
     for run in boundary.chunk_by(|a, b| a.face == b.face) {
         let n = mesh.normal(run[0].face as usize)?;
         for side in run {
@@ -260,16 +282,10 @@ fn shrink(
                 .into_iter()
                 .zip(side.vertices(&out.indices))
             {
-                if let Some(previous) = first.remove(&v) {
-                    // Miter: the displacement projects to distance on each
-                    // inward unit direction, including at a straight corner.
-                    let bisector: Point = std::array::from_fn(|i| previous[i] + inward[i]);
-                    let denominator = 0.5 * dot(bisector, bisector);
-                    if denominator == 0. {
-                        return Err("inset boundary doubles back at a corner".into());
-                    }
+                if let Some((previous, normal)) = first.remove(&v) {
+                    let miter = inset_miter(previous, normal, inward, n)?;
                     let point = mesh.positions()[original as usize];
-                    let moved = displaced(point, bisector.map(|x| x / denominator), distance)
+                    let moved = displaced(point, miter, distance)
                         .map_err(|e| format!("face {}: {e}", side.face))?;
                     // Near a reversal the rounded bisector can lose a component.
                     // Check both widths on the actual stored displacement.
@@ -283,7 +299,7 @@ fn shrink(
                     }
                     out.positions[v as usize] = moved;
                 } else {
-                    first.insert(v, inward);
+                    first.insert(v, (inward, n));
                 }
             }
         }
@@ -366,12 +382,12 @@ fn offset(
     let individual = matches!(mode, Offset::Extrude { individual: true });
     let (mut out, boundary) = split(mesh, &selected, individual)?;
     match mode {
-        Offset::Extrude { .. } => push(mesh, &selected, distance, &mut out)?,
-        Offset::Inset => shrink(mesh, &boundary, distance, &mut out)?,
+        Offset::Extrude { .. } => displace_along_normals(mesh, &selected, distance, &mut out)?,
+        Offset::Inset => displace_boundary_inward(mesh, &boundary, distance, &mut out)?,
     }
     for (i, &yes) in selected.iter().enumerate() {
         if yes {
-            let face = &out.indices[corners(mesh, i)];
+            let face = &out.indices[mesh.corner_range(i)];
             check_edges(face, &out.positions, None)?;
             let n = area_vector(face, |v| out.positions[v as usize]).0;
             if dot(n, mesh.normal(i)?) <= 0. {
