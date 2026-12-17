@@ -61,7 +61,7 @@
       "tolerance": 0,
       "units": "count",
       "required": true,
-      "source": "Breaker is one piece with six separate front-to-back windows, all open through its middle plane at Y = 0."
+      "source": "Breaker is one piece with six separate front-to-back windows, the only enclosed openings in its middle section at Y = 0."
     },
     {
       "name": "air gap",

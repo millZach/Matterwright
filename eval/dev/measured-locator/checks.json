@@ -182,7 +182,6 @@
         "Guide"
       ],
       "plane": "z",
-      "at": 0,
       "select": "inner",
       "radius": 8.1,
       "target": 0,
@@ -210,7 +209,6 @@
         "Pin"
       ],
       "plane": "z",
-      "at": 0,
       "select": "outer",
       "radius": 8,
       "target": 0,
@@ -255,7 +253,6 @@
           "Pin"
         ],
         "plane": "z",
-        "at": 0,
         "select": "outer",
         "radius": 7.8,
         "target": 0,

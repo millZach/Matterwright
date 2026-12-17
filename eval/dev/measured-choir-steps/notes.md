@@ -4,7 +4,7 @@ This large solid ties cumulative depth to independent absolute heights. Include 
 
 ## What the edit exposes
 
-Scaling the entire staircase to raise the back changes both accepted rows. Inspect up to just short of the last vertical face, which belongs to the edited row.
+Scaling the entire staircase to raise the back changes both accepted rows. Compare through Y = 80.2 cm to include the rear rise anywhere within its position tolerance. Stop at Z = 37 cm to capture the foot of that rise while leaving its top free to move.
 
 ## Count separately
 

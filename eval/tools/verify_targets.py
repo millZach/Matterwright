@@ -26,7 +26,7 @@ def read(folder):
     assert edits.keys() <= first.keys(), folder
     assert fixed and fixed.keys().isdisjoint(first), folder
     for c in fixed.values():
-        assert c["kind"] == "surface_error" and c["against"] == "initial", folder
+        assert c["kind"] in {"surface_error", "extent"} and c["against"] == "initial", folder
     for c in [*first.values(), *edits.values(), *fixed.values()]:
         assert c["source"] in brief, (folder, c["name"])
         if c["kind"] in {"surface_error", "radial_error"}:
@@ -66,8 +66,12 @@ for checks, diameter in zip(tasks["measured-locator"], (16, 15.6)):
         bounds(checks, "guide " + axis, -length / 2, length / 2)
     bounds(checks, "pin z", -20 / 2, 20 / 2)
     expect(checks, "through hole", 1)
-    expect(checks, "bore roundness and position", bore, "radius")
-    expect(checks, "pin roundness and position", pin, "radius")
+    for label, radius, select in (("bore", bore, "inner"), ("pin", pin, "outer")):
+        name = label + " roundness and position"
+        check = checks[name]
+        assert check["kind"] == "radial_error" and "at" not in check
+        assert check["plane"] == "z" and check["select"] == select
+        expect(checks, name, radius, "radius")
     expect(checks, "running gap", bore - pin)
     expect(checks, "guide stock", round((60 * 40 - pi * bore**2) * 12, 2))
     expect(checks, "pin stock", round(pi * pin**2 * 20, 2))
@@ -82,6 +86,13 @@ for checks, last in zip(tasks["measured-choir-steps"], (45, 55)):
     for i in (1, 2):
         expect(checks, f"step at {40 * i}", 40 * i)
     expect(checks, "filled steps", 240 * 40 * sum(levels))
+
+balcony = tasks["measured-choir-steps"][1]
+rise = balcony["step at 80"]
+assert balcony["front rows"]["region"] == {
+    "y": [None, 2 * 40 + 2 * rise["tolerance"]],
+    "z": [None, rise["region"]["z"][0]],
+}
 
 # Read the footprint in perimeter order. The top repeats it six mm higher.
 obj = DEV / "measured-code-stamp" / "blank.obj"
@@ -124,6 +135,13 @@ for checks, width in zip(tasks["organic-manatee"], (14, 20)):
     expect(checks, "overall length", 60)
     bounds(checks, "paddle", -width / 2, width / 2)
     expect(checks, "paddle width", width)
+
+broad = tasks["organic-manatee"][1]
+length = broad["same length"]
+assert length["kind"] == "extent" and "region" not in length
+assert length["axis"] == "y" and length["stat"] == "span"
+expect(broad, "same length", 0)
+expect(broad, "same length", 0.1, "tolerance")
 
 for checks, left in zip(tasks["organic-molar"], (-14, -12)):
     expect(checks, "left tip", left)

@@ -39,7 +39,11 @@ Every check has a unique `name` within its phase, a measurement `kind`, an order
 
 ### Geometry conventions
 
-In the default scene, match each part name to a unique node and include its descendants. If there is no matching node, use all instances of the uniquely named mesh. Apply world transforms, count each triangle instance once and keep distinct named parts separate even where faces coincide. Work in right-handed coordinates with **+Z up, front toward -Y** and +X to the viewer's right from the front. Convert standard glTF world coordinates in meters from `(x, y, z)` to `(x, -z, y)` and multiply by 1,000 for millimeters or 100 for centimeters. The supplied OBJ is already in the brief's frame and units. Never fit, rescale or realign one delivery to another.
+Resolve all requested part roots in the default scene before assigning triangles. For each name use the unique matching node. If no node matches, use every node that instances the uniquely named mesh as a root for that part. Two names claiming the same root are ambiguous. Starting at each mesh node and walking toward the scene root, assign its triangles only to the first part root encountered. Apply world transforms, count each triangle instance once and keep distinct named parts separate even where faces coincide.
+
+Work in right-handed coordinates with **+Z up, front toward -Y** and +X to the viewer's right from the front. Convert standard glTF world coordinates in meters from `(x, y, z)` to `(x, -z, y)` and multiply by 1,000 for millimeters or 100 for centimeters. The supplied OBJ is already in the brief's frame and units. Never fit, rescale or realign one delivery to another.
+
+In every assignment, accept an inclusive `min`/`max` length range from `min − ε` through `max + ε`. Use `ε = 4 × 2⁻²⁴ × M`, where `M` is the largest absolute world coordinate of the listed parts in the check's units. Float32 rounding can move each coordinate by up to about `2⁻²⁴ × M`. For two endpoints in three dimensions the error factor is at most `2√3`, rounded up to four here. Keep counts exact and use stated target tolerances as written.
 
 Distances, coordinates, plane offsets and radii use the brief's `mm` or `cm`. Volumes use `mm3` or `cm3`. Other units are `count` and dimensionless `ratio`. An optional `region` is an intersection of closed axis intervals, for example `{"x":[null,0],"z":[null,-6]}`. A null endpoint is unbounded. Omitted axes are unrestricted. Clip triangles to the region, including points on cut edges, without adding caps. Omission selects the whole surface.
 
@@ -51,20 +55,22 @@ Only the following kinds are used. Fields in the middle column supplement the co
 
 | Kind | Fields | Measurement |
 | --- | --- | --- |
-| `extent` | `axis`, `stat`, optional `region` | Minimum coordinate (`min`), maximum (`max`) or their difference (`span`) across selected surfaces along `x`, `y` or `z`. An empty selection is undefined. |
+| `extent` | `axis`, `stat`, optional `region` and `against` | Minimum coordinate (`min`), maximum (`max`) or their difference (`span`) across selected surfaces along `x`, `y` or `z`. With `against: initial`, report the absolute difference between that statistic in the revision and the first GLB, using the same parts and region in both. An empty selection is undefined. |
 | `shells` | None | Number of edge-connected triangle components within the named part. |
 | `boundaries` | None | Number of simple loops of free edges across that part's shells. Zero means closed. |
 | `volume` | None | Sum of enclosed volumes of the part's separate solid shells. Use the absolute signed tetrahedral sum per consistently oriented closed shell. |
 | `clearance` | Optional `stat` | For each solid shell of the second part, measure its minimum Euclidean distance to the first solid, including face interiors and edges. Contact, overlap or containment gives zero. Report the smallest gap (`min`, default) or the largest (`max`) to test seating of every shell. |
 | `contacts` | None | Number of unordered pairs of distinct solid shells with zero clearance, including pairs within one listed part. |
 | `contours` | `plane`, `at`, `select` | Count section loops of the selected type. |
-| `radial_error` | `plane`, `at`, `select`, `radius` | Maximum absolute difference between the prescribed radius and distance to the coordinate axis normal to the plane, over all points on selected loops. Include chord interiors. An empty selection is undefined. |
+| `radial_error` | `plane`, `select`, `radius` | Worst absolute difference between the prescribed radius and distance to the coordinate axis normal to the section, over the full axial span defined below. |
 | `occupied` | `plane`, `at` | Count holes in the first part's section that each wholly contain exactly one outer contour of the second part, strictly inside the hole. |
 | `surface_error` | `against`, optional `region`, plus `plane` and `at` for reflection | Symmetric surface distance as defined below. |
 
 For topology, join coincident positions within each part across primitive and normal seams. Treat an edge split at an intervening vertex as the same chain on both sides. Do not join nearby distinct surfaces. A free edge belongs to exactly one triangle. Branched boundaries or nonmanifold incidences make the boundary count undefined.
 
-For sections, `plane` names the constant axis and `at` its coordinate. Take the planar boundary of the solid intersected with that plane, ignoring isolated tangencies and internal triangulation. Count closed contours once. From the unbounded exterior, even nesting depth selects `outer` outlines and odd depth selects `inner` holes.
+For sections, `plane` names the constant axis and `at` gives its coordinate for a single section. Take the planar boundary of the solid intersected with that plane, ignoring isolated tangencies and internal triangulation. Count closed contours once. From the unbounded exterior, even nesting depth selects `outer` outlines and odd depth selects `inner` holes.
+
+For `radial_error`, take the supremum over every section strictly between the part's measured minimum and maximum along `plane`. Include all points on the selected contours, including chord interiors and one-sided limits at both ends. An empty selection at any interior section makes the measurement undefined. A finite set of sampled sections alone cannot establish a pass.
 
 For `surface_error`, take the maximum of the two directed Hausdorff distances. Each direction uses the supremum over the entire source surface of the nearest distance to the other triangle surface. Vertex order, density and face indices need not match.
 
