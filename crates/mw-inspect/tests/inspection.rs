@@ -515,14 +515,43 @@ fn separate_coplanar_quads_with_nearly_parallel_diagonals() {
         &[vec![0, 1, 2, 3]],
     )
     .unwrap();
-    let r = relate(&left, &right, 0.).unwrap();
-    close(r.distance, 0.5_f64.sqrt());
-    assert_eq!(r.contact, Contact::Separate { gap: r.distance });
-    let d = describe(&joined(&left, &right), Some(6)).unwrap();
-    assert!(matches!(
-        d.self_intersection,
-        IntersectionTest::Checked { first_pair: None }
-    ));
+    for (first, second) in [(&left, &right), (&right, &left)] {
+        let r = relate(first, second, 0.).unwrap();
+        close(r.distance, 0.5_f64.sqrt());
+        assert_eq!(r.contact, Contact::Separate { gap: r.distance });
+        let d = describe(&joined(first, second), Some(6)).unwrap();
+        assert!(matches!(
+            d.self_intersection,
+            IntersectionTest::Checked { first_pair: None }
+        ));
+    }
+}
+
+#[test]
+fn coplanar_edges_cross_where_rounding_tilts_the_computed_normal() {
+    // Thin triangles in the plane y = 9x/8. Rounding makes Z, a direction
+    // inside that plane, the largest component of the edges' cross product.
+    let h = 2f64.powi(-53);
+    let f = |x: f64, z: f64| [x, 9. * x / 8., z * h / 16.];
+    let a = Mesh::from_faces(
+        vec![f(-0.25, 0.), f(0.25 + 4. * h, 26.), f(-0.25, -5.)],
+        &[vec![0, 1, 2]],
+    )
+    .unwrap();
+    let b = Mesh::from_faces(
+        vec![
+            f(-0.125 - 2. * h, 0.),
+            f(0.1875 - 4. * h, 29.),
+            f(0.1875 - 4. * h, 24.),
+        ],
+        &[vec![0, 1, 2]],
+    )
+    .unwrap();
+    for (first, second) in [(&a, &b), (&b, &a)] {
+        let r = relate(first, second, 0.).unwrap();
+        assert_eq!(r.distance, 0.);
+        assert_eq!(r.contact, Contact::Touching);
+    }
 }
 
 #[test]
