@@ -1,11 +1,18 @@
 //! The native boundary. Only mesh buffers and group names survive evaluation.
-use crate::validate;
+use crate::{local, validate};
 use manifold3d::{Manifold, MeshGL64, MeshGL64Options};
-use mw_geom::{FaceGroups, Mesh};
+use mw_geom::{FaceGroups, Mesh, Point};
 use std::sync::Arc;
 
-pub(super) fn solid(mesh: &Mesh, position: usize) -> Result<Manifold, String> {
+pub(super) fn solid(mesh: &Mesh, position: usize, origin: Point) -> Result<Manifold, String> {
     let id = i32::try_from(position).map_err(|_| format!("too many inputs at input {position}"))?;
+    let shifted;
+    let mesh = if origin == [0.; 3] {
+        mesh
+    } else {
+        shifted = mesh.transform(|p| local(p, origin))?;
+        &shifted
+    };
     import(mesh, id as u32).map_err(|e| format!("input {position}: {e}"))
 }
 
@@ -49,6 +56,7 @@ pub(super) fn output(
     solid: Manifold,
     sources: &[Arc<Mesh>],
     cut: Option<String>,
+    origin: Point,
 ) -> Result<Mesh, String> {
     solid.status().map_err(|e| e.to_string())?;
     let volume = solid.volume();
@@ -67,7 +75,16 @@ pub(super) fn output(
     } else {
         remap_groups(&data, sources, cut)?
     };
-    let positions = data.vert_properties().as_chunks::<3>().0.to_vec();
+    let mut positions = data.vert_properties().as_chunks::<3>().0.to_vec();
+    if origin != [0.; 3] {
+        for p in &mut positions {
+            for i in 0..3 {
+                if origin[i] != 0. {
+                    p[i] += origin[i];
+                }
+            }
+        }
+    }
     let indices = data
         .tri_verts()
         .into_iter()
@@ -80,6 +97,7 @@ pub(super) fn output(
     if !mesh.edge_topology().is_closed() {
         return Err("result is not a closed oriented surface".into());
     }
+    validate::result_contacts(&mesh)?;
     Ok(mesh)
 }
 
@@ -89,18 +107,22 @@ fn remap_groups(
     cut: Option<String>,
 ) -> Result<FaceGroups, String> {
     let mut groups = FaceGroups::new();
+    let mut has_members = false;
     for source in sources {
-        for name in source.face_groups().keys() {
+        for (name, members) in source.face_groups() {
+            has_members |= !members.is_empty();
             groups.entry(name.clone()).or_default();
         }
     }
     if let Some(name) = &cut {
         groups.entry(name.clone()).or_default();
+    } else if !has_members {
+        return Ok(groups);
     }
     let ids = data.run_original_id();
     let runs = data.run_index();
-    let faces = data.face_id();
-    if runs.len() != ids.len() + 1 || faces.len() != data.num_tri() {
+    let faces = if has_members { data.face_id() } else { vec![] };
+    if runs.len() != ids.len() + 1 || (has_members && faces.len() != data.num_tri()) {
         return Err("missing source face information on result".into());
     }
     for (id, span) in ids.into_iter().zip(runs.windows(2)) {
@@ -122,6 +144,9 @@ fn remap_groups(
         let src = sources
             .get(id as usize - 1)
             .ok_or("unknown result face source")?;
+        if src.face_groups().values().all(Vec::is_empty) {
+            continue;
+        }
         // One flat chain per source face, including faces in multiple groups.
         let mut first = vec![u32::MAX; src.face_count()];
         let mut next = vec![u32::MAX; end - start];
@@ -147,4 +172,29 @@ fn remap_groups(
         members.dedup();
     }
     Ok(groups)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn empty_groups_and_caps_need_no_source_face_ids() {
+        let points = vec![[0., 0., 0.], [1., 0., 0.], [0., 1., 0.], [0., 0., 1.]];
+        let plain = MeshGL64::new(points.as_flattened(), 3, &[0, 1, 2]).unwrap();
+        let trimmed = MeshGL64::new_with_options(
+            points.as_flattened(),
+            3,
+            &[0, 1, 2, 0, 2, 3],
+            MeshGL64Options::new().runs(&[0, 3, 6], &[1, 0]),
+        )
+        .unwrap();
+        let empty = FaceGroups::from([("removed".into(), vec![])]);
+        let source = Mesh::new(points, vec![0, 1, 2], vec![0, 3], empty.clone(), vec![]).unwrap();
+        let sources = [Arc::new(source)];
+        assert_eq!(remap_groups(&plain, &sources, None).unwrap(), empty);
+        let groups = remap_groups(&trimmed, &sources, Some("cap".into())).unwrap();
+        assert_eq!(groups["cap"], [1]);
+        assert!(groups["removed"].is_empty());
+    }
 }

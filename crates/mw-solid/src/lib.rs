@@ -4,7 +4,7 @@ mod validate;
 
 use manifold3d::{Manifold, OpType};
 use mw_core::{Evaluate, Kind, Operation, Parameter, Params, Registry, Value};
-use mw_geom::Mesh;
+use mw_geom::{Mesh, Point};
 use std::sync::Arc;
 
 /// Register solid Booleans, point-cloud hulls and plane trimming.
@@ -12,7 +12,7 @@ pub fn register(registry: &mut Registry<Mesh>) -> Result<(), String> {
     let repeat = |name, description, inputs, evaluate: Evaluate<Mesh>| Operation {
         name,
         description,
-        version: 1,
+        version: 2,
         params: vec![],
         inputs,
         repeat_last: true,
@@ -46,7 +46,7 @@ pub fn register(registry: &mut Registry<Mesh>) -> Result<(), String> {
     registry.register(Operation {
         name: "trim",
         description: "Keep the closed solid on the normal side of the plane and group the cut faces.",
-        version: 1,
+        version: 2,
         params: vec![
             Parameter {
                 name: "point",
@@ -74,17 +74,40 @@ pub fn register(registry: &mut Registry<Mesh>) -> Result<(), String> {
     })
 }
 
+fn local_origin(inputs: &[Arc<Mesh>]) -> Point {
+    let mut bounds = inputs[0].bounds();
+    for mesh in &inputs[1..] {
+        let other = mesh.bounds();
+        for i in 0..3 {
+            bounds.min[i] = bounds.min[i].min(other.min[i]);
+            bounds.max[i] = bounds.max[i].max(other.max[i]);
+        }
+    }
+    std::array::from_fn(|i| {
+        let (lo, hi) = (bounds.min[i], bounds.max[i]);
+        let center = lo.midpoint(hi);
+        // Shift only axes far from zero. Every coordinate is then within
+        // a factor of two of the midpoint, so subtraction is exact (Sterbenz).
+        if center.abs() > hi - lo { center } else { 0. }
+    })
+}
+
+fn local(p: Point, origin: Point) -> Point {
+    std::array::from_fn(|i| p[i] - origin[i])
+}
+
 fn boolean(inputs: &[Arc<Mesh>], op: OpType) -> Result<Mesh, String> {
-    let mut result = bridge::solid(&inputs[0], 1)?;
+    let origin = local_origin(inputs);
+    let mut result = bridge::solid(&inputs[0], 1, origin)?;
     for (i, mesh) in inputs.iter().enumerate().skip(1) {
-        let next = bridge::solid(mesh, i + 1)?;
+        let next = bridge::solid(mesh, i + 1, origin)?;
         result = result.boolean(&next, op);
         // Force this pair before loading another operand into the lazy CSG tree.
         result
             .status()
             .map_err(|e| format!("combining input {}: {e}", i + 1))?;
     }
-    bridge::output(result, inputs, None)
+    bridge::output(result, inputs, None, origin)
 }
 
 fn trim(mut params: Params, inputs: &[Arc<Mesh>]) -> Result<Mesh, String> {
@@ -98,14 +121,23 @@ fn trim(mut params: Params, inputs: &[Arc<Mesh>]) -> Result<Mesh, String> {
     if scale == 0. {
         return Err("normal must have nonzero length".into());
     }
+    let origin = local_origin(inputs);
+    let point = local(point, origin);
     let [x, y, z] = normal.map(|v| v / scale);
     let length = x.hypot(y).hypot(z);
     let unit = [x, y, z].map(|v| v / length);
-    let offset = unit.iter().zip(point).map(|(n, p)| n * p).sum::<f64>();
+    // Cancel coplanar terms before rounding the normal to unit length.
+    let dot = |n: Point| n.into_iter().zip(point).map(|(n, p)| n * p).sum::<f64>();
+    let numerator = dot(normal);
+    let offset = if !numerator.is_finite() || (scale < 1. && !numerator.is_normal()) {
+        dot([x, y, z])
+    } else {
+        numerator / scale
+    } / length;
     if !offset.is_finite() {
         return Err("plane offset exceeds the finite coordinate range".into());
     }
-    let solid = bridge::solid(&inputs[0], 1)?;
+    let solid = bridge::solid(&inputs[0], 1, origin)?;
     // Manifold constructs the cutter with asin(unit.z), which loses a
     // small tilt near either pole. Use an exact quarter turn about Y to
     // keep the argument away from those endpoints.
@@ -118,7 +150,7 @@ fn trim(mut params: Params, inputs: &[Arc<Mesh>]) -> Result<Mesh, String> {
     } else {
         solid.trim_by_plane(unit, offset)
     };
-    bridge::output(trimmed, inputs, Some(group))
+    bridge::output(trimmed, inputs, Some(group), origin)
 }
 
 fn hull(_: Params, inputs: &[Arc<Mesh>]) -> Result<Mesh, String> {
@@ -130,15 +162,16 @@ fn hull(_: Params, inputs: &[Arc<Mesh>]) -> Result<Mesh, String> {
         }
         validate::scale(mesh).map_err(|e| format!("input {}: {e}", i + 1))?;
     }
-    let solid = if inputs.len() == 1 {
+    let origin = local_origin(inputs);
+    let solid = if inputs.len() == 1 && origin == [0.; 3] {
         Manifold::hull_pts(inputs[0].positions())
     } else {
         let mut points = Vec::with_capacity(count);
         for mesh in inputs {
-            points.extend_from_slice(mesh.positions());
+            points.extend(mesh.positions().iter().map(|&p| local(p, origin)));
         }
         Manifold::hull_pts(&points)
     };
     // A hull is built from points. It has no source polygons.
-    bridge::output(solid, &[], None)
+    bridge::output(solid, &[], None, origin)
 }

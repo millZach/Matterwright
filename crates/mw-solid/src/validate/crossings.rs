@@ -4,14 +4,17 @@ use super::{cross, sub};
 use mw_geom::{Mesh, Point, Triangle};
 use robust::{Coord, Coord3D, orient2d, orient3d};
 
-struct Span<'a> {
+struct Span {
     min: Point,
     max: Point,
-    triangle: &'a Triangle,
+    triangle: Triangle,
 }
 
-pub(super) fn check(mesh: &Mesh, triangles: &[Triangle]) -> Result<(), String> {
-    let points = |t: &Triangle| t.indices.map(|i| mesh.positions()[i as usize]);
+pub(super) fn check(
+    mesh: &Mesh,
+    triangles: impl ExactSizeIterator<Item = Triangle>,
+) -> Result<(), String> {
+    let points = |t: Triangle| t.indices.map(|i| mesh.positions()[i as usize]);
     let mut spans = Vec::with_capacity(triangles.len());
     let mut widths = [0.; 3];
     for triangle in triangles {

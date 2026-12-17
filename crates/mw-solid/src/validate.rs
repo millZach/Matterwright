@@ -113,6 +113,18 @@ pub(super) fn surface(
         }
     }
     drop(shells);
-    crossings::check(mesh, triangles)?;
+    crossings::check(mesh, triangles.iter().copied())?;
     Ok(probes)
+}
+
+pub(super) fn result_contacts(mesh: &Mesh) -> Result<(), String> {
+    // The kernel already supplied triangles. Stream them into the same
+    // contact check as the next operation would run on this mesh.
+    let (indices, _) = mesh.indices().as_chunks::<3>();
+    let triangles = indices.iter().enumerate().map(|(face, &indices)| Triangle {
+        indices,
+        face: face as u32,
+    });
+    crossings::check(mesh, triangles)
+        .map_err(|e| format!("result shells touch at an edge or point ({e})"))
 }

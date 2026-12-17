@@ -206,12 +206,16 @@ fn keep_the_normal_side_and_tag_only_the_cut() {
             f.iter().all(|&v| half.positions()[v as usize][2] == 0.)
         );
     }
-    let offset = evaluate(json!({
-        "a":{"op":"box"},
-        "out":{"op":"trim","inputs":["a"],"params":{"point":[0.25,9,1],"normal":[2,0,0]}}
-    }));
-    assert_eq!(volume(&offset), 0.25);
-    assert!(!offset.face_groups()["cut"].is_empty());
+    for x in [0., -5e8] {
+        let offset = evaluate(json!({
+            "a":{"op":"box"},
+            "b":{"op":"translate","inputs":["a"],"params":{"offset":[x,0,0]}},
+            "out":{"op":"trim","inputs":["b"],"params":{"point":[x+0.25,9,1],"normal":[2,0,0]}}
+        }));
+        assert_eq!(volume(&offset), 0.25);
+        assert_eq!(offset.bounds().min[0], x + 0.25);
+        assert!(!offset.face_groups()["cut"].is_empty());
+    }
     let tangent = evaluate(json!({
         "a":{"op":"box"},
         "out":{"op":"trim","inputs":["a"],"params":{"point":[0,0,-0.5]}}
@@ -320,6 +324,100 @@ fn reject_open_inward_and_intersecting_inputs_by_position() {
             "out":{"op":"union","inputs":["pinch"]}
         }),
         &["input 1", "pinched vertex"],
+    );
+}
+
+#[test]
+fn translated_reversed_shell_is_not_a_cavity() {
+    refusal(
+        json!({
+            "body":{"op":"box","params":{"size":[2,2,2]}},
+            "plate":{"op":"box","params":{"size":[1,1,0.003]}},
+            "flipped":{"op":"flip","inputs":["plate"]},
+            "above":{"op":"translate","inputs":["flipped"],"params":{"offset":[0,0,1.004]}},
+            "pair":{"op":"join","inputs":["body","above"]},
+            "far":{"op":"translate","inputs":["pair"],"params":{"offset":[5e8,0,0]}},
+            "out":{"op":"union","inputs":["far"]}
+        }),
+        &["input 1", "shell 2", "inward"],
+    );
+}
+
+#[test]
+fn translated_hull_keeps_every_corner() {
+    let hull = evaluate(json!({
+        "a":{"op":"box"},
+        "far":{"op":"translate","inputs":["a"],"params":{"offset":[5e6,0,0]}},
+        "out":{"op":"hull","inputs":["far"]}
+    }));
+    assert_eq!(hull.face_count(), 12);
+    assert_eq!(volume(&hull), 1.);
+    assert!(hull.positions().contains(&[5e6 + 0.5, 0.5, 0.5]));
+}
+
+#[test]
+fn translated_union_preserves_the_gap_and_original_vertices() {
+    let mut nodes = json!({
+        "a":{"op":"box","params":{"size":[2,2,0.01]}},
+        "base":{"op":"translate","inputs":["a"],"params":{"offset":[5e8,0,0]}},
+        "top":{"op":"translate","inputs":["base"],"params":{"offset":[0,0,0.0101]}},
+        "out":{"op":"union","inputs":["base","top"]}
+    });
+    let plates = evaluate(nodes.clone());
+    assert_eq!(
+        plates.edge_topology().connected_shells().into_iter().max(),
+        Some(1)
+    );
+    close(volume(&plates), 0.08);
+    nodes["out"]["op"] = json!("join");
+    let original = run(nodes).0.unwrap();
+    assert_eq!(plates.vertex_count(), original.vertex_count());
+    for p in original.positions() {
+        assert!(
+            plates
+                .positions()
+                .iter()
+                .any(|q| p.map(f64::to_bits) == q.map(f64::to_bits))
+        );
+    }
+}
+
+#[test]
+fn trim_uses_the_same_plane_for_distant_coplanar_points() {
+    for point in [[0.; 3], [1e9; 3]] {
+        let half = evaluate(json!({
+            "cube":{"op":"box","params":{"size":[1e-5,1e-5,1e-5]}},
+            "out":{"op":"trim","inputs":["cube"],"params":{"normal":[3,5,-8],"point":point}}
+        }));
+        close(volume(&half), 5e-16);
+    }
+}
+
+#[test]
+fn refuse_edge_and_point_contacts_at_the_producing_operation() {
+    for offset in [[1, 1, 0], [1, 1, 1]] {
+        refusal(
+            json!({
+                "a":{"op":"box"},
+                "b":{"op":"translate","inputs":["a"],"params":{"offset":offset}},
+                "out":{"op":"union","inputs":["a","b"]}
+            }),
+            &[
+                "union in node out",
+                "result shells touch at an edge or point",
+            ],
+        );
+    }
+    refusal(
+        json!({
+            "a":{"op":"box"},
+            "b":{"op":"cylinder","params":{"height":2,"segments":8,"bottom_radius":0.5,"top_radius":0.5}},
+            "out":{"op":"difference","inputs":["a","b"]}
+        }),
+        &[
+            "difference in node out",
+            "result shells touch at an edge or point",
+        ],
     );
 }
 
