@@ -38,8 +38,11 @@ The grader reopens each delivery and writes JSON to stdout or atomically replace
 Omit `--revision` to grade just the initial delivery. A phase is `accepted` if every required check passes.
 
 - `pass` means the entire measurement interval lies inside the inclusive limits.
-- `fail` means it lies outside, or exactly one surface in a preservation comparison is empty.
+- `fail` means it lies outside, or exactly one clipped surface in a surface comparison is empty.
 - `no_evidence` means missing or ambiguous input, undefined geometry or unresolved uncertainty.
+
+When a value equals a limit, the grader decides the result if it can make the comparison exactly from the stored coordinates. Otherwise it may report `no_evidence`.
+When a comparison spans two deliveries, the reason for a missing part identifies the first or revised delivery.
 
 Exit code 0 means a report was produced, even for unreadable or rejected deliveries.
 An unreadable first file only blocks revision checks using `against: initial` or `ratio`.
@@ -65,13 +68,19 @@ Every check has a unique `name` within its phase, a measurement `kind`, an order
 
 ### Geometry conventions
 
-Resolve all requested part roots in the default scene before assigning triangles. For each name use the unique matching node. If no node matches, use every node that instances the uniquely named mesh as a root for that part. Two names claiming the same root are ambiguous. Starting at each mesh node and walking toward the scene root, assign its triangles only to the first part root encountered. Apply world transforms, count each triangle instance once and keep distinct named parts separate even where faces coincide.
+Use the union of the part names in the initial, replacement and preservation checks in both files, even when grading only the first file. Resolve all requested part roots in the default scene before assigning triangles. For each name use the unique matching node. If several nodes share a requested name, report that name as ambiguous and skip those nodes as roots for it. Their triangles go to the next part root toward the scene root. If no node matches, use every node that instances the uniquely named mesh as a root for that part. Two names claiming the same root are ambiguous.
+
+Starting at each mesh node and walking toward the scene root, assign its triangles only to the first part root encountered. Apply world transforms, count each triangle instance once and keep distinct named parts separate even where faces coincide. Before any measurement, discard and note triangles with exactly zero area in world space. Report missing evidence for a part with no triangles left.
 
 Work in right-handed coordinates with **+Z up, front toward -Y** and +X to the viewer's right from the front. Convert standard glTF world coordinates in meters from `(x, y, z)` to `(x, -z, y)` and multiply by 1,000 for millimeters or 100 for centimeters. The supplied OBJ is already in the brief's frame and units. Never fit, rescale or realign one delivery to another.
 
-In every assignment, accept an inclusive `min`/`max` length range from `min − ε` through `max + ε`, where `ε = min(4 × 2⁻²⁴ × M, 10⁻⁵ × D)`. `M` is the largest absolute value, in the check's units, among the listed parts' world coordinates, their stored vertex positions and the translations of their nodes and ancestors, because positions round before a node transform is applied. `D` is the diagonal of the box that bounds the listed parts in world coordinates. Float32 rounding can move each coordinate by up to about `2⁻²⁴ × M`. For two endpoints in three dimensions the error factor is at most `2√3`, rounded up to four here. The cap keeps a model stored far from the origin, or behind large canceling offsets, from widening its own limits: parts that span 100 mm never gain more than 0.001 mm. A file whose rounding exceeds the cap is graded on what it stores. Keep counts exact and use stated target tolerances as written.
+In every assignment, accept an inclusive `min`/`max` length range from `min − ε` through `max + ε`, where `ε = min(4 × 2⁻²⁴ × M, 10⁻⁵ × D)`. `M` is the largest absolute value, in the check's units, among the listed parts' world coordinates, their stored vertex positions and the translations of their nodes and ancestors, because positions round before a node transform is applied. `D` is the diagonal of the box that bounds the listed parts in world coordinates. For a length range with `against: initial`, compute `M` and `D` from the revised delivery alone, before clipping.
 
-Distances, coordinates, plane offsets and radii use the brief's `mm` or `cm`. Volumes use `mm3` or `cm3`. Other units are `count` and dimensionless `ratio`. An optional `region` is an intersection of closed axis intervals, for example `{"x":[null,0],"z":[null,-6]}`. A null endpoint is unbounded. Omitted axes are unrestricted. Clip triangles to the region, including points on cut edges, without adding caps. Omission selects the whole surface.
+Float32 rounding can move each coordinate by up to about `2⁻²⁴ × M`. For two endpoints in three dimensions the error factor is at most `2√3`, rounded up to four here. The cap keeps a model stored far from the origin, or behind large canceling offsets, from widening its own limits. Parts that span 100 mm never gain more than 0.001 mm. A file whose rounding exceeds the cap is graded on what it stores. Keep counts exact and use stated target tolerances as written.
+
+Distances, coordinates, plane offsets and radii use the brief's `mm` or `cm`. Volumes use `mm3` or `cm3`. For `count` and dimensionless `ratio` checks, read geometric inputs in the length unit of the first dimensional check, scanning initial, replacement and preservation checks in that order. Use millimeters if there is none.
+
+An optional `region` is an intersection of closed axis intervals, for example `{"x":[null,0],"z":[null,-6]}`. A null endpoint is unbounded. Omitted axes are unrestricted. Clip triangles to the region, including points on cut edges, without adding caps. Omission selects the whole surface.
 
 Use exact geometric definitions below. A numerical implementation may bound error adaptively. Refine uncertain results near a threshold. Missing or ambiguous parts, non-finite positions, undefined measurements or unresolved numerical uncertainty cannot earn a pass. Report missing evidence separately from a measured violation. No unrequested symmetry, contact, closure or physical plausibility test may disqualify a design.
 
@@ -89,19 +98,25 @@ Only the following kinds are used. Fields in the middle column supplement the co
 | `contacts` | None | Number of unordered pairs of distinct solid shells with zero clearance, including pairs within one listed part. |
 | `contours` | `plane`, `at`, `select` | Count section loops of the selected type. |
 | `radial_error` | `plane`, `select`, `radius` | Worst absolute difference between the prescribed radius and distance to the coordinate axis normal to the section, over the full axial span defined below. |
-| `occupied` | `plane`, `at` | Count holes in the first part's section that each wholly contain exactly one outer contour of the second part, strictly inside the hole. |
+| `occupied` | `plane`, `at` | Count holes in the first part's section that each wholly contain exactly one outer contour of the second part. The entire contour must lie strictly inside the hole's loop and strictly outside every island of the first part within it. |
 | `surface_error` | `against`, optional `region`, plus `plane` and `at` for reflection | Symmetric surface distance as defined below. |
 
-For topology, join coincident positions within each part across primitive and normal seams. Treat an edge split at an intervening vertex as the same chain on both sides. Do not join nearby distinct surfaces. A free edge belongs to exactly one triangle. Branched boundaries or nonmanifold incidences make the boundary count undefined.
+For topology, join coincident positions within each part across primitive and normal seams. Treat an edge split at an intervening vertex as the same chain on both sides. Do not join nearby distinct surfaces. A free edge belongs to exactly one triangle. The boundary count is undefined only if an edge belongs to more than two triangles or more than two free edges meet at a vertex.
 
-For sections, `plane` names the constant axis and `at` gives its coordinate for a single section. Take the planar boundary of the solid intersected with that plane, ignoring isolated tangencies and internal triangulation. Count closed contours once. From the unbounded exterior, even nesting depth selects `outer` outlines and odd depth selects `inner` holes.
+Two closed shells that meet only at a point remain separate, keep their volumes, count as one contact and have zero boundaries. This holds even when the point lies on an edge, whether or not the edge is split there.
+
+For solid measurements, infer consistent winding within each shell. Report missing evidence if no consistent orientation exists.
+
+Measure `volume`, `contours`, `occupied`, `clearance` and `contacts` on the stored shells without first testing for self-crossings. A crossing makes a measurement undefined only if it prevents that measurement, for example when crossing contours have no clear nesting depth in the requested section.
+
+For sections, `plane` names the constant axis and `at` gives its coordinate for a single section. Fill each shell's section separately and take their union, even for nested shells. Volume still adds each shell's absolute volume separately. Take the planar boundary of the union, ignoring isolated tangencies and internal triangulation. Count closed contours once. From the unbounded exterior, even nesting depth selects `outer` outlines and odd depth selects `inner` holes.
 
 For `radial_error`, take the supremum over every section strictly between the part's measured minimum and maximum along `plane`. Include all points on the selected contours, including chord interiors and one-sided limits at both ends. An empty selection at any interior section makes the measurement undefined. A finite set of sampled sections alone cannot establish a pass.
 
-For `surface_error`, take the maximum of the two directed Hausdorff distances. Each direction uses the supremum over the entire source surface of the nearest distance to the other triangle surface. Vertex order, density and face indices need not match.
+For `surface_error`, take the maximum of the two directed Hausdorff distances. Each direction uses the supremum over the entire source surface of the nearest distance to the other triangle surface. Vertex order, density and face indices need not match. Two empty clips have zero distance. If only one is empty the comparison fails.
 
-- With `against: initial`, compare each listed part to the same name in the first GLB. Apply the same region to both surfaces and take the largest per-part error. Two empty clips agree. If only one is empty the preservation check fails.
-- With `against: mirror`, reflect the first listed part across the specified plane and compare to the second in the same delivery. Reflection maps the chosen coordinate to twice `at` minus that coordinate.
+- With `against: initial`, compare each listed part to the same name in the first GLB. Apply the same region to both surfaces and take the largest per-part error.
+- With `against: mirror`, reflect the first listed part across the specified plane, then clip both surfaces to the region and compare them in the same delivery. Reflection maps the chosen coordinate to twice `at` minus that coordinate.
 - For `ratio`, divide the distance by the diagonal of the axis-aligned bounding box of all listed initial parts together before clipping. A zero diagonal is undefined.
 
 A numerical pass establishes only the measured requirements. In particular, a view-only edit is checked for unchanged geometry here. Delivery of the new view is separate review evidence.

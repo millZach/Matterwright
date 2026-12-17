@@ -238,12 +238,14 @@ class Delivery:
             self.error = f"Unreadable GLB: {e}"
             self.notes.add(self.error)
 
-    def part(self, name):
+    def part(self, name, delivery=None):
         if self.error:
             raise Undefined(self.error)
         if name in self.errors:
             raise Undefined(self.errors[name])
-        require(name in self.parts, f"missing part {name}")
+        if name not in self.parts:
+            where = f" in the {delivery} delivery" if delivery else ""
+            raise Undefined(f"missing part {name}{where}")
         return self.parts[name]
 
     def read(self, reader, names):
@@ -281,9 +283,11 @@ class Delivery:
 
         claims = defaultdict(list)
         for name in sorted(names):
+            if len(node_names[name]) > 1:
+                self.errors[name] = f"ambiguous part {name}"
+                continue
             roots = node_names[name] or meshes[name]
-            if len(node_names[name]) > 1 or (not node_names[name] and len({
-                    instances[i][0] for i in roots}) > 1):
+            if len({instances[i][0] for i in roots}) > 1:
                 self.errors[name] = f"ambiguous part {name}"
             for i in roots:
                 claims[i].append(name)

@@ -124,12 +124,12 @@ def arrangement(layers):
     return boundary
 
 
-def section(solids, axis, at, select):
-    return slice_faces([s.faces for s in solids if s.box[0][axis] <= at <= s.box[1][axis]],
-                       axis, at, select)[0]
+def section(solids, axis, at):
+    groups = [s.faces for s in solids if s.box[0][axis] <= at <= s.box[1][axis]]
+    return slice_faces(groups, axis, at)[0]
 
 
-def slice_faces(groups, axis, at, select):
+def slice_faces(groups, axis, at, *, embedded=False):
     # Each closed shell contributes its filled section. Nested solids form a union.
     layers = []
     level = False
@@ -153,25 +153,34 @@ def slice_faces(groups, axis, at, select):
             layers.append(above)
         if below and below.keys() != above.keys():
             layers.append(below)
-    if not layers:
-        return [], {}
-    if not level and len(layers) == 1:
+    # Only the radial sweep has already ruled out crossings within one shell.
+    # Else split even a lone contour at intersections so loops can detect bad junctions.
+    if embedded and not level and len(layers) == 1:
         boundary = layers[0]
     else:
         boundary = arrangement(layers)
-    contours = loops(boundary)[select]
-    return contours, boundary
+    return loops(boundary), boundary
 
 
-def contains(hole, loop):
-    if not winding(loop[0][0], hole):
-        return False
-    return all(not list(intersections(a, b, c, d))
-               for a, b in hole for c, d in loop)
-
-
-def occupied(holes, outlines):
-    return sum(sum(contains(hole, loop) for loop in outlines) == 1 for hole in holes)
+def occupied(contours, outlines):
+    holes = contours["inner"]
+    if not holes:
+        return 0
+    rings = holes + contours["outer"]
+    # Among nested loops the smallest enclosing loop decides whether this is
+    # a hole, an island of material, or a hole through that island.
+    order = sorted(range(len(rings)), key=lambda i: abs(sum(det(a, b) for a, b in rings[i])))
+    counts = [0]*len(holes)
+    for outline in outlines:
+        if any(any(intersections(a, b, c, d))
+               for ring in rings for a, b in ring for c, d in outline):
+            continue
+        for i in order:
+            if winding(outline[0][0], rings[i]):
+                if i < len(holes):
+                    counts[i] += 1
+                break
+    return counts.count(1)
 
 
 def partitions(face, others):
@@ -301,13 +310,15 @@ def radial(solids, axis, select, radius):
     least, most = None, 0
     for low, high, active in sweep(solids, axis):
         if low == high:
-            contours, _ = slice_faces(active, axis, low, select)
+            rings, _ = slice_faces(active, axis, low, embedded=True)
+            contours = rings[select]
             require(contours, "empty selected contour at an interior section")
             for a, b in chain.from_iterable(contours):
                 least = min(least, point_edge(zero, (*a, 0), (*b, 0)))
                 most = max(most, norm2((*a, 0)))
             continue
-        contours, sources = slice_faces(active, axis, Q(low+high, 2), select)
+        rings, sources = slice_faces(active, axis, Q(low+high, 2), embedded=True)
+        contours = rings[select]
         require(contours, "empty selected contour between section events")
         selected = (sources[e] for e in chain.from_iterable(contours))
         for patch in clip(selected, {axis: (low, high)}):

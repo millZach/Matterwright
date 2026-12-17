@@ -51,9 +51,9 @@ def chains(faces):
             prev = p
 
 
-def interrupted(boundary, vertices):
-    """A free edge may also branch at a vertex with no collinear incident edge."""
-    order = [sorted(vertices, key=lambda p: p[i]) for i in range(3)]
+def interrupted(boundary):
+    """A free edge may pass through another boundary vertex without being split."""
+    order = [sorted(boundary, key=lambda p: p[i]) for i in range(3)]
     axes = [[p[i] for p in row] for i, row in enumerate(order)]
     for a, neighbors in boundary.items():
         for b in neighbors:
@@ -76,7 +76,7 @@ class Topology:
         adjacent = [[] for _ in faces]
         boundary = defaultdict(list)
         fans = defaultdict(list)
-        self.solid_incidence = True
+        valid_edges = True
         for a, b, uses in chains(faces):
             if len(uses) == 1:
                 boundary[a].append(b)
@@ -84,7 +84,7 @@ class Topology:
                 fans[a].append((uses[0][0], uses[0][0]))
                 fans[b].append((uses[0][0], uses[0][0]))
             elif len(uses) > 2:
-                self.solid_incidence = False
+                valid_edges = False
             i, sign = uses[0]
             for j, flag in uses[1:]:
                 adjacent[i].append((j, flag == sign))
@@ -118,25 +118,23 @@ class Topology:
                         self.orientable = False
             self.shells.append(group)
         del adjacent
-        self.manifold = self.solid_incidence and all(len(v) == 2 for v in boundary.values())
-        if boundary and self.manifold and interrupted(boundary, fans):
-            self.manifold = False
+        self.valid_boundaries = (valid_edges and all(len(v) <= 2 for v in boundary.values())
+                                 and not interrupted(boundary))
+        self.loops = sum(1 for _ in components(boundary))
+        self.solid_incidence = valid_edges
         for links in fans.values():
             graph = defaultdict(list)
             for i, j in links:
                 graph[i].append(j)
                 graph[j].append(i)
             groups = [shell[group[0]] for group in components(graph)]
-            if len(groups) > 1:
-                self.manifold = False
-                # A vertex shared only between shells still permits a solid per shell.
-                if len(set(groups)) < len(groups):
-                    self.solid_incidence = False
-        self.loops = sum(1 for _ in components(boundary))
+            # A vertex shared only between shells still permits a solid per shell.
+            if len(set(groups)) < len(groups):
+                self.solid_incidence = False
 
     @property
     def boundaries(self):
-        require(self.manifold, "branched boundary or nonmanifold incidence")
+        require(self.valid_boundaries, "branched boundary or edge with more than two triangles")
         return self.loops
 
     @cached_property

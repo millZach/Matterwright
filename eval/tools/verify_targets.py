@@ -27,7 +27,10 @@ def read(folder):
     assert fixed and fixed.keys().isdisjoint(first), folder
     for c in fixed.values():
         assert c["kind"] in {"surface_error", "extent"} and c["against"] == "initial", folder
-    for c in [*first.values(), *edits.values(), *fixed.values()]:
+    checks = [*first.values(), *edits.values(), *fixed.values()]
+    units = {c["units"] for c in checks} - {"count", "ratio"}
+    assert units <= {"mm", "mm3"} or units <= {"cm", "cm3"}, (folder, units)
+    for c in checks:
         assert c["source"] in brief, (folder, c["name"])
         if c["kind"] in {"surface_error", "radial_error"}:
             assert c["target"] == 0, (folder, c["name"])
