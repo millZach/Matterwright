@@ -32,6 +32,17 @@ pub(crate) enum ClosedShells {
     ByFace(Vec<usize>),
 }
 
+enum Pairing {
+    Closed(ClosedShells),
+    NotClosed,
+    /// The search budget ran out. Use the sorted edge index instead.
+    TooManyProbes,
+}
+
+/// Average list entries one reverse edge use may visit before `pair_edges`
+/// gives up. It bounds the search at vertices with many higher neighbors.
+const PROBES_PER_PAIR: usize = 8;
+
 fn directed_edges(polygon: &[u32]) -> impl Iterator<Item = (u32, u32)> {
     let mut previous = polygon[polygon.len() - 1];
     polygon
@@ -109,10 +120,12 @@ impl Mesh {
         }
         // Avoid vertex-sized tables on sparse inputs, and bound the work of
         // searching lists at high-valence vertices.
-        if self.vertex_count() <= corners
-            && let Ok(result) = self.pair_edges()
-        {
-            return result;
+        if self.vertex_count() <= corners {
+            match self.pair_edges() {
+                Pairing::Closed(shells) => return Some(shells),
+                Pairing::NotClosed => return None,
+                Pairing::TooManyProbes => {}
+            }
         }
         let edges = self.edge_topology();
         edges
@@ -120,16 +133,16 @@ impl Mesh {
             .then(|| ClosedShells::ByFace(edges.connected_shells()))
     }
 
-    // Ok(None) means the mesh isn't closed. Err requests the sorted fallback
-    // after eight probes per pair on average, bounding worst-case search time.
-    fn pair_edges(&self) -> Result<Option<ClosedShells>, ()> {
+    fn pair_edges(&self) -> Pairing {
         struct Link {
             to: u32,
             face: u32,
             next: u32,
         }
-        // Both face and link counts are strictly below the number of corners.
-        const END: u32 = u32::MAX;
+        // Both face and link counts are strictly below the number of corners,
+        // so neither marker is a valid link or face.
+        const END: u32 = u32::MAX; // No further link in a vertex's list.
+        const MATCHED: u32 = u32::MAX; // Replaces the face of a paired link.
         let pairs = self.indices().len() / 2;
         let mut first = vec![END; self.vertex_count()];
         let mut used = vec![false; self.vertex_count()];
@@ -140,20 +153,20 @@ impl Mesh {
                 used[from as usize] = true;
                 if from < to {
                     if links.len() == pairs {
-                        return Ok(None);
+                        return Pairing::NotClosed;
                     }
                     let next = std::mem::replace(&mut first[from as usize], links.len() as u32);
                     links.push(Link { to, face, next });
                 } else if from == to {
-                    return Ok(None);
+                    return Pairing::NotClosed;
                 }
             }
         }
         if links.len() != pairs {
-            return Ok(None);
+            return Pairing::NotClosed;
         }
         let mut parent: Vec<_> = (0..self.face_count()).collect();
-        let mut budget = pairs.saturating_mul(8);
+        let mut budget = pairs.saturating_mul(PROBES_PER_PAIR);
         for (face, polygon) in self.faces().enumerate() {
             let face = face as u32;
             for (from, to) in directed_edges(polygon) {
@@ -163,19 +176,22 @@ impl Mesh {
                 let mut cursor = first[to as usize];
                 loop {
                     if cursor == END {
-                        return Ok(None);
+                        return Pairing::NotClosed;
                     }
-                    budget = budget.checked_sub(1).ok_or(())?;
+                    let Some(rest) = budget.checked_sub(1) else {
+                        return Pairing::TooManyProbes;
+                    };
+                    budget = rest;
                     let link = &mut links[cursor as usize];
                     if link.to == from {
                         // Keep matched links in place. A second use of the same
                         // edge always finds the same link and fails. Equal counts
                         // then imply all forward uses were matched exactly once.
-                        if link.face == END || link.face == face {
-                            return Ok(None);
+                        if link.face == MATCHED || link.face == face {
+                            return Pairing::NotClosed;
                         }
                         unite(&mut parent, face as usize, link.face as usize);
-                        link.face = END;
+                        link.face = MATCHED;
                         break;
                     }
                     cursor = link.next;
@@ -183,13 +199,13 @@ impl Mesh {
             }
         }
         let ids = dense_ids(parent);
-        Ok(Some(
+        Pairing::Closed(
             if ids.iter().all(|&id| id == 0) && used.into_iter().all(|v| v) {
                 ClosedShells::WholeMesh
             } else {
                 ClosedShells::ByFace(ids)
             },
-        ))
+        )
     }
 
     pub(crate) fn face_area_vector(&self, face: &[u32]) -> (Point, i32) {

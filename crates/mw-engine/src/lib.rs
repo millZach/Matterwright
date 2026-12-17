@@ -211,7 +211,7 @@ impl Engine {
             let mesh = self.session.evaluate_with(scene, part, |mesh| {
                 // Measurement can use two processors. Overlap it with encoding
                 // and publication only when a third processor is available.
-                if mesh.face_count() >= 32_768
+                if mesh.face_count() >= Mesh::PARALLEL_MEASURE_FACES
                     && thread::available_parallelism().is_ok_and(|n| n.get() >= 3)
                 {
                     let mesh = Arc::clone(mesh);

@@ -168,8 +168,40 @@ fn large_output_matches_v1_bytes_and_requires_successful_publication() {
         blake3::hash(&fs::read(mesh).unwrap()).to_hex().as_str(),
         "1aaa661b120efc4dfe74c2fab0132e02398d6aed4fb43b06b9436f239814845b"
     );
-    let warm = send(&mut project.engine(None), run);
+    let warm = send(&mut project.engine(None), run.clone());
     assert_eq!(serde_json::to_vec(&warm).unwrap(), expected);
+    answered_from_measurements(&project, run, expected);
+}
+
+// The reply equals the pinned one apart from `stats`, and nothing was computed.
+fn answered_from_measurements(project: &Project, mut run: Value, expected: &[u8]) {
+    run["stats"] = json!(true);
+    let warm = success(&mut project.engine(None), run);
+    let expected = &serde_json::from_slice::<Value>(expected).unwrap()["result"];
+    for field in ["parts", "revision", "units"] {
+        assert_eq!(warm[field], expected[field]);
+    }
+    assert_eq!(warm["stats"]["computed"], 0);
+    let visits = warm["stats"]["operations"].as_array().unwrap();
+    assert_eq!(visits.len(), 1);
+    assert_eq!(visits[0]["source"], "measurements");
+}
+
+#[test]
+fn large_closed_solid_matches_the_bytes_of_single_threaded_measurement() {
+    // One closed shell of 98,304 faces, above `Mesh::PARALLEL_MEASURE_FACES`. The
+    // engine before the worker threads, which measured on one thread, gave these bytes.
+    let project = Project::new("large-solid");
+    let script = "b=box size=[2,3,4]\ns=subdivide b levels=7\npart solid=s";
+    let run = json!({"request":"run","script":script});
+    let expected = br#"{"ok":true,"result":{"parts":{"solid":{"id":"12b2a3e866e60ed0a5cf816e5cc13ac6e3452bcfeb86ad6ab016fb30613acb9c","measurements":{"bounds":{"max":[0.839506172839506,1.2592592592592589,1.679012345679012],"min":[-0.839506172839506,-1.2592592592592589,-1.679012345679012]},"face_count":98304,"surface_area":20.379313442090282,"vertex_count":98306,"volume":7.8607793349538}}},"revision":"98e1f9eb024e3a1a210c1034c3d2ea886f59c7e94770a79758103aada2987c42","units":"m"}}"#;
+    let reply = || serde_json::to_vec(&send(&mut project.engine(None), run.clone())).unwrap();
+    // A fresh output is measured while the store writes it.
+    assert_eq!(reply(), expected);
+    // Without its record, the stored mesh is loaded and measured again.
+    fs::remove_dir_all(project.0.join("measurements")).unwrap();
+    assert_eq!(reply(), expected);
+    answered_from_measurements(&project, run.clone(), expected);
 }
 
 #[test]

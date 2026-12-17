@@ -177,6 +177,23 @@ fn closure_and_shell_measurements_preserve_the_original_values() {
 }
 
 #[test]
+fn open_and_forked_meshes_with_even_corner_counts_have_no_volume() {
+    // An even corner count passes the parity check, so both meshes reach the
+    // edge pairing. Each has as many low-to-high uses as high-to-low ones.
+    let (mut points, mut faces) = tetrahedron();
+    let sheet = Mesh::from_faces(points.clone(), &[vec![0, 2, 1], vec![0, 1, 3]]).unwrap();
+    assert_eq!(sheet.measure().volume, None);
+    assert!(!sheet.edge_topology().is_closed());
+
+    // Edges 0-1 and 0-2 each get a third use.
+    points.push([0., -1., 0.]);
+    faces.extend([vec![0, 1, 4], vec![4, 2, 0]]);
+    let fork = Mesh::from_faces(points, &faces).unwrap();
+    assert_eq!(fork.measure().volume, None);
+    assert!(!fork.edge_topology().is_closed());
+}
+
+#[test]
 fn balanced_edge_counts_alone_do_not_prove_closure() {
     let (points, mut faces) = tetrahedron();
     faces.extend_from_within(..);

@@ -135,6 +135,10 @@ fn tetrahedra_separated(a: [Point; 4], b: [Point; 4]) -> bool {
 }
 
 impl Mesh {
+    /// Face count from which measurement may use a second thread. Below it,
+    /// starting a thread costs more than the area sum it would take over.
+    pub const PARALLEL_MEASURE_FACES: usize = 32_768;
+
     pub fn bounds(&self) -> Bounds {
         let first = self.positions()[0];
         let mut bounds = Bounds {
@@ -201,7 +205,7 @@ impl Mesh {
 
     // `run` caches these results in mw-core's store. Change its format tag if any result can change.
     pub fn measure(&self) -> Measurements {
-        let parallel = self.face_count() >= 32_768
+        let parallel = self.face_count() >= Self::PARALLEL_MEASURE_FACES
             && thread::available_parallelism().is_ok_and(|n| n.get() > 1);
         self.measure_with_worker(parallel)
     }

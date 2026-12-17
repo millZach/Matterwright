@@ -49,6 +49,10 @@ With `stats`, each such part has one `measurements` visit and no mesh load. It c
 `cache_hits` alongside `memory` and `disk` mesh hits. Only `computed` visits count as computations.
 A `failed` visit increments neither counter.
 
+For a freshly computed part with at least `Mesh::PARALLEL_MEASURE_FACES` (32,768) faces,
+`run` measures on a worker thread while the store writes the mesh, when three processors
+are available. The reply and the stored files do not depend on it.
+
 File records give `path`, `bytes` and BLAKE3 `digest`. Paths resolve from the process working directory.
 Save sheets and GLBs outside the project folder. Give a file name without a trailing separator.
 The rule protects the resolved project folder and does not support stores with internal folders linked elsewhere.

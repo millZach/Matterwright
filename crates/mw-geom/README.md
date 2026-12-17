@@ -70,14 +70,14 @@ See the [recess recipe](../../examples/recess.recipe.json) and [face editing dec
 
 `Mesh::measure()` computes from the mesh on every call. It indexes edges directed from a
 lower to a higher vertex ID, then pairs each reverse use once and joins the incident faces.
-Sparse meshes and long searches use the sorted edge index instead. A single closed shell
-that uses every vertex can reuse the mesh bounds and face order directly. At 32,768 faces
-or more, a second thread can compute area while the caller checks closure and volume.
-Both sums retain face order. The threshold and thread cap are design choices.
-
-This project measured five release runs of [One](../mw-bench/README.md#method) on a
-shared Windows laptop. The median edit of 516,096 faces took 61.62 ms through `mw serve`.
-The median estimated peak of the server and its helper was 51.49 MiB.
+A mesh with more vertices than face corners uses the sorted edge index instead. So does a
+mesh whose pairing visits more than eight list entries per edge on average, which bounds
+the search at a vertex with many neighbors. A single closed shell that uses every vertex
+can reuse the mesh bounds and face order directly. At `Mesh::PARALLEL_MEASURE_FACES`
+(32,768) faces or more, a second thread can compute area while the caller checks closure
+and volume. Both sums retain face order, so the result does not depend on the thread
+count. The eight-entry limit, the face threshold and the thread cap are design choices.
+The [benchmark](../mw-bench/README.md) times edits of a large mesh.
 
 In the earlier implementation, the edge index grouped uses by lower endpoint before
 sorting within each group. This project measured three release `mw run` processes per
