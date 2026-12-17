@@ -230,10 +230,10 @@ pub(crate) fn closest_pair(a: Tri, b: Tri) -> [Point; 2] {
     for q in b {
         consider(project(q, a), q);
     }
-    for (p, end) in edges(a) {
-        let u = sub(end, p);
-        for (q, end) in edges(b) {
-            let v = sub(end, q);
+    for (p, p_end) in edges(a) {
+        let u = sub(p_end, p);
+        for (q, q_end) in edges(b) {
+            let v = sub(q_end, q);
             let n = cross(u, v);
             let denom = squared(n);
             if denom == 0. {
@@ -243,14 +243,36 @@ pub(crate) fn closest_pair(a: Tri, b: Tri) -> [Point; 2] {
             let s = dot(cross(delta, v), n) / denom;
             let t = dot(cross(delta, u), n) / denom;
             if (0. ..=1.).contains(&s) && (0. ..=1.).contains(&t) {
-                // Independently interpolating the two points of a coplanar
-                // crossing can introduce a spurious gap of a few ulps.
-                if dot(delta, n) == 0. {
+                if !coplanar([p, p_end, q], q_end) {
+                    consider(add(p, mul(u, s)), add(q, mul(v, t)));
+                } else if coplanar_segments_intersect((p, p_end), (q, q_end)) {
+                    // Interpolating both edges can leave a gap of a few ulps.
                     return [add(p, mul(u, s)); 2];
                 }
-                consider(add(p, mul(u, s)), add(q, mul(v, t)));
             }
         }
     }
     pair
+}
+
+// Nearly parallel edges can give spurious in-range parameters, so test the
+// original endpoints with exact signs. Dropping an axis that lies in the
+// segments' plane flattens them onto one line and confirms nothing. Every
+// other axis gives the true answer, so no rounded normal has to choose one.
+fn coplanar_segments_intersect(first: (Point, Point), second: (Point, Point)) -> bool {
+    let straddles = |a, b, c, d| {
+        let u = robust::orient2d(a, b, c);
+        let v = robust::orient2d(a, b, d);
+        // Include endpoint contact. Collinear edges use the vertex projections.
+        u != v && u.min(v) <= 0. && u.max(v) >= 0.
+    };
+    (0..3).any(|axis| {
+        let flat = |p: Point| robust::Coord {
+            x: p[(axis + 1) % 3],
+            y: p[(axis + 2) % 3],
+        };
+        let (a, b) = (flat(first.0), flat(first.1));
+        let (c, d) = (flat(second.0), flat(second.1));
+        straddles(a, b, c, d) && straddles(c, d, a, b)
+    })
 }
