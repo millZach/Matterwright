@@ -302,15 +302,27 @@ fn packed(p: Point) -> [u8; 12] {
     bytes
 }
 
-fn area_vector([a, b, c]: [Point; 3]) -> Point {
+fn area_direction([a, b, c]: [Point; 3]) -> Result<Point> {
     let [x, y, z]: Point = std::array::from_fn(|i| b[i] - a[i]);
     let [u, v, w]: Point = std::array::from_fn(|i| c[i] - a[i]);
-    [y * w - z * v, z * u - x * w, x * v - y * u]
+    let left = [y * w, z * u, x * v];
+    let right = [z * v, x * w, y * u];
+    let area: Point = std::array::from_fn(|i| left[i] - right[i]);
+    // One reliable component proves non-collinearity. Otherwise ask mw-geom
+    // for its exact fallback on this triangle, even within a larger polygon.
+    if (0..3).any(|i| {
+        let products = left[i].abs() + right[i].abs();
+        area[i].abs() > 8. * f64::EPSILON * products.max(f64::MIN_POSITIVE)
+    }) {
+        Ok(area)
+    } else {
+        Ok(Mesh::from_faces(vec![a, b, c], &[vec![0, 1, 2]])?.face_normals()[0])
+    }
 }
 
 pub(crate) fn oriented_normal(source: [Point; 3], stored: [Point; 3]) -> Result<Point> {
-    let normal = normals::unit(area_vector(stored))?;
-    let dot = area_vector(source)
+    let normal = normals::unit(area_direction(stored)?)?;
+    let dot = area_direction(source)?
         .into_iter()
         .zip(normal)
         .map(|(a, b)| a * b)

@@ -1,6 +1,6 @@
 use mw_core::{Id, Recipe, Registry, Session, Settings};
 use mw_geom::{Crease, Mesh, Point};
-use mw_io::{ExportOptions, Format, Part, export_glb, import, verify_glb};
+use mw_io::{ExportOptions, ExportReport, Format, Part, export_glb, import, verify_glb};
 use serde_json::{Value, json};
 use std::{fs, path::PathBuf, time::Instant};
 
@@ -428,6 +428,131 @@ fn undefined_smooth_normals_and_non_finite_stored_normals_are_rejected() {
             error.contains("non-finite NORMAL") && error.contains("element 1"),
             "{error}"
         );
+    }
+}
+
+#[test]
+fn collinear_source_is_refused_for_every_starting_corner() {
+    let mut points = vec![[-1., -3., 0.], [-10., -30., 0.], [-0.03, -0.09, 0.]];
+    for _ in 0..3 {
+        let mesh = Mesh::from_faces(points.clone(), &[vec![0, 1, 2]]).unwrap();
+        let part = Part {
+            name: "line",
+            node: id(),
+            mesh: &mesh,
+        };
+        let error = export_glb(
+            &[part],
+            &Settings::default(),
+            id(),
+            ExportOptions::default(),
+        )
+        .unwrap_err();
+        assert!(error.contains("face 0"), "{error}");
+        points.rotate_left(1);
+    }
+}
+
+// Two index triples followed by four interleaved POSITION/NORMAL pairs.
+fn edited_square(edit: impl FnOnce(&mut Value, &mut [u8])) -> Result<ExportReport, String> {
+    let mesh = Mesh::from_faces(
+        vec![[0.; 3], [2., 0., 0.], [2., 2., 0.], [0., 2., 0.]],
+        &[vec![0, 1, 2], vec![2, 3, 0]],
+    )
+    .unwrap();
+    let parts = [Part {
+        name: "tile",
+        node: id(),
+        mesh: &mesh,
+    }];
+    let settings = Settings::default();
+    let opts = ExportOptions::default();
+    let bytes = export_glb(&parts, &settings, id(), opts).unwrap().bytes;
+    let mut glb = gltf::binary::Glb::from_slice(&bytes).unwrap();
+    let mut root = serde_json::from_slice(&glb.json).unwrap();
+    edit(&mut root, glb.bin.as_mut().unwrap().to_mut());
+    glb.json = serde_json::to_vec(&root).unwrap().into();
+    verify_glb(&glb.to_vec().unwrap(), &parts, &settings, opts)
+}
+
+#[test]
+fn reopen_measures_drawn_corners_even_when_bounds_agree() {
+    let report = edited_square(|_, bin| bin[48..52].fill(0)).unwrap();
+    let part = &report.parts[0];
+    assert!(!report.matches && !part.matches);
+    assert_eq!(part.worst_rounding_error, 1.);
+    assert!(part.tolerance < 1e-14);
+    assert!(
+        edited_square(|_, bin| bin[..12].rotate_left(4))
+            .unwrap()
+            .matches
+    );
+}
+
+#[test]
+fn reopen_accounts_for_reflection_through_the_surface() {
+    for reverse in [false, true] {
+        let report = edited_square(|root, bin| {
+            root["nodes"][0]["scale"] = json!([1, -1, 1]);
+            if reverse {
+                for face in bin[..24].as_chunks_mut::<12>().0 {
+                    face[4..].rotate_left(4);
+                }
+                for vertex in bin[24..].as_chunks_mut::<24>().0 {
+                    vertex[16..20].copy_from_slice(&(-1f32).to_le_bytes());
+                }
+            }
+        })
+        .unwrap();
+        assert_eq!(report.matches, reverse);
+    }
+}
+
+#[test]
+fn reopen_refuses_active_deformation() {
+    let error = edited_square(|root, _| {
+        root["nodes"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"translation":[10,0,0]}));
+        root["scenes"][0]["nodes"] = json!([0, 1]);
+        root["skins"] = json!([{"joints":[1]}]);
+        root["nodes"][0]["skin"] = json!(0);
+    })
+    .unwrap_err();
+    assert!(
+        error.contains("cannot verify") && error.contains("skin"),
+        "{error}"
+    );
+    for (mesh, node) in [(1, None), (0, Some(1)), (1, Some(0))] {
+        let result = edited_square(|root, _| {
+            root["meshes"][0]["primitives"][0]["targets"] = json!([{"POSITION":0}]);
+            root["meshes"][0]["weights"] = json!([mesh]);
+            if let Some(weight) = node {
+                root["nodes"][0]["weights"] = json!([weight]);
+            }
+        });
+        if node == Some(0) {
+            assert!(result.unwrap().matches);
+        } else {
+            let error = result.unwrap_err();
+            assert!(
+                error.contains("cannot verify") && error.contains("POSITION morph"),
+                "{error}"
+            );
+        }
+    }
+}
+
+#[test]
+fn reopen_requires_float_vec3_unit_normals() {
+    for error in [
+        edited_square(|r, _| r["accessors"][1]["type"] = json!("SCALAR")).unwrap_err(),
+        edited_square(|r, _| r["accessors"][1]["componentType"] = json!(5123)).unwrap_err(),
+        edited_square(|_, bin| bin[36..48].fill(0)).unwrap_err(),
+        edited_square(|_, bin| bin[40..44].copy_from_slice(&1.01f32.to_le_bytes())).unwrap_err(),
+    ] {
+        assert!(error.contains("NORMAL"), "{error}");
     }
 }
 

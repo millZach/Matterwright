@@ -9,13 +9,13 @@ This library registers no operations. Reports serialize with Serde.
   Borrow each evaluated mesh in a `Part { name, node, mesh }`. Use the node ID from
   `Scene::parts()` and the revision ID from `Session::save_revision`.
   Part names must be unique and nonblank. Input order determines node order.
-- `verify_glb(&bytes, &parts, &settings, options)` checks the active scene using
-  the independent `gltf` reader. After writing, read the saved bytes and check
-  `report.matches`. Malformed data returns an error. Missing and unexpected parts,
-  name differences, per-group triangle counts and bounds affect the verdict.
-  Within each group, verification checks triangle orientation in triangulation order.
-  Import and verification reject non-finite float vertex attributes, including normals and UVs.
-  Export already runs this check in memory and fails on a mismatch.
+- `verify_glb(&bytes, &parts, &settings, options)` reopens the active scene with the
+  independent `gltf` reader. Export verifies in memory, then the host should check
+  `report.matches` on the saved bytes. Names, parts, triangle counts per group and bounds must match.
+  Verification compares corners and winding in triangulation order within groups,
+  allowing cyclic shifts and reversing winding for reflected instances.
+  It refuses active skins and nonzero POSITION morph weights (node weights override mesh defaults).
+  It requires finite float32 VEC3 normals with length within `1e-6` of one.
 
 These are design choices for [GLB 2.0](https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html).
 
@@ -23,10 +23,10 @@ These are design choices for [GLB 2.0](https://registry.khronos.org/glTF/specs/2
   A positive finite `ExportOptions::meters_per_unit` overrides the label.
   Asset extras hold source units, scale, up axis and revision. Node extras hold the node ID.
 - Use the nearest float32 bounds center as the node translation. Store float32 offsets
-  from that translation. The reported error is the largest Euclidean displacement
-  after reconstruction in float64 scene units. Bounds tolerance adds eight float64
-  epsilons times the largest absolute source coordinate. A viewer that flattens world
-  positions to float32 can lose additional detail.
+  from that translation. The reported error is the largest Euclidean displacement of
+  paired corners in scene units. Corner and bounds tolerance uses the source's predicted
+  rounding error plus eight float64 epsilons times the largest absolute source coordinate.
+  A viewer that flattens world positions to float32 can lose additional detail.
 - `Mesh::triangulate` supplies the triangles. Each nonempty group gets a primitive
   with `extras.face_group`. The first group in lexical order owns an overlapping face.
   Unassigned triangles use a separate primitive with a null group. Groups without
@@ -39,7 +39,7 @@ These are design choices for [GLB 2.0](https://registry.khronos.org/glTF/specs/2
   Coplanar faces can still point the same way. Crease tags stay in the source.
 - Export requires faces, referenced vertices, defined normals and a file that fits
   the GLB 32-bit length field. Export names the face and refuses a triangle if its
-  source area is zero or its source and stored area vectors have a nonpositive dot product.
+  source area is zero in any corner order or its source and stored area vectors have a nonpositive dot product.
 
 ## Import
 
@@ -58,11 +58,13 @@ Duplicate names gain suffixes starting at `.2`. The following limits are design 
 
 OBJ, STL and PLY coordinates stay unchanged. Their units and up axis are unknown
 (`None`). Resolve both before assigning scene settings. Calls contain only positions
-and polygons. GLB groups, materials, normals, UVs, skins and animation do not enter them.
+and polygons. GLB groups, materials, normals, UVs, skins, morphs and animation do not enter them.
 
+Both GLB readers reject positional arrays in place of objects, non-finite base float
+attributes and drawn indices equal to the largest value of their encoded width.
 Each GLB part numbers only drawn vertices in first-use order across its primitives.
 Distinct position indices stay separate even where coordinates coincide. The report
-lists omitted mesh nodes and counts positions unused across all active instances.
+lists omitted mesh nodes by index and name and counts positions unused across all active instances.
 
 ## Release measurements
 

@@ -3,8 +3,12 @@ use crate::{
     export::{Frame, Groups, oriented_normal},
     glb::{self, Instance},
 };
+use gltf::{
+    Semantic,
+    accessor::{DataType, Dimensions},
+};
 use mw_core::Settings;
-use mw_geom::{Bounds, Mesh};
+use mw_geom::{Bounds, Mesh, Point};
 use serde::Serialize;
 use std::collections::BTreeMap;
 
@@ -41,7 +45,9 @@ pub fn verify_glb(
     let scale = options.scale(settings)?;
     let (doc, bin) = glb::open(bytes)?;
     let mut instances = BTreeMap::new();
+    let mut checked_normals = vec![false; doc.accessors().len()];
     for instance in glb::instances(&doc)?.0 {
+        check_static_mesh(&instance, bin, &mut checked_normals)?;
         if instances.insert(instance.name.clone(), instance).is_some() {
             return Err("duplicate glTF part name".into());
         }
@@ -64,16 +70,17 @@ pub fn verify_glb(
             groups: Vec::new(),
             bounds: None,
             expected_bounds: expected,
-            worst_rounding_error: error,
+            worst_rounding_error: 0.,
             tolerance: error + 8. * f64::EPSILON * magnitude,
             matches: false,
         };
         if let Some(instance) = instances.remove(part.name) {
             check.found = true;
             let geometry_matches = measure(&instance, bin, scale, mesh, &mut check)?;
-            check.matches = instance.node_name == Some(part.name)
+            check.matches = instance.node.as_ref().and_then(gltf::Node::name) == Some(part.name)
                 && instance.mesh.name() == Some(part.name)
                 && geometry_matches
+                && check.worst_rounding_error <= check.tolerance
                 && check.bounds.as_ref().is_some_and(|b| {
                     let e = &check.expected_bounds;
                     (0..3).all(|i| {
@@ -91,6 +98,64 @@ pub fn verify_glb(
         parts: checks,
         unexpected: instances.into_keys().collect(),
     })
+}
+
+fn check_static_mesh(instance: &Instance<'_>, bin: &[u8], checked: &mut [bool]) -> Result<()> {
+    let node = instance.node.as_ref();
+    if node.is_some_and(|n| n.skin().is_some()) {
+        return Err(format!("cannot verify active skin on '{}'", instance.name));
+    }
+    let weights = node
+        .and_then(gltf::Node::weights)
+        .or_else(|| instance.mesh.weights())
+        .unwrap_or_default();
+    for p in instance.mesh.primitives() {
+        if p.morph_targets()
+            .zip(weights)
+            .any(|(target, &weight)| weight != 0. && target.positions().is_some())
+        {
+            return Err(format!(
+                "cannot verify weighted POSITION morph on '{}'",
+                instance.name
+            ));
+        }
+        let a = p.get(&Semantic::Normals).ok_or("missing NORMAL")?;
+        if a.data_type() != DataType::F32 || a.dimensions() != Dimensions::Vec3 || a.normalized() {
+            return Err("expected float32 VEC3 for NORMAL".into());
+        }
+        // Groups commonly share an accessor. The raw scan already checked finiteness.
+        if !std::mem::replace(&mut checked[a.index()], true) {
+            let normals = p
+                .reader(|_| Some(bin))
+                .read_normals()
+                .ok_or("invalid NORMAL")?;
+            for (i, normal) in normals.enumerate() {
+                let [x, y, z] = normal.map(f64::from);
+                if ((x * x + y * y + z * z).sqrt() - 1.).abs() > 1e-6 {
+                    return Err(format!("non-unit NORMAL at element {i}"));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+// Try the writer's order first. Only cyclic shifts preserve winding.
+fn corner_error(source: [Point; 3], stored: [Point; 3], tolerance: f64) -> f64 {
+    let mut best = f64::INFINITY;
+    for shift in 0..3 {
+        let mut worst = 0_f64;
+        for i in 0..3 {
+            let point = stored[(i + shift) % 3];
+            let [x, y, z] = std::array::from_fn(|j| source[i][j] - point[j]);
+            worst = worst.max(x.hypot(y).hypot(z));
+        }
+        best = best.min(worst);
+        if best <= tolerance {
+            break;
+        }
+    }
+    best
 }
 
 fn measure(
@@ -115,6 +180,7 @@ fn measure(
         }
     }
     let mut oriented = true;
+    let mirrored = instance.mirrored();
     let mut counts = BTreeMap::new();
     let mut bounds = Bounds {
         min: [f64::INFINITY; 3],
@@ -145,9 +211,8 @@ fn measure(
                     .clone()
                     .nth(v as usize)
                     .ok_or("glTF position index out of range")?;
-                *point = instance.position(local)?;
-                for (i, x) in point.iter().enumerate() {
-                    let x = x / scale;
+                *point = instance.position(local)?.map(|x| x / scale);
+                for (i, &x) in point.iter().enumerate() {
                     if !x.is_finite() {
                         return Err("non-finite coordinate in scene units".into());
                     }
@@ -156,8 +221,16 @@ fn measure(
                 }
             }
             if let Some(triangle) = triangles.get(count) {
+                if mirrored {
+                    stored.swap(1, 2);
+                }
                 let original = triangle.indices.map(|i| mesh.positions()[i as usize]);
                 oriented &= oriented_normal(original, stored).is_ok();
+                let error = corner_error(original, stored, check.tolerance);
+                if !error.is_finite() {
+                    return Err("non-finite corner displacement in scene units".into());
+                }
+                check.worst_rounding_error = check.worst_rounding_error.max(error);
             }
             count += 1;
             Ok(())

@@ -24,6 +24,27 @@ fn check_references(field: &str, value: &Value) -> Result<()> {
             }
         }
         Value::Array(items) => {
+            // Serde also accepts structs as positional arrays, losing the keys
+            // checked below. Core glTF arrays never contain arrays themselves.
+            if items.iter().any(Value::is_array)
+                || matches!(
+                    field,
+                    "root"
+                        | "asset"
+                        | "sparse"
+                        | "indices"
+                        | "values"
+                        | "target"
+                        | "orthographic"
+                        | "perspective"
+                        | "pbrMetallicRoughness"
+                )
+                || field.ends_with("Texture")
+            {
+                return Err(format!(
+                    "expected a glTF object in {field}, got a positional array"
+                ));
+            }
             for item in items {
                 check_references(field, item)?;
             }
@@ -70,7 +91,7 @@ pub(crate) fn open(bytes: &[u8]) -> Result<(Document, &[u8])> {
         return Err("misaligned or unexpected GLB chunk".into());
     }
     check_references(
-        "",
+        "root",
         &serde_json::from_slice(&glb.json).map_err(|e| format!("glTF JSON: {e}"))?,
     )?;
     let root: gltf::json::Root =
@@ -212,7 +233,7 @@ fn compose(parent: Matrix, local: [[f32; 4]; 4]) -> Result<Matrix> {
 
 pub(crate) struct Instance<'a> {
     pub name: String,
-    pub node_name: Option<&'a str>,
+    pub node: Option<gltf::Node<'a>>,
     pub mesh: Mesh<'a>,
     matrix: Matrix,
 }
@@ -228,7 +249,7 @@ impl Instance<'_> {
         }
         Ok([x, -z, y])
     }
-    fn mirrored(&self) -> bool {
+    pub fn mirrored(&self) -> bool {
         let [[a, b, c, _], [d, e, f, _], [g, h, i, _], _] = self.matrix;
         a * (e * i - f * h) - b * (d * i - f * g) + c * (d * h - e * g) < 0.
     }
@@ -245,7 +266,7 @@ pub(crate) fn instances(doc: &Document) -> Result<(Vec<Instance<'_>>, Vec<bool>)
                     .filter(|s| !s.trim().is_empty())
                     .map(str::to_owned)
                     .unwrap_or_else(|| format!("mesh_{}", mesh.index())),
-                node_name: None,
+                node: None,
                 mesh,
                 matrix: IDENTITY,
             })
@@ -294,7 +315,7 @@ pub(crate) fn instances(doc: &Document) -> Result<(Vec<Instance<'_>>, Vec<bool>)
                 .unwrap_or_else(|| format!("node_{}", node.index()));
             result.push(Instance {
                 name,
-                node_name: node.name(),
+                node: Some(node),
                 mesh,
                 matrix,
             });
@@ -316,6 +337,11 @@ pub(crate) fn triangles(
         .ok_or("missing POSITION")?
         .count();
     let reader = p.reader(|_| Some(bin));
+    let reserved = match p.indices().map(|a| a.data_type()) {
+        Some(DataType::U8) => u32::from(u8::MAX),
+        Some(DataType::U16) => u32::from(u16::MAX),
+        _ => u32::MAX,
+    };
     let indexed = reader.read_indices().map(|i| i.into_u32());
     let range = if indexed.is_none() {
         0..count as u32
@@ -323,7 +349,9 @@ pub(crate) fn triangles(
         0..0
     };
     let indices = indexed.into_iter().flatten().chain(range).map(|i| {
-        if i as usize >= count {
+        if i == reserved {
+            Err(format!("reserved glTF vertex index {i}"))
+        } else if i as usize >= count {
             Err(format!("glTF vertex index {i} out of range"))
         } else {
             Ok(i)
@@ -397,8 +425,11 @@ fn discarded(doc: &Document, seen: &[bool], out: &mut Builder) -> Result<()> {
     for node in doc.nodes() {
         if node.mesh().is_some() {
             if !seen[node.index()] {
-                let name = node.name().filter(|s| !s.trim().is_empty());
-                out.dropped(named("node", name, node.index()));
+                let name = node
+                    .name()
+                    .filter(|s| !s.trim().is_empty())
+                    .unwrap_or("unnamed");
+                out.dropped(format!("node #{}: {name}", node.index()));
             }
         } else if let Some(name) = node.name() {
             out.dropped(format!("node: {name}"));

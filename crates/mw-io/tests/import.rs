@@ -285,8 +285,49 @@ fn omitted_instances_are_reported_even_when_the_mesh_is_used() {
     });
     let imported = import(Format::Glb, &bytes).unwrap();
     assert_eq!(imported.parts.len(), 2);
-    assert!(imported.report.dropped.contains("node: wheel"));
-    assert!(imported.report.dropped.contains("node: #4"));
+    assert!(imported.report.dropped.contains("node #3: wheel"));
+    assert!(imported.report.dropped.contains("node #4: unnamed"));
+}
+
+#[test]
+fn omitted_nodes_keep_distinct_indices_even_with_the_same_name() {
+    let bytes = fixture(|r, _| {
+        for x in [123, 124] {
+            r["nodes"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!({"mesh":0,"name":"stand","translation":[x,0,0]}));
+        }
+    });
+    let dropped = import(Format::Glb, &bytes).unwrap().report.dropped;
+    assert!(dropped.contains("node #3: stand"));
+    assert!(dropped.contains("node #4: stand"));
+}
+
+#[test]
+fn positional_primitives_cannot_hide_wrapping_references() {
+    let bytes = fixture(|r, _| {
+        r["meshes"][0]["primitives"][0] =
+            json!([{"POSITION":4294967296u64,"NORMAL":2},null,null,1,0,4,null]);
+    });
+    fails(Format::Glb, &bytes, "object");
+}
+
+#[test]
+fn explicit_indices_cannot_use_the_reserved_maximum() {
+    let bytes = fixture(|r, bin| {
+        r["scenes"][0]["nodes"] = json!([1]);
+        r["meshes"][0]["primitives"][0]["attributes"] = json!({"POSITION":0});
+        r["accessors"][0]["count"] = json!(256);
+        r["bufferViews"][0]["byteOffset"] = json!(bin.len());
+        r["bufferViews"][0]["byteLength"] = json!(256 * 12);
+        bin[38] = 255;
+        bin.extend_from_within(0..24);
+        bin.resize(bin.len() + 253 * 12, 0);
+        bin.extend_from_within(24..36);
+        r["buffers"][0]["byteLength"] = json!(bin.len());
+    });
+    fails(Format::Glb, &bytes, "reserved");
 }
 
 #[test]
