@@ -24,14 +24,15 @@ The following defaults, colors and thresholds are design choices.
   The fourth angle looks down from the front right. Axes show projected positive directions.
   Orthographic bars use scene units. The worker cap defaults to four, limited by available parallelism.
 - Set `size` for the entire PNG. Allow at least 192 × 152 pixels per panel plus room for any legend.
-  The limit is 16,777,216 pixels. Bitmap text uses uppercase ASCII, substitutes ? and shortens long labels.
-  The description retains the original names.
+  The limit is 16,777,216 pixels. Bitmap text uses uppercase ASCII, substitutes ? and shortens long labels,
+  so names that differ only in case read alike in the image. The description retains the original names.
 - `Pass::Lines` (default) adds silhouettes, sharp folds (over 35 degrees), positive crease tags
   and orange single-use edges to `Shaded`. Set `all_edges` to see all visible polygon edges.
   Rays check visibility at the clipped edges without changing the raw hits.
-  In a single view, a step between surfaces of one part facing the same way gets an outline only
+  In a single view, a step between surfaces of one part gets an outline only
   if it exceeds four pixel widths in depth or has a boundary, crease tag or sharp fold,
   so use the depth pass and other views to see shallower steps.
+  An open-edge stroke is about four pixels wide and can cover pixels of a neighboring surface of its part.
   Rose indicates back faces. `smooth` interpolates area-weighted vertex normals across creases.
 - `Parts` assigns colors in input order. `Groups { part }` isolates one part. The first group by name
   wins overlaps and ungrouped faces are gray. Only the selected part can appear as a ghost in
@@ -42,6 +43,8 @@ The following defaults, colors and thresholds are design choices.
   A surface within eight rounding units (8 × `f64::EPSILON` × the absolute coordinate of the box face)
   counts as inside that face.
   With `ghost`, other surfaces show through misses in gray.
+  A part or group focus must exist in both revisions of a comparison.
+  Use a box to look at something added or removed.
   Ghost hits count in visibility, raw data and comparisons. Group smoothing uses the original mesh.
 - `sheet.samples[i]` holds the row-major viewport of `description.panels[i]`, starting at its PNG
   `origin`. `Sample::hit()` distinguishes misses. Depth is ray distance in scene units, part indexes
