@@ -5,8 +5,8 @@ const vm = require("node:vm");
 const assert = require("node:assert/strict");
 const html = fs.readFileSync(path.join(__dirname, "src/viewer.html"), "utf8");
 const script = html.split("<script>")[1].split("</script>")[0];
-const {selftest, cast, covered, onSurface, blockBounds, BLOCK, zoomAt} = vm.runInNewContext(
-    script + "\n({selftest, cast, covered, onSurface, blockBounds, BLOCK, zoomAt})", {TextEncoder, TextDecoder});
+const {selftest, cast, covered, onSurface, spotTolerance, blockBounds, BLOCK, zoomAt} = vm.runInNewContext(
+    script + "\n({selftest, cast, covered, onSurface, spotTolerance, blockBounds, BLOCK, zoomAt})", {TextEncoder, TextDecoder});
 
 // A two-sided sheet at z=3. The ray from (2,3,7) reaches the sheet halfway
 // to (2,3,-1). Put an unrelated block of triangles outside the ray first.
@@ -86,6 +86,41 @@ const farPin = {...spot,...cast([distant],[.2,.3,z+3],[0,0,-1]),camera:{eye:fron
 assert.deepEqual([...farPin.point],[.2,.3,z+.3]);
 assert.equal(covered({...shown,meshes:[distant]},front,farPin),false);
 assert.equal(onSurface(after(distant),farPin),true);
+
+// Contact includes edges and corners, independently of the saved view.
+const flat = {
+    name:"sheet",origin:[0,0,1e6],metersPerUnit:1,
+    vertices:new Float32Array([0,0,0,0,1,0, 1,0,0,0,1,0, 0,0,-1,0,1,0]),
+    indices:new Uint32Array([0,1,2])
+};
+const low = {...spot,point:[.2,.3,1e6],camera:{eye:[-.8,.3,1e6+.01]}};
+const grazing = [.2,-9.7,z-9.5];
+assert.equal(onSurface(after(flat),low),true);
+assert.equal(onSurface(after(distant),{...farPin,camera:{eye:grazing}}),true);
+const boundary = {...farPin,point:[.5,.5,z+.5],camera:{eye:[.5,-.5,z+2.5]}};
+assert.equal(onSurface(after(distant),boundary),true);
+assert.equal(onSurface(after(distant),{...boundary,point:[.5-1e-7,.5,z+.5]}),true);
+const tolerance = spotTolerance(low.point,low.point.map((x,i)=>x-low.camera.eye[i]));
+const touches = (point,part=flat) => onSurface(after(part),{...low,point});
+assert.equal(touches([.2,.3,1e6+100*tolerance]),false);
+assert.equal(touches([-100*tolerance,.3,1e6]),false);
+assert.equal(touches([0,0,1e6]),true);
+assert.equal(touches([-.5*tolerance,.3,1e6]),true);
+assert.equal(touches([-.8*tolerance,-.8*tolerance,1e6]),false);
+assert.equal(touches([.2,0,1e6],{...flat,indices:new Uint32Array([0,1,1])}),false);
+
+// At a shallow angle a tiny error across the face can look large along the ray.
+assert.equal(covered({...shown,meshes:[distant]},grazing,farPin),false);
+// A small upright triangle cuts that ray at y=.29, just before the pin at y=.3.
+const blocker = {...distant,name:"blocker",vertices:new Float32Array([
+    .19,.28,-.29,0,0,1, .21,.28,-.29,0,0,1, .2,.30,-.29,0,0,1
+])};
+assert.equal(covered({...shown,meshes:[distant,blocker]},grazing,farPin),true);
+// The shading normals point nearly along the ray. The face itself has not moved.
+const smooth = {...distant,vertices:distant.vertices.slice()};
+for (const i of [3,9,15]) smooth.vertices.set([0,1,-.75],i);
+const smoothPin = {...farPin,...cast([smooth],[.2,.3,z+3],[0,0,-1]),camera:{eye:grazing}};
+assert.equal(covered({...shown,meshes:[smooth]},grazing,smoothPin),false);
 
 // A half-distance zoom moves the eye four units forward. A pinch can
 // simultaneously move the midpoint, with parallax set by the picked depth.
