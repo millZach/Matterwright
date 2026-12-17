@@ -10,4 +10,6 @@ exceptions = [
     { crate = "opensubdiv-core-sys@0.1.0", allow = ["Pixar"] },
     # Bundled libc++ files for wasm32 only, see ADR 0013.
     { crate = "manifold3d-sys@4.0.1", allow = ["Apache-2.0 WITH LLVM-exception"] },
+    # PyO3 uses target-lexicon at build time to configure Python linking.
+    { crate = "target-lexicon@0.13.6", allow = ["Apache-2.0 WITH LLVM-exception"] },
 ]

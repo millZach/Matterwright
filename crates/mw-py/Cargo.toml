@@ -7,3 +7,12 @@ license.workspace = true
 
 [lints]
 workspace = true
+
+[lib]
+name = "_native"
+crate-type = ["cdylib"]
+
+[dependencies]
+mw-engine = { path = "../mw-engine" }
+pyo3 = { version = "0.30.1", features = ["abi3-py311"] }
+serde_json.workspace = true
