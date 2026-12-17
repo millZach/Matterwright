@@ -25,9 +25,28 @@ def invalid_number(token):
     raise Undefined(f"non-finite number {token}")
 
 
-def parse(data):
-    return json.loads(data.decode("utf-8"), parse_float=Q, parse_constant=invalid_number,
+def parse(data, *, parse_constant=invalid_number):
+    return json.loads(data.decode("utf-8"), parse_float=Q, parse_constant=parse_constant,
                       object_pairs_hook=unique_keys)
+
+
+def typed(value, kind, name):
+    if kind is int:
+        require(type(value) in (int, Q) and value.denominator == 1 and value >= 0,
+                f"{name}: expected nonnegative integer")
+        return int(value)
+    require(isinstance(value, kind), f"invalid type for {name}")
+    return value
+
+
+def field(obj, name, kind, default=...):
+    if name not in obj and default is not ...:
+        return default
+    return typed(obj[name], kind, name)
+
+
+def record(doc, name, index):
+    return typed(field(doc, name, list)[index], dict, name)
 
 
 def unpack(data, notes):
@@ -42,8 +61,10 @@ def unpack(data, notes):
         require(end <= length and not size % 4, "invalid GLB chunk size")
         if doc is None:
             require(tag == b"JSON", "missing GLB JSON chunk")
-            doc = parse(data[pos:end])
-            require(doc["asset"]["version"] == "2.0", "expected glTF 2.0")
+            # Only non-finite tokens become floats. Reject them at the field that uses them.
+            doc = typed(parse(data[pos:end], parse_constant=float), dict, "GLB JSON")
+            asset = field(doc, "asset", dict)
+            require(field(asset, "version", str) == "2.0", "expected glTF 2.0")
         elif tag == b"BIN\0":
             require(binary is None, "duplicate BIN chunk")
             binary = memoryview(data)[pos:end]
@@ -52,31 +73,24 @@ def unpack(data, notes):
             notes.add("Skipped unknown GLB chunk")
         pos = end
     require(doc is not None, "missing GLB scene")
-    for name in doc.get("extensionsRequired", []):
+    for name in field(doc, "extensionsRequired", list, []):
+        typed(name, str, "extensionsRequired")
         require(name == "KHR_mesh_quantization", f"unsupported required extension {name}")
     buffers = []
-    for i, desc in enumerate(doc.get("buffers", [])):
+    for i, desc in enumerate(field(doc, "buffers", list, [])):
+        typed(desc, dict, "buffers")
         if "uri" in desc:
-            header, _, payload = desc["uri"].partition(",")
+            header, _, payload = field(desc, "uri", str).partition(",")
             require(header.startswith("data:") and header.endswith(";base64"),
                     "external or unsupported buffer")
             raw = base64.b64decode(payload, validate=True)
         else:
             require(i == 0 and binary is not None, "missing binary buffer")
             raw = binary
-        size = natural(desc["byteLength"])
+        size = field(desc, "byteLength", int)
         require(size <= len(raw), "truncated buffer")
         buffers.append(raw[:size])
     return doc, buffers
-
-
-def natural(x):
-    require(type(x) is int and x >= 0, "expected nonnegative integer")
-    return x
-
-
-def get(items, index):
-    return items[natural(index)]
 
 
 TYPES = {5120: "i1", 5121: "u1", 5122: "<i2", 5123: "<u2", 5125: "<u4", 5126: "<f4"}
@@ -94,43 +108,45 @@ class Reader:
         self.cache = {}
 
     def array(self, desc, count, width, kind):
-        view = get(self.doc["bufferViews"], desc["bufferView"])
-        buf = get(self.buffers, view["buffer"])
-        start = natural(view.get("byteOffset", 0))
-        size = natural(view["byteLength"])
-        offset = natural(desc.get("byteOffset", 0))
+        view = record(self.doc, "bufferViews", field(desc, "bufferView", int))
+        buf = self.buffers[field(view, "buffer", int)]
+        start = field(view, "byteOffset", int, 0)
+        size = field(view, "byteLength", int)
+        offset = field(desc, "byteOffset", int, 0)
         dtype = np.dtype(TYPES[kind])
         row = width * dtype.itemsize
-        stride = natural(view.get("byteStride", row))
+        stride = field(view, "byteStride", int, row)
         require(stride >= row and start + size <= len(buf)
                 and offset + (count-1)*stride + row <= size, "accessor exceeds buffer view")
         return np.ndarray((count, width), dtype, buf, start+offset, (stride, dtype.itemsize))
 
     def accessor(self, index, position):
-        desc = get(self.doc["accessors"], index)
-        count, kind = natural(desc["count"]), desc["componentType"]
+        desc = record(self.doc, "accessors", index)
+        count, kind = field(desc, "count", int), field(desc, "componentType", int)
         require(0 < count <= 10_000_000, "empty or oversized accessor")
-        normal = desc.get("normalized", False)
+        normal = field(desc, "normalized", bool, False)
+        shape = field(desc, "type", str)
         width = 3 if position else 1
         if position:
-            require(desc["type"] == "VEC3" and kind in TYPES and kind != 5125
+            require(shape == "VEC3" and kind in TYPES and kind != 5125
                     and not (normal and kind == 5126), "unsupported POSITION accessor")
         else:
-            require(desc["type"] == "SCALAR" and kind in INDICES and not normal,
+            require(shape == "SCALAR" and kind in INDICES and not normal,
                     "unsupported index accessor")
         if "bufferView" in desc:
             rows = self.array(desc, count, width, kind)
         else:
             rows = np.zeros((count, width), TYPES[kind])
         if "sparse" in desc:
-            sparse = desc["sparse"]
-            n = natural(sparse["count"])
-            ix = sparse["indices"]
-            require(0 < n <= count and ix["componentType"] in INDICES, "bad sparse accessor")
-            ids = self.array(ix, n, 1, ix["componentType"]).ravel()
+            sparse = field(desc, "sparse", dict)
+            n = field(sparse, "count", int)
+            ix = field(sparse, "indices", dict)
+            index_type = field(ix, "componentType", int)
+            require(0 < n <= count and index_type in INDICES, "bad sparse accessor")
+            ids = self.array(ix, n, 1, index_type).ravel()
             require(ids[-1] < count and np.all(ids[1:] > ids[:-1]), "bad sparse indices")
             rows = rows.copy()
-            rows[ids] = self.array(sparse["values"], n, width, kind)
+            rows[ids] = self.array(field(sparse, "values", dict), n, width, kind)
         if not position:
             return rows.ravel()
         if not np.isfinite(rows).all():
@@ -141,18 +157,18 @@ class Reader:
         return [tuple(map(Q, p)) for p in rows.tolist()]
 
     def primitive(self, prim):
-        mode = natural(prim.get("mode", 4))
+        mode = field(prim, "mode", int, 4)
         if mode < 4:
             self.notes.add("Skipped points or lines")
             return None
         require(mode <= 6, "unknown primitive mode")
-        if prim.get("targets"):
+        if field(prim, "targets", list, []):
             self.notes.add("Ignored morph targets")
-        pos = natural(prim["attributes"]["POSITION"])
+        pos = field(field(prim, "attributes", dict), "POSITION", int)
         if pos not in self.cache:
             self.cache[pos] = self.accessor(pos, True)
         points = self.cache[pos]
-        ids = (self.accessor(prim["indices"], False) if "indices" in prim
+        ids = (self.accessor(field(prim, "indices", int), False) if "indices" in prim
                else np.arange(len(points)))
         require(len(ids) >= 3 and ids.max() < len(points), "invalid triangle indices")
         if mode == 4:
@@ -166,9 +182,10 @@ class Reader:
         return pos, faces.tolist()
 
 
-def vector(values, n):
-    require(isinstance(values, list) and len(values) == n
-            and all(type(v) in (int, Q) for v in values), "invalid node transform")
+def vector(node, name, n, default=...):
+    values = field(node, name, list, default)
+    require(len(values) == n and all(type(v) in (int, Q) for v in values),
+            f"{name} needs {n} finite numbers")
     return list(map(Q, values))
 
 
@@ -178,17 +195,19 @@ IDENTITY = ((1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (0, 0, 0, 1))
 def transform(node):
     if "matrix" in node:
         require(not node.keys() & {"translation", "scale", "rotation"}, "matrix and TRS")
-        m = vector(node["matrix"], 16)
+        m = vector(node, "matrix", 16)
         require(m[3::4] == [0, 0, 0, 1], "non-affine matrix")
         return [m[i::4] for i in range(4)]
-    t = vector(node.get("translation", [0]*3), 3)
-    s = vector(node.get("scale", [1]*3), 3)
-    x, y, z, w = vector(node.get("rotation", [0, 0, 0, 1]), 4)
-    # Use the stored quaternion components in the glTF rotation polynomial.
-    r = [[1-2*(y*y+z*z), 2*(x*y-z*w), 2*(x*z+y*w)],
-         [2*(x*y+z*w), 1-2*(x*x+z*z), 2*(y*z-x*w)],
-         [2*(x*z-y*w), 2*(y*z+x*w), 1-2*(x*x+y*y)]]
-    return [[v*k for v, k in zip(row, s)] + [a] for row, a in zip(r, t)] + [IDENTITY[3]]
+    t = vector(node, "translation", 3, [0]*3)
+    s = vector(node, "scale", 3, [1]*3)
+    x, y, z, w = vector(node, "rotation", 4, [0, 0, 0, 1])
+    n = x*x + y*y + z*z + w*w
+    require(Q("0.995")**2 <= n <= Q("1.005")**2, "rotation length outside [0.995, 1.005]")
+    # Divide the quadratic form by the squared length to normalize without a square root.
+    r = [[n-2*(y*y+z*z), 2*(x*y-z*w), 2*(x*z+y*w)],
+         [2*(x*y+z*w), n-2*(x*x+z*z), 2*(y*z-x*w)],
+         [2*(x*z-y*w), 2*(y*z+x*w), n-2*(x*x+y*y)]]
+    return [[v*k/n for v, k in zip(row, s)] + [a] for row, a in zip(r, t)] + [IDENTITY[3]]
 
 
 def multiply(a, b):
@@ -229,34 +248,43 @@ class Delivery:
 
     def read(self, reader, names):
         doc = reader.doc
-        if doc.get("animations"):
+        if field(doc, "animations", list, []):
             self.notes.add("Ignored animations")
-        if doc.get("skins"):
+        if field(doc, "skins", list, []):
             self.notes.add("Ignored skins")
-        scene = get(doc["scenes"], doc.get("scene", 0))
-        stack = [(i, None, IDENTITY, 0) for i in scene.get("nodes", [])]
+        scene = record(doc, "scenes", field(doc, "scene", int, 0))
+        stack = [(typed(i, int, "nodes"), None, IDENTITY, 0, None)
+                 for i in field(scene, "nodes", list, [])]
         instances, node_names, meshes = {}, defaultdict(list), defaultdict(list)
         while stack:
-            i, parent, world, peak = stack.pop()
-            node = get(doc["nodes"], i)
+            i, parent, world, peak, error = stack.pop()
+            node = record(doc, "nodes", i)
             require(i not in instances, "cycle or repeated scene node")
-            local = transform(node)
-            world = multiply(world, local)
-            peak = max(peak, *(abs(row[3]) for row in local[:3]))
-            instances[i] = (node, parent, world, peak)
-            node_names[node.get("name")].append(i)
+            if error is None:
+                try:
+                    local = transform(node)
+                    world = multiply(world, local)
+                    peak = max(peak, *(abs(row[3]) for row in local[:3]))
+                except Undefined as exc:
+                    error = f"invalid node transform: {exc}"
+                    self.notes.add(error)
+            mesh_id = field(node, "mesh", int, None)
+            instances[i] = (mesh_id, parent, world, peak, error)
+            node_names[field(node, "name", str, None)].append(i)
             if "skin" in node:
+                field(node, "skin", int)
                 self.notes.add("Ignored skins")
-            if "mesh" in node:
-                mesh = get(doc["meshes"], node["mesh"])
-                meshes[mesh.get("name")].append(i)
-            stack.extend((j, i, world, peak) for j in node.get("children", []))
+            if mesh_id is not None:
+                mesh = record(doc, "meshes", mesh_id)
+                meshes[field(mesh, "name", str, None)].append(i)
+            stack.extend((typed(j, int, "children"), i, world, peak, error)
+                         for j in field(node, "children", list, []))
 
         claims = defaultdict(list)
         for name in sorted(names):
             roots = node_names[name] or meshes[name]
             if len(node_names[name]) > 1 or (not node_names[name] and len({
-                    instances[i][0]["mesh"] for i in roots}) > 1):
+                    instances[i][0] for i in roots}) > 1):
                 self.errors[name] = f"ambiguous part {name}"
             for i in roots:
                 claims[i].append(name)
@@ -268,16 +296,20 @@ class Delivery:
         owners = {}
         blocks = defaultdict(list)
         self.grid = 1
-        for i, (node, parent, world, peak) in instances.items():
+        for i, (mesh_id, parent, world, peak, error) in instances.items():
             name = claims[i][0] if i in claims else owners.get(parent)
             owners[i] = name
-            if "mesh" not in node:
+            if mesh_id is None:
+                continue
+            if error is not None:
+                self.errors[name] = f"{name}: {error}"
                 continue
             # Primitives can share a large accessor. Transform it once per instance.
             groups = defaultdict(list)
-            for prim in doc["meshes"][node["mesh"]]["primitives"]:
+            mesh = record(doc, "meshes", mesh_id)
+            for prim in field(mesh, "primitives", list):
                 try:
-                    block = reader.primitive(prim)
+                    block = reader.primitive(typed(prim, dict, "primitives"))
                 except NonFinitePosition as exc:
                     self.errors[name] = f"{name}: {exc}"
                     self.notes.add(str(exc))
@@ -287,16 +319,17 @@ class Delivery:
                     groups[pos].extend(triangles)
             for pos, faces in groups.items():
                 raw = reader.cache[pos]
-                high = max(peak, max(abs(x) for p in raw for x in p))
                 pts = list(world_points(world, raw))
                 for p in pts:
                     self.grid = math.lcm(self.grid, *(v.denominator for v in p))
-                blocks[name].append((pts, faces, high))
+                blocks[name].append((pts, faces, raw, peak))
         reader.cache.clear()
         for name, pieces in blocks.items():
             faces = []
-            for pts, indices, _ in pieces:
+            high = 0
+            for pts, indices, raw, peak in pieces:
                 points = [tuple(int(x*self.grid) for x in p) for p in pts]
+                used = set()
                 for i, j, k in indices:
                     a, b, c = points[i], points[j], points[k]
                     if not any(cross(sub(b, a), sub(c, a))):
@@ -304,8 +337,11 @@ class Delivery:
                         self.notes.add("Skipped zero-area triangles")
                         continue
                     faces.append((a, b, c))
+                    used.update((i, j, k))
+                if used:
+                    high = max(high, peak, max(abs(x) for i in used for x in raw[i]))
             if faces:
-                self.parts[name] = Part(faces, max(high for _, _, high in pieces))
+                self.parts[name] = Part(faces, high)
         for owners in claims.values():
             for name in owners:
                 if name not in self.parts:

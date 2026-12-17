@@ -248,8 +248,74 @@ class Cases(unittest.TestCase):
             for index in (None, 5121, 5123, 5125):
                 w = Writer()
                 w.add("A", (box()[0][:4], ids), index=index, mode=mode)
+                w.add("Square", (box()[0][:4], [(0,1,2), (0,2,3)]))
                 self.assert_rows(w.binary(), [check("boundaries", 1), check("shells", 1),
-                                               check("extent", 1000, axis="y", stat="span")])
+                    check("extent", 1000, axis="y", stat="span"),
+                    check("surface_error", 0, "A", "Square", against="mirror", plane="z", at=0)])
+
+    def test_rotation_length_and_normalization(self):
+        items = [check("extent", 1000, axis="x", stat="span"), check("volume", 10**9)]
+        for rotation in ([0,0,0,0], [0,0,2,0], [0,0,.99499,0], [0,0,1.00501,0],
+                         [0,0,float("nan"),1], [0,0,0,float("inf")]):
+            with self.subTest(rotation=rotation):
+                w = Writer()
+                w.add("A", box(), rotation=rotation)
+                w.node("B", mesh=0)
+                rows = self.assert_rows(w.binary(), items + [check("shells", 1, "B")],
+                                        ["no_evidence", "no_evidence", "pass"])
+                for row in rows[:2]:
+                    self.assertIn("transform", row["reason"])
+                    self.assertIn("rotation", row["reason"])
+        for rotation in ([0,0,.995,0], [0,0,1.005,0], [0,0,.707,.707]):
+            w = Writer()
+            w.add("A", box(), rotation=rotation)
+            self.assert_rows(w.binary(), items + [
+                check("extent", -1000, axis="x", stat="min", name="rotated")])
+
+    def test_integer_fields(self):
+        w = Writer()
+        w.add("A", box())
+        items = [check("extent", 1000, axis="x", stat="span"), check("volume", 10**9),
+                 check("shells", 1)]
+        w.doc["accessors"][0]["count"] = 8.0
+        self.assert_rows(w.binary(), items)
+        self.assert_rows(w.binary().replace(b'"count": 8.0', b'"count": 8e0'), items)
+        w.doc["accessors"][0]["count"] = 8
+        w.doc["scene"] = 0.0
+        self.assert_rows(w.binary(), items)
+        w.doc["nodes"][0]["mesh"] = 0.0
+        self.assert_rows(w.binary(), items)
+        for invalid in (False, .5, -1):
+            w.doc["scene"] = invalid
+            row = self.assert_rows(w.binary(), items[:1], ["no_evidence"])[0]
+            self.assertIn("scene", row["reason"])
+
+    def test_reader_field_types(self):
+        w = Writer()
+        w.add("A", box())
+        w.doc["extensionsRequired"] = ["KHR_mesh_quantization"]
+        data = b"".join(struct.pack("<3h2x", x, z, -y) for x,y,z in box()[0])
+        acc = w.doc["accessors"][0]
+        acc.update(bufferView=w.view(data, byteStride=8), componentType=5122, normalized=False)
+        items = [check("extent", 1000, axis="x", stat="span")]
+        self.assert_rows(w.binary(), items)
+        prim = w.doc["meshes"][0]["primitives"][0]
+        for obj, key, value in [
+            (acc, "normalized", "false"), (w.doc["accessors"][1], "normalized", 0),
+            (acc, "componentType", "5122"), (acc, "type", []), (acc, "sparse", []),
+            (prim, "attributes", []), (prim, "targets", {}), (prim, "indices", True),
+            (w.doc["nodes"][0], "name", None), (w.doc["nodes"][0], "scale", [1,True,1]),
+            (w.doc["nodes"][0], "children", {}), (w.doc, "extensionsRequired", ""),
+            (w.doc, "animations", False), (w.doc, "scenes", {}), (w.doc, "asset", "2.0"),
+        ]:
+            with self.subTest(key=key, value=value):
+                original = obj.copy()
+                obj[key] = value
+                raw = w.binary()
+                obj.clear()
+                obj.update(original)
+                row = self.assert_rows(raw, items, ["no_evidence"])[0]
+                self.assertIn(key, row["reason"])
 
     def test_quantized_interleaved_sparse(self):
         for kind, code, limit in [(5120, "b", 127), (5121, "B", 255),
@@ -331,6 +397,24 @@ class Cases(unittest.TestCase):
         w.add("A", box((10000,0,0), (10001,1,1)), translation=[-10000,0,0])
         rows = self.assert_rows(w.binary(), ranges(1000))
         self.assertAlmostEqual(rows[0]["accepted"][1], 1001+.01*math.sqrt(3))
+
+    def test_shared_position_allowance(self):
+        w = Writer()
+        points, faces = join(box(), box((1000,0,0), (1001,1,1)))
+        w.add("A", (points, faces[:12]))
+        w.add("B", (points, faces[12:]))
+        w.doc["meshes"][1]["primitives"][0]["attributes"]["POSITION"] = 0
+        limit = check("extent", 0, axis="x", stat="max")
+        del limit["target"], limit["tolerance"]
+        limit.update(min=1000.01, max=1001)
+        items = [limit, check("extent", 1001000, "B", axis="x", stat="max", name="far")]
+        row = self.assert_rows(w.binary(), items, ["fail", "pass"])[0]
+        self.assertEqual(row["accepted"][0], 1000.01 - 1000/2**22)
+        # Equal and opposite translations still contribute to the stored peak.
+        parent = w.node("Parent", translation=[-1000,0,0], children=[0])
+        root = w.node("Root", translation=[1000,0,0], children=[parent])
+        w.doc["scenes"][0]["nodes"] = [root, 1]
+        self.assert_rows(w.binary(), items)
 
     def test_radial_between_vertices_and_at_event(self):
         items = [check("radial_error", 0, name=str(i), tolerance=t, select="outer",
@@ -452,27 +536,56 @@ class Cases(unittest.TestCase):
                 self.assertEqual({r["name"] for r in phase["results"] if r["status"] == "fail"},
                                  expected)
 
-    def test_cli(self):
-        def run(*args):
-            return subprocess.run([sys.executable, str(TOOLS/"grade.py"), str(self.path),
-                                   "--initial", str(self.a), *args], capture_output=True,
-                                  text=True, timeout=30)
+    def run_cli(self, *args):
+        return subprocess.run([sys.executable, str(TOOLS/"grade.py"), str(self.path),
+                               "--initial", str(self.a), *args], capture_output=True,
+                              text=True, timeout=30)
 
+    def test_unreadable_delivery_in_either_phase(self):
+        mirror = check("surface_error", 0, "A", "B", against="mirror", plane="y", at=500)
+        change = check("extent", 0, against="initial", axis="x", stat="span")
+        del change["target"], change["tolerance"]
+        change.update(min=0, max=1)
+        dependent = [
+            dict(mirror, name="ratio", units="ratio"),
+            check("surface_error", 0, against="initial", name="preserved"),
+            change,
+            check("extent", 0, "Missing", against="initial", axis="x", stat="max", name="absent")]
+        data = checks([mirror, check("shells", 1)], dependent)
+        self.path.write_text(json.dumps(data), encoding="utf-8")
+        raw = scene(A=box(), B=box())
+        for bad in ("initial", "revision"):
+            self.a.write_bytes(raw[:-1] if bad == "initial" else raw)
+            self.b.write_bytes(raw[:-1] if bad == "revision" else raw)
+            result = self.run_cli("--revision", str(self.b))
+            self.assertEqual((result.returncode, result.stderr), (0, ""))
+            doc = json.loads(result.stdout)
+            for phase in ("initial", "revision"):
+                for row in doc[phase]["results"]:
+                    if phase == bad or row["name"] in {c["name"] for c in dependent}:
+                        self.assertEqual(row["status"], "no_evidence", row)
+                        self.assertIn("header", row["reason"])
+                        if bad == "initial" and row["name"] == "extent":
+                            self.assertEqual(row["accepted"][0], -1000/2**22)
+                    else:
+                        self.assertEqual(row["status"], "pass", row)
+
+    def test_cli(self):
         for raw in ["", "{}", '{"initial":NaN}', json.dumps(checks([{"kind":"extra"}]))]:
             self.path.write_text(raw, encoding="utf-8")
-            result = run()
+            result = self.run_cli()
             self.assertEqual((result.returncode, result.stdout), (2, ""))
             self.assertNotIn("Traceback", result.stderr)
         c = check("boundaries", 1)
         c["required"] = False
         self.path.write_text(json.dumps(checks([c])), encoding="utf-8")
-        result = run()
+        result = self.run_cli()
         self.assertEqual(result.returncode, 0)
         self.assertIsNone(json.loads(result.stdout)["initial"]["file"]["sha256"])
         raw = scene(A=box())
         self.a.write_bytes(raw)
         self.b.write_text("old", encoding="utf-8")
-        done = run("--out", str(self.b))
+        done = self.run_cli("--out", str(self.b))
         self.assertEqual((done.returncode, done.stdout, done.stderr), (0, "", ""))
         doc = json.loads(self.b.read_bytes())
         self.assertIsNone(doc["revision"])

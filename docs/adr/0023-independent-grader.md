@@ -14,6 +14,12 @@ buffers. The program resolves scene instances itself and uses integers and
 rational numbers for geometry, including transforms and clipping. This keeps
 seams exact even after a large translation.
 
+Allow a node rotation quaternion to differ from unit length by at most
+0.005 to accommodate rounding. A zero, non-finite or out-of-range rotation
+leaves the affected parts without evidence. For accepted rotations, divide
+the homogeneous quadratic rotation matrix by the squared quaternion length.
+This normalizes the rotation exactly in rational arithmetic and preserves size.
+
 Require the whole measurement interval to fit inside the allowed range. A
 sample can demonstrate a violation. A pass needs coverage of the entire
 surface or section span. For example, the distance to a single target
@@ -24,7 +30,7 @@ acceptance separate from visual review.
 
 ## Measurement
 
-This project measured **6.01 seconds** elapsed and **194.5 MiB** peak working
+This project measured **7.61 seconds** elapsed and **202.1 MiB** peak working
 set on one Windows laptop. Timing covered a fresh Python process through
 JSON output and exit. The Windows process counters supplied the memory
 measurement. Input generation ran separately.

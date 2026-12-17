@@ -168,7 +168,7 @@ class EmptyMismatch(Undefined):
 def surface(c, parts, current, first, factor, reference, limits):
     mirror = c["against"] == "mirror"
     pairs = [parts] if mirror else zip(parts, reference)
-    common = math.lcm(current.grid, first.grid)
+    common = current.grid if mirror else math.lcm(current.grid, first.grid)
     scale = Q(factor, common)
     box = region(c, scale)
     unit2 = scale**2
@@ -211,7 +211,7 @@ def measure(c, parts, current, first, factor, limits):
     scale = Q(factor, current.grid)
     part = parts[0]
     original = parts
-    if c.get("against") == "initial" or c["units"] == "ratio":
+    if first is not None:
         original = [first.part(name) for name in c["parts"]]
     if kind == "extent":
         val = extent(c, parts, scale)
@@ -264,6 +264,7 @@ def result(c, current, first, default):
     row = {key: c[key] for key in COMMON}
     row.update(status="no_evidence", value=None, uncertainty=None, accepted=accepted(c)[0],
                reason=None)
+    reference = first if c.get("against") == "initial" or c["units"] == "ratio" else None
     try:
         parts = [current.part(name) for name in c["parts"]]
         factor = {"mm": 1000, "cm": 100}.get(c["units"].removesuffix("3"), default)
@@ -271,7 +272,7 @@ def result(c, current, first, default):
         # A normalized integer accessor can also give a recurring allowance.
         reported = decimal_interval(limits[0])[0], decimal_interval(limits[1])[1]
         row["accepted"] = reported
-        low, high = measure(c, parts, current, first, factor, limits)
+        low, high = measure(c, parts, current, reference, factor, limits)
         within = limits[0] <= low and high <= limits[1]
         low, high = decimal_interval(low)[0], decimal_interval(high)[1]
         row.update(value=(low+high)/2, uncertainty=(high-low)/2)
@@ -284,7 +285,8 @@ def result(c, current, first, default):
     except EmptyMismatch as e:
         row.update(status="fail", reason=str(e))
     except Undefined as e:
-        row["reason"] = str(e)
+        # Preserve the initial read error even if the revision also lacks the part.
+        row["reason"] = reference.error if reference is not None and reference.error else str(e)
     except (ArithmeticError, RecursionError, MemoryError) as e:
         row["reason"] = f"could not bound measurement: {type(e).__name__}"
     return row
