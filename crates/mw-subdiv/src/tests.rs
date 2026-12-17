@@ -153,6 +153,56 @@ fn translated_planes_stay_flat_per_shell() {
 }
 
 #[test]
+fn extreme_heights_survive_subdivision() {
+    let surface = |height: f64, limit| {
+        let mut points: Vec<_> = (0..11)
+            .map(|i| {
+                let a = std::f64::consts::TAU * i as f64 / 11.;
+                [a.cos(), a.sin(), height]
+            })
+            .collect();
+        points.push([2., 1., -height]);
+        let cage = Mesh::from_faces(points, &[(0..11).collect(), vec![1, 0, 11]]).unwrap();
+        subdivide(&cage, 1, "all", limit).unwrap()
+    };
+    for limit in [false, true] {
+        let unit = surface(1., limit);
+        for height in [f64::MAX, 1.75e308] {
+            let scaled = surface(height, limit);
+            for (p, q) in scaled.positions().iter().zip(unit.positions()) {
+                assert!((p[2] / height - q[2]).abs() < 1e-14);
+            }
+        }
+    }
+    // The 11-gon face point averages eleven identical heights.
+    let tiny = f64::from_bits(4);
+    assert_eq!(surface(tiny, false).positions()[25][2], tiny);
+}
+
+#[test]
+fn a_distant_vertex_does_not_collapse_a_short_boundary_edge() {
+    let cage = Mesh::from_faces(
+        vec![
+            [1., 0., 0.],
+            [2., 0., 0.],
+            [2_f64.powi(58), 1., 0.],
+            [1., 1., 0.],
+        ],
+        &[vec![0, 1, 2, 3]],
+    )
+    .unwrap();
+    for limit in [false, true] {
+        let output = subdivide(&cage, 1, "preserve_corners", limit).unwrap();
+        for (i, x) in [(0, 1.), (1, 2.), (4, 1.5)] {
+            let actual = output.positions()[i][0];
+            assert!((actual - x).abs() < 1e-14, "{limit} {i}: {actual}");
+        }
+    }
+    let smooth = subdivide(&cage, 1, "all", false).unwrap();
+    assert_eq!(smooth.positions()[4][0], 1.5);
+}
+
+#[test]
 fn repeated_creases_only_charge_for_positive_child_edges() {
     for sharpness in [0., 0.5] {
         let cage = Mesh::new(

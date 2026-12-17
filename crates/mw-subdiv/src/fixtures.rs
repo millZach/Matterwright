@@ -102,6 +102,31 @@ fn creases(mesh: &Mesh, ids: &[u32]) -> Vec<([u32; 2], f64)> {
 }
 
 #[test]
+fn fractional_creases_cross_the_same_sharpness_threshold_as_blender() {
+    // Blender 5.2 stores this weight as a float and maps it to exactly 3.
+    let weight = 0.547722578048706;
+    let crease = |v, sharpness| Weight {
+        edge: [0, v],
+        sharpness,
+    };
+    for third in [false, true] {
+        let mut cube: Fixture =
+            serde_json::from_str(include_str!("../fixtures/cube.json")).unwrap();
+        cube.cage.creases = vec![crease(1, weight), crease(3, 0.5)];
+        if third {
+            cube.cage.creases.push(crease(4, 1.));
+        }
+        let cage = cube.cage.mesh();
+        for (levels, limit, expected_z) in [(1, true, -0.921875), (3, false, -0.9722223)] {
+            let output = subdivide(&cage, levels, "all", limit).unwrap();
+            let z = output.positions()[0][2];
+            assert!((z - expected_z).abs() < 5e-7, "{third} {limit}: {z}");
+            assert_eq!(output.creases()[0].sharpness, weight);
+        }
+    }
+}
+
+#[test]
 fn blender_surfaces() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures");
     let mut files: Vec<_> = fs::read_dir(dir)

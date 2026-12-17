@@ -1,7 +1,7 @@
 # mw-subdiv
 
 Call `mw_subdiv::register(&mut registry)?` alongside `mw_geom::register` before opening a session.
-This adds `subdivide@2`, a Catmull-Clark operation from one mesh to one quad mesh.
+This adds `subdivide@3`, a Catmull-Clark operation from one mesh to one quad mesh.
 Cargo builds the CPU parts of [OpenSubdiv](../../docs/adr/0014-subdivision.md) with a C++17 compiler.
 Blender is needed only to regenerate the comparison data.
 
@@ -12,11 +12,12 @@ Blender is needed only to regenerate the comparison data.
 | `limit_surface` | Boolean | `true` | Sample the limit surface at Blender's observed default quality of 3. Use `false` for the finite refinement positions. |
 
 Open surfaces stay open and separate shells stay separate. Each group receives all children of its faces.
-Use Blender edge weights in `[0, 1]`. The mapping `10 × weight²` to OpenSubdiv sharpness
-matches the fixtures. At 1 the edge stays sharp. Where exactly two edges meet, the weaker
-of their mapped sharpness values sets the corner sharpness. Each child segment retains
-the original positive weight, including fractional weights. Zero weights and duplicate
-edges are omitted from both the output and the native crease arrays.
+Use Blender edge weights in `[0, 1]`. To match Blender at integer sharpness transitions,
+we square the weight in single precision, then multiply by 10 in single precision.
+At weight 1 the edge stays sharp. Where exactly two edges meet, the weaker of their
+mapped values sets the corner sharpness. Each child segment retains the original positive
+weight in double precision. Zero weights and duplicate edges are omitted from both the
+output and the native crease arrays.
 
 ## Limits chosen here
 
@@ -58,13 +59,14 @@ Time covers subdivision alone, excluding disk I/O. Peak working set includes the
 
 | Placement | Median time | Highest peak working set |
 | --- | ---: | ---: |
-| Limit surface | 108 ms | 95,801,344 bytes |
-| Finite refinement | 353 ms | 412,454,912 bytes |
+| Limit surface | 98 ms | 95,809,536 bytes |
+| Finite refinement | 351 ms | 412,446,720 bytes |
 
 Rust keeps a cage edge map and one grid row, using output positions for temporary patch
-coordinates. Both modes interpolate relative to each connected shell's bounding-box center
-to preserve precision far from the origin. The bridge tracks shell membership on the cage
-and records contiguous runs of output rows to restore each center once per vertex.
+coordinates. Both modes rescale extreme coordinates by powers of two per shell and axis.
+They subtract the midpoint only when the axis bounds have the same sign and differ
+in magnitude by at most a factor of two. This protects short edges near zero. The bridge
+tracks shell membership on the cage and restores coordinates in runs of output rows.
 Limit sampling needs adaptive patch tables and their control points. Finite
 refinement retains OpenSubdiv's uniform topology and parent-child tables across levels,
 intermediate point buffers and a final vertex index map. Both write positions directly

@@ -4,6 +4,9 @@
 #include <opensubdiv/far/primvarRefiner.h>
 #include <opensubdiv/far/topologyDescriptor.h>
 #include <algorithm>
+#include <array>
+#include <cmath>
+#include <limits>
 #include <memory>
 #include <utility>
 #include <vector>
@@ -25,18 +28,49 @@ struct Vertex {
 };
 using Point = Vertex<Triple>;
 
-// Interpolate offsets so rounding in a weighted sum cannot amplify a large
-// translation. Each connected shell gets its own bounding-box midpoint.
-struct Origins {
-    std::vector<Point> centers;
+// Work per shell and axis so a large translation or extreme height does
+// not affect interpolation along the other axes.
+struct Axis {
+    double center = 0;
+    int shift = 0;
+
+    void init(double lo, double hi) {
+        // Leave about 64 binary orders of headroom for weighted sums and
+        // patch calculations. Shift only as far as needed to retain small values.
+        int exponent;
+        std::frexp(std::max(std::abs(lo), std::abs(hi)), &exponent);
+        shift = exponent - std::clamp(exponent, -960, 960);
+        lo = std::scalbn(lo, -shift);
+        hi = std::scalbn(hi, -shift);
+        // Subtraction is exact when the operands are within a factor of two.
+        // Otherwise a distant midpoint can erase a short edge near zero.
+        if (hi - lo <= std::min(std::abs(lo), std::abs(hi))) {
+            center = lo + (hi - lo) * 0.5;
+        }
+    }
+
+    double restore(double x) const {
+        x += center;
+        if (!shift) return x;
+        if (shift > 0) {
+            // An average at the finite endpoint can round just beyond it.
+            double bound = std::scalbn(std::numeric_limits<double>::max(), -shift);
+            x = std::clamp(x, -bound, bound);
+        }
+        return std::scalbn(x, shift);
+    }
+};
+
+struct ShellTransforms {
+    std::vector<std::array<Axis, 3>> axes;
     std::vector<std::pair<int, int>> runs; // first output row, shell
 
-    Origins(Far::TopologyLevel const &base, Triple const *cage, Point *points,
-            Triple const *samples, int count) {
+    ShellTransforms(Far::TopologyLevel const &base, Triple const *cage, Point *points,
+                    Triple const *samples, int count) {
         std::vector<int> shell(base.GetNumVertices(), -1), members;
         for (int first = 0; first < base.GetNumVertices(); ++first) {
             if (shell[first] != -1) continue;
-            int id = int(centers.size());
+            int id = int(axes.size());
             members.assign(1, first);
             shell[first] = id;
             Triple lo, hi;
@@ -56,15 +90,16 @@ struct Origins {
                     }
                 }
             }
-            auto &center = centers.emplace_back().xyz;
+            auto &frame = axes.emplace_back();
             for (int j = 0; j < 3; ++j) {
-                // Opposite signs can overflow the difference, like signs the sum.
-                center[j] = lo[j] < 0 && hi[j] > 0 ? (lo[j] + hi[j]) * 0.5
-                                                   : lo[j] + (hi[j] - lo[j]) * 0.5;
-                for (int v : members) points[v].xyz[j] = cage[v][j] - center[j];
+                auto &axis = frame[j];
+                axis.init(lo[j], hi[j]);
+                for (int v : members) {
+                    points[v].xyz[j] = std::scalbn(cage[v][j], -axis.shift) - axis.center;
+                }
             }
         }
-        if (centers.size() == 1) {
+        if (axes.size() == 1) {
             runs.emplace_back(0, 0);
             return;
         }
@@ -86,7 +121,7 @@ struct Origins {
             auto [first, id] = runs[r];
             int end = r + 1 < runs.size() ? runs[r + 1].first : count;
             for (int i = first; i < end; ++i) {
-                for (int j = 0; j < 3; ++j) samples[i][j] += centers[id].xyz[j];
+                for (int j = 0; j < 3; ++j) samples[i][j] = axes[id][j].restore(samples[i][j]);
             }
         }
     }
@@ -109,7 +144,7 @@ bool limit(Far::TopologyRefiner &ref, Triple const *cage, Triple *samples, int c
     int total = ref.GetNumVerticesTotal();
     std::vector<Point> points(total + table->GetNumLocalPoints());
     int offset = ref.GetLevel(0).GetNumVertices();
-    Origins origins(ref.GetLevel(0), cage, points.data(), samples, count);
+    ShellTransforms transforms(ref.GetLevel(0), cage, points.data(), samples, count);
     Far::PrimvarRefinerReal<double> primvars(ref);
     for (int l = 1; l < ref.GetNumLevels(); ++l) {
         Point *dst = points.data() + offset;
@@ -132,7 +167,7 @@ bool limit(Far::TopologyRefiner &ref, Triple const *cage, Triple *samples, int c
         for (int j = 0; j < ids.size(); ++j) result.AddWithWeight(points[ids[j]], weights[j]);
         std::copy_n(result.xyz, 3, s);
     }
-    origins.restore(samples, count);
+    transforms.restore(samples, count);
     return true;
 }
 
@@ -158,7 +193,7 @@ bool uniform(Far::TopologyRefiner &ref, int levels, Triple const *cage,
     }
 
     std::vector<Point> points(base.GetNumVertices());
-    Origins origins(base, cage, points.data(), samples, count);
+    ShellTransforms transforms(base, cage, points.data(), samples, count);
     Far::PrimvarRefinerReal<double> primvars(ref);
     for (int l = 1; l < levels; ++l) {
         std::vector<Point> next(ref.GetLevel(l).GetNumVertices());
@@ -187,7 +222,7 @@ bool uniform(Far::TopologyRefiner &ref, int levels, Triple const *cage,
         output.rows[id] = i;
     }
     primvars.Interpolate(levels, points, output);
-    origins.restore(samples, count);
+    transforms.restore(samples, count);
     return true;
 }
 } // namespace

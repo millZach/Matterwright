@@ -15,7 +15,7 @@ pub fn register(registry: &mut Registry<Mesh>) -> Result<(), String> {
     registry.register(Operation {
         name: "subdivide",
         description: "Refine a polygon cage with Catmull-Clark. Boundary accepts all or preserve_corners.",
-        version: 2,
+        version: 3,
         params: vec![
             Parameter {
                 name: "levels",

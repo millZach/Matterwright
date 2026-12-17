@@ -145,7 +145,9 @@ fn split_creases(
     let mut creases = Vec::with_capacity(children);
     let mut junctions = vec![(0, f32::INFINITY); vertices];
     for (&[a, b], e) in edges {
-        let weight = (10. * e.sharpness * e.sharpness) as f32;
+        // Match Blender's float rounding at integer sharpness transitions.
+        let w = e.sharpness as f32;
+        let weight = (w * w) * 10.;
         for v in [a, b] {
             let (degree, weakest) = &mut junctions[v as usize];
             *degree += 1;
