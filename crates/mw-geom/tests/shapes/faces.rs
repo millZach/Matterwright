@@ -3,6 +3,97 @@ use mw_geom::Crease;
 use serde_json::{Value, json};
 
 #[test]
+fn offsets_refuse_collapsed_edges_even_when_the_cap_has_area() {
+    for (op, distance, mesh) in [
+        (
+            "inset_faces",
+            1.,
+            json!({
+                "vertices":[[0,0,0],[2,0,0],[4,0,0],[0,2,0],[2,1,0],[4,2,0],[0,4,0],[2,4,0],[4,4,0]],
+                "faces":[[0,1,4,3],[1,2,5,4],[3,4,7,6],[4,5,8,7]]
+            }),
+        ),
+        (
+            "extrude_faces",
+            std::f64::consts::SQRT_2,
+            json!({
+                "vertices":[[0,0,0],[2,0,0],[2,1,0],[0,1,0],[0,-1,0],[2,-1,0],[0,1,4],[0,0,4],[2,0,4],[2,1,4]],
+                "faces":[[0,1,2,3],[4,5,1,0],[0,3,6,7],[2,1,8,9]]
+            }),
+        ),
+    ] {
+        let err = evaluate(json!({
+            "m":{"op":"mesh","params":mesh},
+            "g":{"op":"select","inputs":["m"],"params":{"group":"all"}},
+            "out":{"op":op,"inputs":["g"],"params":{"group":"all","distance":distance}}
+        }))
+        .unwrap_err();
+        assert!(err.contains("edge [") && err.contains("collapses"), "{err}");
+    }
+}
+
+#[test]
+fn inset_refuses_a_miter_that_loses_its_width() {
+    let err = evaluate(json!({
+        "m":{"op":"mesh","params":{"vertices":[[0,0,0],[200000000,0,0],[200000000,1,0]],"faces":[[0,1,2]]}},
+        "g":{"op":"select","inputs":["m"],"params":{"group":"tip"}},
+        "out":{"op":"inset_faces","inputs":["g"],"params":{"group":"tip","distance":0.1}}
+    })).unwrap_err();
+    assert!(err.contains("width") && err.contains("vertex 0"), "{err}");
+}
+
+#[test]
+fn centroid_preserves_constant_coordinates_for_bounds_and_pivots() {
+    let triangle = evaluate(json!({
+        "m":{"op":"mesh","params":{"vertices":[[0,0,0.1],[4,0,0.1],[1,3,0.1]],"faces":[[0,1,2]]}},
+        "out":{"op":"select","inputs":["m"],"params":{"group":"flat","bounds":[[-1,-1,0],[5,5,0.1]]}}
+    })).unwrap();
+    assert_eq!(triangle.group_faces("flat").unwrap(), [0]);
+    let z = 999_999_999.9;
+    let grid = evaluate(json!({
+        "g":{"op":"grid","params":{"x_divisions":100,"y_divisions":100}},
+        "t":{"op":"translate","inputs":["g"],"params":{"offset":[0,0,z]}},
+        "out":{"op":"move_faces","inputs":["t"],"params":{"group":"surface","factors":[1,1,1000]}}
+    }))
+    .unwrap();
+    assert!(grid.positions().iter().all(|p| p[2] == z));
+}
+
+#[test]
+fn oblique_angle_at_the_threshold_selects_but_does_not_crease() {
+    // The dot product and cross magnitude of the unnormalized normals both equal five.
+    let mut nodes = json!({
+        "m":{"op":"mesh","params":{"vertices":[[0,0,0],[0,0,1],[-1,2,0],[3,-1,0]],"faces":[[0,1,2],[0,3,1]]}},
+        "out":{"op":"select","inputs":["m"],"params":{"group":"pair","normal":[-1,-3,0],"angle":45}}
+    });
+    let pair = evaluate(nodes.clone()).unwrap();
+    assert_eq!(pair.group_faces("pair").unwrap(), [0, 1]);
+    nodes["selected"] = nodes["out"].take();
+    nodes["out"] = json!({"op":"crease","inputs":["selected"],"params":{"group":"pair","mode":"angle","angle":45}});
+    assert!(evaluate(nodes).unwrap_err().contains("no edges"));
+}
+
+#[test]
+fn move_refuses_only_new_collapses_in_incident_faces() {
+    // The second offset flattens a side without making any two corners coincide.
+    for (offset, problem) in [([0., 0., -1.], "edge ["), ([1.25, 0., -1.], "face 2")] {
+        let err = evaluate(json!({
+            "b":{"op":"box"},
+            "out":{"op":"move_faces","inputs":["b"],"params":{"group":"z_max","offset":offset}}
+        }))
+        .unwrap_err();
+        assert!(err.contains("collapses") && err.contains(problem), "{err}");
+    }
+    // The neighboring face was already collinear and has a repeated position.
+    let m = evaluate(json!({
+        "m":{"op":"mesh","params":{"vertices":[[0,0,0],[1,0,0],[0,1,0],[-1,0,0],[-1,0,0]],"faces":[[0,1,2],[0,3,4]]}},
+        "g":{"op":"select","inputs":["m"],"params":{"group":"patch","face_ids":[[0]]}},
+        "out":{"op":"move_faces","inputs":["g"],"params":{"group":"patch","offset":[1,0,0]}}
+    })).unwrap();
+    assert_eq!(m.positions()[0], [1., 0., 0.]);
+}
+
+#[test]
 fn boss_preserves_the_cap_and_other_groups() {
     let m = evaluate(json!({
         "b":{"op":"box","params":{"size":[4,6,8]}},

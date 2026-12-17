@@ -1,11 +1,11 @@
 //! Extrusion and inset both replace a patch in place and bridge its old
 //! boundary to its new boundary. Only the displacement rule differs.
-use super::group_name;
+use super::{check_edges, group_name};
 use crate::{
     Crease, Mesh, MeshBuilder, Point,
     builder::check_size,
     math::{area_vector, cross, dot, sub, unit},
-    modify::keep_creases,
+    modify::surviving_creases,
     primitives::positive,
     topology::{edge, unite},
 };
@@ -222,7 +222,8 @@ fn push(
                     let original = mesh.indices()[j];
                     let n = unit(out.positions[v])
                         .ok_or_else(|| format!("selected normals cancel at vertex {original}"))?;
-                    out.positions[v] = displaced(mesh.positions()[original as usize], n, distance)?;
+                    out.positions[v] = displaced(mesh.positions()[original as usize], n, distance)
+                        .map_err(|e| format!("face {i}: {e}"))?;
                     pending[v] = false;
                 }
             }
@@ -247,9 +248,18 @@ fn shrink(
             let [a, b] = side
                 .vertices(mesh.indices())
                 .map(|i| mesh.positions()[i as usize]);
-            let tangent = unit(sub(b, a)).ok_or("inset needs finite nonzero boundary edges")?;
+            let tangent = unit(sub(b, a)).ok_or_else(|| {
+                format!(
+                    "inset needs a finite nonzero boundary edge {:?}",
+                    side.key(mesh.indices())
+                )
+            })?;
             let inward = unit(cross(n, tangent)).ok_or("undefined inward direction at boundary")?;
-            for v in side.vertices(&out.indices) {
+            for (original, v) in side
+                .vertices(mesh.indices())
+                .into_iter()
+                .zip(side.vertices(&out.indices))
+            {
                 if let Some(previous) = first.remove(&v) {
                     // Miter: the displacement projects to distance on each
                     // inward unit direction, including at a straight corner.
@@ -258,8 +268,20 @@ fn shrink(
                     if denominator == 0. {
                         return Err("inset boundary doubles back at a corner".into());
                     }
-                    let point = &mut out.positions[v as usize];
-                    *point = displaced(*point, bisector.map(|x| x / denominator), distance)?;
+                    let point = mesh.positions()[original as usize];
+                    let moved = displaced(point, bisector.map(|x| x / denominator), distance)
+                        .map_err(|e| format!("face {}: {e}", side.face))?;
+                    // Near a reversal the rounded bisector can lose a component.
+                    // Check both widths on the actual stored displacement.
+                    let delta = sub(moved, point);
+                    for direction in [previous, inward] {
+                        if (dot(delta, direction) - distance).abs() > distance * 1e-6 {
+                            return Err(format!(
+                                "cannot preserve inset width at vertex {original}"
+                            ));
+                        }
+                    }
+                    out.positions[v as usize] = moved;
                 } else {
                     first.insert(v, inward);
                 }
@@ -277,7 +299,10 @@ fn shrink(
             .vertices(&out.indices)
             .map(|i| out.positions[i as usize]);
         if unit(sub(d, c)).is_none_or(|dir| dot(dir, sub(b, a)) <= 0.) {
-            return Err("inset distance collapses or reverses a boundary edge".into());
+            return Err(format!(
+                "inset distance collapses or reverses boundary edge {:?}",
+                side.key(mesh.indices())
+            ));
         }
     }
     Ok(())
@@ -292,17 +317,37 @@ fn transfer_creases(mesh: &Mesh, selected: &[bool], out: &mut MeshBuilder) {
         .iter()
         .map(|c| (edge(c.edge[0], c.edge[1]), c.sharpness))
         .collect();
-    let mut copies = Vec::new();
-    for side in sides(mesh, selected) {
-        let original = side.key(mesh.indices());
-        if let Some(&sharpness) = weights.get(&original) {
-            let edge = side.key(&out.indices);
-            if edge != original {
-                copies.push(Crease { edge, sharpness });
-            }
-        }
-    }
-    keep_creases(out, mesh.creases().iter().copied().chain(copies));
+    let moved = moved_creases(sides(mesh, selected), mesh.indices(), &out.indices, weights);
+    out.creases = surviving_creases(out, mesh.creases().iter().copied().chain(moved));
+}
+
+fn moved_creases(
+    sides: impl Iterator<Item = Side>,
+    old: &[u32],
+    new: &[u32],
+    weights: BTreeMap<[u32; 2], f64>,
+) -> impl Iterator<Item = Crease> {
+    sides.filter_map(move |side| {
+        let original = side.key(old);
+        let &sharpness = weights.get(&original)?;
+        let edge = side.key(new);
+        (edge != original).then_some(Crease { edge, sharpness })
+    })
+}
+
+#[test]
+fn moved_creases_read_sides_on_demand() {
+    let read = std::cell::Cell::new(0);
+    let side = Side {
+        face: 0,
+        start: 0,
+        end: 1,
+    };
+    let sides = std::iter::repeat_n(side, 2).inspect(|_| read.set(read.get() + 1));
+    let weights = BTreeMap::from([([0, 1], 0.5)]);
+    let mut moved = moved_creases(sides, &[0, 1], &[2, 3], weights);
+    assert_eq!(moved.next().unwrap().edge, [2, 3]);
+    assert_eq!(read.get(), 1);
 }
 
 fn offset(
@@ -327,6 +372,7 @@ fn offset(
     for (i, &yes) in selected.iter().enumerate() {
         if yes {
             let face = &out.indices[corners(mesh, i)];
+            check_edges(face, &out.positions, None)?;
             let n = area_vector(face, |v| out.positions[v as usize]).0;
             if dot(n, mesh.normal(i)?) <= 0. {
                 return Err(format!("distance collapses or reverses face {i}"));
@@ -338,6 +384,7 @@ fn offset(
         let [a, b] = side.vertices(mesh.indices());
         let [c, d] = side.vertices(&out.indices);
         let wall = [a, b, d, c];
+        check_edges(&wall, &out.positions, None)?;
         if area_vector(&wall, |v| out.positions[v as usize]).0 == [0.; 3] {
             return Err(format!(
                 "distance collapses the new face along edge [{a}, {b}]"

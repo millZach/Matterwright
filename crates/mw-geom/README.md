@@ -33,14 +33,15 @@ See the [recess recipe](../../examples/recess.recipe.json) and [face editing dec
 | --- | --- |
 | `select` | Make or replace `group` in face order. Union comma-separated names in `from` (empty means all faces), then remove `subtract` names. Other groups and creases stay intact. |
 | `extrude_faces` | Move by signed nonzero `distance` along the normalized sum of selected unit normals at each connected vertex. Set `individual` for separate faces and walls on every side. |
-| `inset_faces` | Offset boundary edges inward by positive `distance` with mitered corners. Interior vertices stay put. Requires a boundary. Width on warped faces uses local polygon normals. |
-| `move_faces` | Apply XYZ `factors`, rotate by `angle` around `axis`, then add `offset`. Pivot at the mean of distinct selected vertices or supply `pivot=[[x,y,z]]`. Shared vertices move once. Groups and creases stay intact. |
+| `inset_faces` | Offset boundary edges inward by positive `distance` with mitered corners. Interior vertices stay put. Requires a boundary. Both inward projections at each corner must match the width within one part per million, using local polygon normals on warped faces. |
+| `move_faces` | Apply XYZ `factors`, rotate by `angle` around `axis`, then add `offset`. Pivot at the mean of distinct selected vertices or supply `pivot=[[x,y,z]]`. Shared vertices move once. Reject newly collapsed edges or faces, including unselected neighbors. Groups and creases stay intact. |
 | `delete_faces` | Leave a hole. Remove unused vertices and remap groups and surviving creases. At least one face must remain. |
 | `crease` | Set `sharpness` in [0, 1] for subdivision. Zero clears. Use `mode` of `boundary` (one selected use), `all`, or `angle` (two faces meeting above the threshold, at least one selected). Keep groups and other creases. |
 
 - Combine `select` filters by intersection. A nonzero `normal` selects within `angle` degrees, inclusive. Use `bounds=[min,max]` for inclusive XYZ limits on the mean of each face's corners. Pass zero-based `face_ids` as one row, e.g. `[[2,5]]`. Empty arrays disable those filters.
+- Angles within `4 × f64::EPSILON × max(1, angle)` degrees of the threshold count as equal. The selection cone includes them and the angle rule leaves those edges unmarked.
 - Inset and extrusion keep all cap memberships. Name new quads with a fresh `rim` or `walls` group (defaults match the keys). Open edges get quads too, leaving the original base open. Surviving and moved edges inherit creases. Connecting edges start smooth.
-- Use consistently wound regions for inset and extrusion. Normal-based rules need defined normals. Check for intersections separately, especially with large offsets or coincident walls from individual extrusion.
+- Use consistently wound regions for inset and extrusion. Caps, rims and walls must have nonzero edges. Normal-based rules need defined normals. Check for intersections separately, especially with large offsets or coincident walls from individual extrusion.
 
 ## Limits
 
@@ -59,7 +60,7 @@ See the [recess recipe](../../examples/recess.recipe.json) and [face editing dec
 
 ## Rust API
 
-- `Mesh::new` validates flat buffers, groups and creases. `Mesh::from_faces` takes positions and polygon lists. Read `positions`, `indices`, `face_offsets`, `faces`, `face_groups`, `creases`, `vertex_count` and `face_count`. `transform` maps positions while sharing topology. `mw_core::Artifact` provides binary I/O and byte estimates.
+- `Mesh::new` validates flat buffers, groups and creases. `Mesh::from_faces` takes positions and polygon lists. Read `positions`, `indices`, `face_offsets`, `faces`, `face_groups`, `creases`, `vertex_count` and `face_count`. `transform` maps positions while sharing topology. `mw_core::Artifact` provides binary I/O and byte estimates. The estimate includes the mesh handle, which this project measured at 32 bytes on 64-bit Windows, up 8 bytes with independently shared face groups and creases.
 - `Mesh::bounds` and `measure` give extents, counts, planar area and optional volume. Open, inconsistently wound or ambiguously overlapping shells give no volume. Self-intersection is unchecked. Severe cancellation triggers exact integer sums before conversion back to `f64`.
 - `Mesh::triangulate()` returns ordered `Triangle { indices, face }` records. Ear clipping uses the dominant projection. Use simple planar faces. If projection fails for a quad, use the first diagonal that gives two triangles with nonzero area in 3D.
 - `Mesh::face_normals()` and `vertex_normals()` give unit vectors in mesh order. Vertex normals weight by area and ignore creases. Undefined normals are zero.

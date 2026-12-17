@@ -4,7 +4,7 @@ mod offset;
 use crate::{
     Crease, EdgeUse, Mesh, MeshBuilder, Point,
     math::{cross, dot, length, rotate, sin_cos, unit},
-    modify::keep_creases,
+    modify::surviving_creases,
     topology::edge,
 };
 use mw_core::Params;
@@ -86,29 +86,50 @@ fn check_angle(params: &mut Params) -> Result<f64, String> {
     Ok(angle)
 }
 
-fn degrees(a: Point, b: Point) -> f64 {
-    length(cross(a, b)).atan2(dot(a, b)).to_degrees()
+fn exceeds_angle(a: Point, b: Point, threshold: f64) -> bool {
+    let degrees = length(cross(a, b)).atan2(dot(a, b)).to_degrees();
+    degrees - threshold > 4. * f64::EPSILON * threshold.max(1.)
 }
 
-// Preserve ordinary sums for inclusive bounds. Only rescale an axis when
-// summing finite coordinates overflows.
+// Sum local offsets with compensation so a distant origin is added only once.
 fn centroid(points: impl Iterator<Item = Point> + Clone) -> Point {
+    let mut rest = points.clone();
+    let origin = rest.next().expect("faces and selections are nonempty");
     let mut sum = [0_f64; 3];
-    let mut count = 0;
-    for p in points.clone() {
+    let mut correction = [0.; 3];
+    let mut count = 1_u32;
+    for p in rest {
         for i in 0..3 {
-            sum[i] += p[i];
+            let delta = (p[i] - origin[i]) - correction[i];
+            let next = sum[i] + delta;
+            correction[i] = (next - sum[i]) - delta;
+            sum[i] = next;
         }
-        count += 1_u32;
+        count += 1;
     }
+    let count = f64::from(count);
     std::array::from_fn(|i| {
-        if sum[i].is_finite() {
-            return sum[i] / f64::from(count);
+        let mean = origin[i] + sum[i] / count;
+        if mean.is_finite() {
+            return mean;
         }
+        // Opposite extremes can overflow even when taking the first difference.
         let scale = points.clone().map(|p| p[i].abs()).fold(0., f64::max);
         let scaled = points.clone().map(|p| p[i] / scale).sum::<f64>();
-        (scaled / f64::from(count)) * scale
+        (scaled / count) * scale
     })
+}
+
+// Moves retain vertex IDs and may preserve existing defects. New caps and
+// bridges must have distinct successive positions, including the closing edge.
+fn check_edges(face: &[u32], positions: &[Point], before: Option<&[Point]>) -> Result<(), String> {
+    for (&a, &b) in face.iter().zip(face.iter().cycle().skip(1)) {
+        let (i, j) = (a as usize, b as usize);
+        if positions[i] == positions[j] && before.is_none_or(|old| old[i] != old[j]) {
+            return Err(format!("edit collapses edge [{a}, {b}]"));
+        }
+    }
+    Ok(())
 }
 
 pub(crate) fn select(mut p: Params, inputs: &[Arc<Mesh>]) -> Result<Mesh, String> {
@@ -173,7 +194,7 @@ pub(crate) fn select(mut p: Params, inputs: &[Arc<Mesh>]) -> Result<Mesh, String
             }
         }
         if let Some(n) = normal
-            && degrees(mesh.normal(i)?, n) > angle
+            && exceeds_angle(mesh.normal(i)?, n, angle)
         {
             continue;
         }
@@ -230,7 +251,20 @@ pub(crate) fn move_faces(mut p: Params, inputs: &[Arc<Mesh>]) -> Result<Mesh, St
             *point = std::array::from_fn(|i| v[i] + offset[i]);
         }
     }
-    mesh.with_positions(positions)
+    let moved = mesh.with_positions(positions)?;
+    for (i, face) in mesh.faces().enumerate() {
+        if !face
+            .iter()
+            .any(|&v| mesh.positions()[v as usize] != moved.positions()[v as usize])
+        {
+            continue;
+        }
+        check_edges(face, moved.positions(), Some(mesh.positions()))?;
+        if moved.face_area_vector(face).0 == [0.; 3] && mesh.face_area_vector(face).0 != [0.; 3] {
+            return Err(format!("move collapses face {i}"));
+        }
+    }
+    Ok(moved)
 }
 
 pub(crate) fn delete(mut p: Params, inputs: &[Arc<Mesh>]) -> Result<Mesh, String> {
@@ -263,8 +297,8 @@ pub(crate) fn delete(mut p: Params, inputs: &[Arc<Mesh>]) -> Result<Mesh, String
     }
     starts.push(out.face_count());
     out.remap_groups(mesh, &starts);
-    keep_creases(
-        &mut out,
+    out.creases = surviving_creases(
+        &out,
         mesh.creases().iter().filter_map(|c| {
             let edge = c.edge.map(|v| remap[v as usize]);
             (!edge.contains(&u32::MAX)).then_some(Crease { edge, ..*c })
@@ -309,7 +343,7 @@ pub(crate) fn crease(mut p: Params, inputs: &[Arc<Mesh>]) -> Result<Mesh, String
             "all" => true,
             "angle" => match uses {
                 [_] => false,
-                [a, b] => degrees(normal(a.face)?, normal(b.face)?) > angle,
+                [a, b] => exceeds_angle(normal(a.face)?, normal(b.face)?, angle),
                 _ => {
                     return Err(format!(
                         "edge {key:?} has no unique angle between two faces"
