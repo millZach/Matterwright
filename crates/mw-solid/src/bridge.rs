@@ -57,6 +57,7 @@ pub(super) fn output(
     sources: &[Arc<Mesh>],
     cut: Option<String>,
     origin: Point,
+    scale: Point,
 ) -> Result<Mesh, String> {
     solid.status().map_err(|e| e.to_string())?;
     let volume = solid.volume();
@@ -76,9 +77,12 @@ pub(super) fn output(
         remap_groups(&data, sources, cut)?
     };
     let mut positions = data.vert_properties().as_chunks::<3>().0.to_vec();
-    if origin != [0.; 3] {
+    if origin != [0.; 3] || scale != [1.; 3] {
         for p in &mut positions {
             for i in 0..3 {
+                if scale[i] != 1. {
+                    p[i] /= scale[i];
+                }
                 if origin[i] != 0. {
                     p[i] += origin[i];
                 }
@@ -121,10 +125,10 @@ fn remap_groups(
     }
     let ids = data.run_original_id();
     let runs = data.run_index();
-    let faces = if has_members { data.face_id() } else { vec![] };
-    if runs.len() != ids.len() + 1 || (has_members && faces.len() != data.num_tri()) {
+    if runs.len() != ids.len() + 1 {
         return Err("missing source face information on result".into());
     }
+    let mut faces = Vec::new();
     for (id, span) in ids.into_iter().zip(runs.windows(2)) {
         let start = (span[0] / 3) as usize;
         let end = (span[1] / 3) as usize;
@@ -146,6 +150,13 @@ fn remap_groups(
             .ok_or("unknown result face source")?;
         if src.face_groups().values().all(Vec::is_empty) {
             continue;
+        }
+        // The binding copies every face ID, even for runs we won't read.
+        if faces.is_empty() {
+            faces = data.face_id();
+            if faces.len() != data.num_tri() {
+                return Err("missing source face information on result".into());
+            }
         }
         // One flat chain per source face, including faces in multiple groups.
         let mut first = vec![u32::MAX; src.face_count()];
@@ -177,6 +188,24 @@ fn remap_groups(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn empty_cutter_run_needs_no_face_ids_for_ungrouped_stock() {
+        let points = vec![[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]];
+        let data = MeshGL64::new_with_options(
+            points.as_flattened(),
+            3,
+            &[0, 1, 2],
+            MeshGL64Options::new().runs(&[0, 3, 3], &[1, 2]),
+        )
+        .unwrap();
+        let stock = Mesh::from_faces(points.clone(), &[vec![0, 1, 2]]).unwrap();
+        let groups = FaceGroups::from([("cutter".into(), vec![0])]);
+        let cutter = Mesh::new(points, vec![0, 1, 2], vec![0, 3], groups, vec![]).unwrap();
+        let sources = [Arc::new(stock), Arc::new(cutter)];
+        let result = remap_groups(&data, &sources, None).unwrap();
+        assert!(result["cutter"].is_empty());
+    }
 
     #[test]
     fn empty_groups_and_caps_need_no_source_face_ids() {

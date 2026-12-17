@@ -356,6 +356,29 @@ fn translated_hull_keeps_every_corner() {
 }
 
 #[test]
+fn hull_keeps_all_outer_corners_of_widely_separated_boxes() {
+    for inputs in [["left", "right"], ["right", "left"]] {
+        let hull = evaluate(json!({
+            "box":{"op":"box","params":{"size":[1,1,2]}},
+            "left":{"op":"translate","inputs":["box"],"params":{"offset":[-250000,0,0]}},
+            "right":{"op":"translate","inputs":["box"],"params":{"offset":[250000,0,0]}},
+            "out":{"op":"hull","inputs":inputs}
+        }));
+        for x in [-250_000.5, 250_000.5] {
+            for y in [-0.5, 0.5] {
+                for z in [-1., 1.] {
+                    assert!(
+                        hull.positions().contains(&[x, y, z]),
+                        "missing {x}, {y}, {z}"
+                    );
+                }
+            }
+        }
+        assert_eq!(volume(&hull), 1_000_002.);
+    }
+}
+
+#[test]
 fn translated_union_preserves_the_gap_and_original_vertices() {
     let mut nodes = json!({
         "a":{"op":"box","params":{"size":[2,2,0.01]}},

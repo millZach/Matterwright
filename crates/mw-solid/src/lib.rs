@@ -74,7 +74,7 @@ pub fn register(registry: &mut Registry<Mesh>) -> Result<(), String> {
     })
 }
 
-fn local_origin(inputs: &[Arc<Mesh>]) -> Point {
+fn origin_and_spans(inputs: &[Arc<Mesh>]) -> (Point, Point) {
     let mut bounds = inputs[0].bounds();
     for mesh in &inputs[1..] {
         let other = mesh.bounds();
@@ -83,13 +83,15 @@ fn local_origin(inputs: &[Arc<Mesh>]) -> Point {
             bounds.max[i] = bounds.max[i].max(other.max[i]);
         }
     }
-    std::array::from_fn(|i| {
+    let spans = local(bounds.max, bounds.min);
+    let origin = std::array::from_fn(|i| {
         let (lo, hi) = (bounds.min[i], bounds.max[i]);
         let center = lo.midpoint(hi);
         // Shift only axes far from zero. Every coordinate is then within
         // a factor of two of the midpoint, so subtraction is exact (Sterbenz).
-        if center.abs() > hi - lo { center } else { 0. }
-    })
+        if center.abs() > spans[i] { center } else { 0. }
+    });
+    (origin, spans)
 }
 
 fn local(p: Point, origin: Point) -> Point {
@@ -97,7 +99,7 @@ fn local(p: Point, origin: Point) -> Point {
 }
 
 fn boolean(inputs: &[Arc<Mesh>], op: OpType) -> Result<Mesh, String> {
-    let origin = local_origin(inputs);
+    let (origin, _) = origin_and_spans(inputs);
     let mut result = bridge::solid(&inputs[0], 1, origin)?;
     for (i, mesh) in inputs.iter().enumerate().skip(1) {
         let next = bridge::solid(mesh, i + 1, origin)?;
@@ -107,7 +109,7 @@ fn boolean(inputs: &[Arc<Mesh>], op: OpType) -> Result<Mesh, String> {
             .status()
             .map_err(|e| format!("combining input {}: {e}", i + 1))?;
     }
-    bridge::output(result, inputs, None, origin)
+    bridge::output(result, inputs, None, origin, [1.; 3])
 }
 
 fn trim(mut params: Params, inputs: &[Arc<Mesh>]) -> Result<Mesh, String> {
@@ -121,7 +123,7 @@ fn trim(mut params: Params, inputs: &[Arc<Mesh>]) -> Result<Mesh, String> {
     if scale == 0. {
         return Err("normal must have nonzero length".into());
     }
-    let origin = local_origin(inputs);
+    let (origin, _) = origin_and_spans(inputs);
     let point = local(point, origin);
     let [x, y, z] = normal.map(|v| v / scale);
     let length = x.hypot(y).hypot(z);
@@ -150,7 +152,7 @@ fn trim(mut params: Params, inputs: &[Arc<Mesh>]) -> Result<Mesh, String> {
     } else {
         solid.trim_by_plane(unit, offset)
     };
-    bridge::output(trimmed, inputs, Some(group), origin)
+    bridge::output(trimmed, inputs, Some(group), origin, [1.; 3])
 }
 
 fn hull(_: Params, inputs: &[Arc<Mesh>]) -> Result<Mesh, String> {
@@ -162,16 +164,29 @@ fn hull(_: Params, inputs: &[Arc<Mesh>]) -> Result<Mesh, String> {
         }
         validate::scale(mesh).map_err(|e| format!("input {}: {e}", i + 1))?;
     }
-    let origin = local_origin(inputs);
-    let solid = if inputs.len() == 1 && origin == [0.; 3] {
+    let (origin, spans) = origin_and_spans(inputs);
+    // Balance long, narrow clouds for the point kernel's relative tolerance.
+    // Powers of two preserve significant bits. Skip a uniform rescaling.
+    let mut scale = spans.map(|span| {
+        let exponent = span.max(f64::MIN_POSITIVE).log2().floor() as i32;
+        2_f64.powi(-exponent)
+    });
+    if scale == [scale[0]; 3] {
+        scale = [1.; 3];
+    }
+    let solid = if inputs.len() == 1 && origin == [0.; 3] && scale == [1.; 3] {
         Manifold::hull_pts(inputs[0].positions())
     } else {
         let mut points = Vec::with_capacity(count);
         for mesh in inputs {
-            points.extend(mesh.positions().iter().map(|&p| local(p, origin)));
+            points.extend(
+                mesh.positions()
+                    .iter()
+                    .map(|p| std::array::from_fn(|i| (p[i] - origin[i]) * scale[i])),
+            );
         }
         Manifold::hull_pts(&points)
     };
     // A hull is built from points. It has no source polygons.
-    bridge::output(solid, &[], None, origin)
+    bridge::output(solid, &[], None, origin, scale)
 }

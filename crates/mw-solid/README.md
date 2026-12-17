@@ -42,11 +42,13 @@ because the kernel can split, remove or replace edges without reporting their an
 Each operation uses one local frame for all inputs. On each axis where the absolute
 midpoint of their combined bounds exceeds the span, the midpoint becomes the local
 origin. This makes the shift exact and restores untouched vertices bit for bit.
+For point hulls only, the crate also balances the axis spans with powers of two
+before computing the hull and reverses the scaling before restoring the origin.
 [Manifold](https://github.com/elalish/manifold/tree/v4.0.0) defines scale as the
 largest absolute XYZ coordinate in that frame.
 The library uses `1e-12 × scale` for a double-precision mesh. Boolean ties use the
 smaller operand epsilon. Point hulls use the library's default relative precision,
-`f32::EPSILON` (about `1.19e-7`), times the point cloud scale.
+`f32::EPSILON` (about `1.19e-7`), times the scale of the balanced point cloud.
 
 This crate rejects input triangles with minimum altitude at or below the mesh epsilon.
 It probes winding eight epsilons to either side of a large triangle per shell.
