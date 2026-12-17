@@ -98,9 +98,12 @@ fn average_normal(mesh: &Mesh, group: &str) -> Result<Point, String> {
         let p = |id: u32| mesh.positions()[id as usize];
         let origin = p(ids[0]);
         for pair in ids[1..].windows(2) {
-            let v = cross(sub(p(pair[0]), origin), sub(p(pair[1]), origin));
-            sum = add(sum, v);
-            magnitude += length(v);
+            let u = sub(p(pair[0]), origin);
+            let v = sub(p(pair[1]), origin);
+            sum = add(sum, cross(u, v));
+            // Include the products that cancel inside each determinant.
+            let [x, y, z] = v.map(f64::abs);
+            magnitude += dot(u.map(f64::abs), [y + z, z + x, x + y]);
         }
     }
     if length(sum) <= 32. * f64::EPSILON * magnitude {

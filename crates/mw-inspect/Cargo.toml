@@ -10,6 +10,7 @@ workspace = true
 
 [dependencies]
 mw-geom.workspace = true
+robust = "1.2"
 serde.workspace = true
 
 [dev-dependencies]

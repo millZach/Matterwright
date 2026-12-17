@@ -20,13 +20,11 @@ pub struct Relation {
     pub overlap_samples: usize,
 }
 
-/// Distance is between surfaces, even when one closed solid contains the other.
-pub fn relate(a: &Mesh, b: &Mesh, tolerance: f64) -> Result<Relation, String> {
-    if !tolerance.is_finite() || tolerance < 0. {
-        return Err("contact tolerance must be finite and nonnegative".into());
-    }
-    let a = Surface::new(a)?;
-    let b = Surface::new(b)?;
+// Surface distance remains available even when solid crossings are ambiguous.
+pub(crate) fn surface_distance(
+    a: &Surface<'_>,
+    b: &Surface<'_>,
+) -> Result<(f64, [Point; 2]), String> {
     let mut best = f64::MAX;
     let mut points = [[0.; 3]; 2];
     for t in a.triangles() {
@@ -44,7 +42,17 @@ pub fn relate(a: &Mesh, b: &Mesh, tolerance: f64) -> Result<Relation, String> {
             break;
         }
     }
-    let distance = finite(best.sqrt())?;
+    Ok((finite(best.sqrt())?, points))
+}
+
+/// Distance is between surfaces, even when one closed solid contains the other.
+pub fn relate(a: &Mesh, b: &Mesh, tolerance: f64) -> Result<Relation, String> {
+    if !tolerance.is_finite() || tolerance < 0. {
+        return Err("contact tolerance must be finite and nonnegative".into());
+    }
+    let a = Surface::new(a)?;
+    let b = Surface::new(b)?;
+    let (distance, points) = surface_distance(&a, &b)?;
     let mut overlap_samples = 0;
     let contact = if let Some(estimated_depth) = overlap(&a, &b, &mut overlap_samples)? {
         Contact::Overlapping { estimated_depth }
@@ -96,10 +104,12 @@ fn nearby_area(
                 return;
             }
             let m = normal(other);
-            if length(cross(n, m)) > 16. * f64::EPSILON * length(n) * length(m)
-                || other.iter().any(|&p| {
-                    !tri.contains(&p) && dot(sub(p, tri[0]), n).abs() > tolerance * length(n)
-                })
+            if !other.iter().all(|&p| tri.contains(&p) || coplanar(tri, p))
+                && (tolerance == 0.
+                    || length(cross(n, m)) > 16. * f64::EPSILON * length(n) * length(m)
+                    || other
+                        .iter()
+                        .any(|&p| dot(sub(p, tri[0]), n).abs() > tolerance * length(n)))
             {
                 return;
             }
@@ -245,7 +255,8 @@ fn overlap(a: &Surface<'_>, b: &Surface<'_>, samples: &mut usize) -> Result<Opti
     let mut left = Vec::new();
     let mut right = Vec::new();
     let reach = length(sub(ba.max, ba.min)) + length(sub(bb.max, bb.min));
-    let mut attempted = false;
+    let mut unresolved = false;
+    let roundoff = 64. * f64::EPSILON * reach;
     for (source, closed, bbox) in [(a, &ca, &bb), (b, &cb, &ba)] {
         for t in source.triangles() {
             if !closed[t.face as usize] {
@@ -259,35 +270,49 @@ fn overlap(a: &Surface<'_>, b: &Surface<'_>, samples: &mut usize) -> Result<Opti
             }) {
                 continue;
             }
-            let patch = clip(tri.to_vec(), bbox.min, bbox.max)?;
-            if patch.len() < 3 {
+            // Clipping a triangle to a box leaves at most one convex patch.
+            let Some(patch) = clip(tri.to_vec(), bbox.min, bbox.max)?.pop() else {
                 continue;
-            }
+            };
             let p = mul(
                 patch.iter().copied().fold([0.; 3], add),
                 1. / patch.len() as f64,
             );
             let n = unit(normal(tri))?;
-            attempted = true;
-            for origin in [p, mul(add(p, patch[0]), 0.5)] {
+            let mut resolved = false;
+            'retry: for origin in [p, mul(add(p, patch[0]), 0.5)] {
                 let ray = Ray::new(sub(origin, mul(n, reach)), n);
                 if !a.crossings(&ray, &ca, &mut left) || !b.crossings(&ray, &cb, &mut right) {
                     continue;
                 }
-                *samples += 1;
                 for x in left.as_chunks::<2>().0 {
                     for y in right.as_chunks::<2>().0 {
-                        if x[1].0.min(y[1].0) - x[0].0.max(y[0].0) > 64. * f64::EPSILON * reach {
+                        let lo = x[0].0.max(y[0].0);
+                        let hi = x[1].0.min(y[1].0);
+                        if hi - lo > roundoff {
+                            // End caps also bound a line running along a wall.
+                            // Require an interior witness away from both surfaces.
+                            let mid = ray.point((lo + hi) * 0.5);
+                            if [a, b]
+                                .iter()
+                                .any(|s| length(sub(mid, s.closest(mid).0)) <= roundoff)
+                            {
+                                continue 'retry;
+                            }
+                            *samples += 1;
                             return Ok(Some(depth));
                         }
                     }
                 }
+                *samples += 1;
+                resolved = true;
                 break;
             }
+            unresolved |= !resolved;
         }
     }
-    if attempted && *samples == 0 {
-        return Err("no unambiguous solid crossing samples".into());
+    if unresolved {
+        return Err("unresolved solid crossings after retry".into());
     }
     Ok(None)
 }

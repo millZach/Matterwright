@@ -93,7 +93,10 @@ pub fn section(mesh: &Mesh, plane: Plane) -> Result<Section, String> {
             _ => (),
         }
     }
-    segments.extend(flat.into_iter().filter_map(|(e, n)| (n == 1).then_some(e)));
+    segments.extend(
+        flat.into_iter()
+            .filter_map(|(e, n)| (n % 2 == 1).then_some(e)),
+    );
     let mut adjacency = BTreeMap::<Key, BTreeSet<Key>>::new();
     for [a, b] in segments {
         adjacency.entry(a).or_default().insert(b);

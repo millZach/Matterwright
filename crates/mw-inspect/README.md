@@ -16,7 +16,8 @@ Use scene coordinates, zero-based polygon and vertex IDs, and planes given by `o
   Volume follows `mw-geom` even when intersection testing is off. Check both when solidity matters.
 - `relate(a, b, tolerance)` finds the closest surface points and distance, even for containment.
   All surfaces contribute to distance. Only closed shells contribute occupied intervals along
-  triangle normals. Ambiguous crossings are retried. Thin or grazing intersections can escape these rays.
+  triangle normals. Overlap needs a witness off both surfaces. Unresolved crossings after a retry
+  return an error unless another line proves overlap. Thin or grazing intersections can escape these rays.
   Estimated depth uses the shortest axis-aligned translation separating the closed shells' bounds.
   It can overestimate penetration for rotated, disconnected or concave shapes.
   Contact area clips parallel triangles within tolerance and counts each covered patch once per side.
@@ -25,7 +26,7 @@ Use scene coordinates, zero-based polygon and vertex IDs, and planes given by `o
 - `extent(mesh, group, direction)` returns projection limits, length and extremal points.
   Use `None` for the whole part. `directional_distance(a, group_a, b, group_b, direction)`
   gives the gap between projected intervals, zero when they intersect.
-  `normal_angle(a, group_a, b, group_b)` uses area-weighted normals in degrees.
+  `normal_angle(a, group_a, b, group_b)` uses area-weighted normals in degrees and rejects unresolved cancellation.
 - `wall_thickness(mesh, samples)` casts against the authored normal and skips the source polygon.
   Use outward winding. The minimum and endpoints are null if all rays miss. Other shells can intercept rays.
 - `section(mesh, plane)` returns world paths without repeating the first point, plane axes, local bounds,
@@ -36,8 +37,9 @@ Use scene coordinates, zero-based polygon and vertex IDs, and planes given by `o
 - `compare(before, after, region, samples)` tests identity, reports changed groups by ordered polygon
   coordinates, and gives bound deltas plus sampled maximum and mean distances in both directions.
   Use `None`, `Region::Group` or `Region::Box`. Regions retain intersecting groups and ignore unused
-  vertices and creases. An enclosing region borrows the mesh. Boxes clip planar polygon boundaries
-  and use triangles for warped faces. Distances are null for identity or a missing surface.
+  vertices and creases. An enclosing region borrows the mesh. Box cuts separate planar islands
+  and reject ambiguous crossings. Warped faces retain corner order and use triangles for cuts.
+  Distances are null for identity or a missing surface.
 
 Thickness, symmetry and comparison stratify samples by triangle index. Symmetry and comparison
 start with triangle corners. Interior samples start at centroids, then vary barycentric coordinates.
@@ -58,8 +60,8 @@ Flags use zero or one. Targets are inclusive. This example specifies an illustra
   "target":{"value":24,"tolerance":0.2},"units":"mm","required":true}]
 ```
 
-See [Measure](src/checks.rs) for selectors. `distance` measures surface distance. `clearance` uses negative
-estimated depth for overlap. With overlapping bounds and no solid samples it returns `no_evidence`.
+See [Measure](src/checks.rs) for selectors. `distance` works independently of solid crossings.
+`clearance` uses negative estimated depth for overlap and returns `no_evidence` for unresolved containment.
 `contact_area` measures the first part. Change checks use the larger maximum
 or average of both means. Exact means direct evaluation on the supplied geometry within floating-point precision.
 
@@ -71,7 +73,7 @@ Rays are two-sided, normalize direction and include distance zero. Parts without
 `index_bytes()` counts reserved heap buffers, excluding borrowed inputs and allocator overhead.
 
 This project measured [one release run](examples/million.rs) on one Windows laptop.
-Building the [index](../../docs/adr/0015-inspection-and-checks.md) for 1,000,000 triangles took 457 ms
-and reserved 30,680,352 bytes (30.68 bytes per triangle). The process peaked at 61.33 MiB including input.
-One thread cast 1,000,000 coherent perpendicular rays at the flat grid in 493 ms, checking every polygon
+Building the [index](../../docs/adr/0015-inspection-and-checks.md) for 1,000,000 triangles took 446 ms
+and reserved 30,680,352 bytes (30.68 bytes per triangle). The process peaked at 61.32 MiB including input.
+One thread cast 1,000,000 coherent perpendicular rays at the flat grid in 504 ms, checking every polygon
 and distance. Compilation was excluded. Reproduce with `cargo run --release -p mw-inspect --example million`.

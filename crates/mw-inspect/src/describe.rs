@@ -240,7 +240,7 @@ fn improper_intersection(a: Tri, b: Tri, ia: [u32; 3], ib: [u32; 3]) -> bool {
             let j = ib.iter().position(|id| !ia.contains(id)).unwrap();
             let (u, v) = (a[(i + 1) % 3], a[(i + 2) % 3]);
             let n = cross(sub(v, u), sub(a[i], u));
-            dot(n, sub(b[j], u)) == 0. && dot(n, cross(sub(v, u), sub(b[j], u))) > 0.
+            coplanar(a, b[j]) && dot(n, cross(sub(v, u), sub(b[j], u))) > 0.
         }
         _ => true,
     }

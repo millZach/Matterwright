@@ -65,6 +65,13 @@ fn same_face(a: &Mesh, x: &[u32], b: &Mesh, y: &[u32], cyclic: bool) -> bool {
     } else {
         0
     };
+    // Rotating a warped polygon can change its evaluated diagonals.
+    if start != 0 && x.len() > 3 {
+        let tri = [p(x[0]), p(x[1]), p(x[2])];
+        if normal(tri) == [0.; 3] || x[3..].iter().any(|&i| !coplanar(tri, p(i))) {
+            return false;
+        }
+    }
     x.len() == y.len()
         && x.iter()
             .enumerate()
@@ -87,8 +94,8 @@ pub fn compare(
     region: Option<&Region>,
     count: usize,
 ) -> Result<Comparison, String> {
-    let a = select(before, region, false)?;
-    let b = select(after, region, false)?;
+    let a = select(before, region)?;
+    let b = select(after, region)?;
     let (a, b) = (a.mesh(), b.mesh());
     if a.is_none() && b.is_none() {
         return Err("region contains no surface in either version".into());
@@ -135,13 +142,8 @@ pub fn compare(
                     .zip(b.faces())
                     .all(|(x, y)| same_face(a, x, b, y, cyclic));
             if !unchanged {
-                // A cut through a concavity can leave several islands joined
-                // by a doubled boundary segment. Use the original triangles
-                // for distances when the clipped walk isn't a simple polygon.
-                let mut fallback_a = Selection::Empty;
-                let mut fallback_b = Selection::Empty;
-                let a = distance_surface(a, before, region, &mut fallback_a)?;
-                let b = distance_surface(b, after, region, &mut fallback_b)?;
+                let a = Surface::new(a)?;
+                let b = Surface::new(b)?;
                 forward = Some(distances(&a, &b, count)?);
                 reverse = Some(distances(&b, &a, count)?);
             }
@@ -174,26 +176,7 @@ impl Selection<'_> {
     }
 }
 
-fn distance_surface<'a>(
-    selected: &'a Mesh,
-    original: &'a Mesh,
-    region: Option<&Region>,
-    fallback: &'a mut Selection<'a>,
-) -> Result<Surface<'a>, String> {
-    match Surface::new(selected) {
-        Err(_) if matches!(region, Some(Region::Box { .. })) => {
-            *fallback = select(original, region, true)?;
-            Surface::new(fallback.mesh().ok_or("no surface after clipping")?)
-        }
-        result => result,
-    }
-}
-
-fn select<'a>(
-    mesh: &'a Mesh,
-    region: Option<&Region>,
-    split: bool,
-) -> Result<Selection<'a>, String> {
+fn select<'a>(mesh: &'a Mesh, region: Option<&Region>) -> Result<Selection<'a>, String> {
     let Some(region) = region else {
         return Ok(Selection::Whole(mesh));
     };
@@ -286,15 +269,18 @@ fn select<'a>(
                     continue;
                 }
                 let points: Vec<_> = ids.iter().copied().map(point).collect();
-                let n = normal(tris[0].indices.map(point));
+                let tri = tris[0].indices.map(point);
                 // Clip the authored boundary before introducing diagonals.
                 // Warped faces instead depend on the triangulated surface.
-                if !split && points.iter().all(|&p| dot(sub(p, points[0]), n) == 0.) {
-                    add_face(id as usize, ids, Some(clip(points, *min, *max)?))?;
+                if points.iter().all(|&p| tri.contains(&p) || coplanar(tri, p)) {
+                    for patch in clip(points, *min, *max)? {
+                        add_face(id as usize, ids, Some(patch))?;
+                    }
                 } else {
                     for t in tris {
-                        let patch = clip(t.indices.map(point).to_vec(), *min, *max)?;
-                        add_face(id as usize, &t.indices, Some(patch))?;
+                        for patch in clip(t.indices.map(point).to_vec(), *min, *max)? {
+                            add_face(id as usize, &t.indices, Some(patch))?;
+                        }
                     }
                 }
             }
@@ -319,30 +305,90 @@ fn select<'a>(
     Mesh::new(positions, indices, offsets, groups, vec![]).map(Selection::Part)
 }
 
-pub(crate) fn clip(mut input: Vec<Point>, min: Point, max: Point) -> Result<Vec<Point>, String> {
+pub(crate) fn clip(input: Vec<Point>, min: Point, max: Point) -> Result<Vec<Vec<Point>>, String> {
+    let mut patches = vec![input];
     let mut output = Vec::new();
     for k in 0..3 {
         for (side, sign) in [(min[k], 1.), (max[k], -1.)] {
-            for (&a, &b) in input.iter().zip(input.iter().cycle().skip(1)) {
-                let da = sign * (a[k] - side);
-                let db = sign * (b[k] - side);
-                if da >= 0. {
-                    output.push(a);
+            for i in 0..patches.len() {
+                let input = &mut patches[i];
+                if input.iter().all(|p| sign * (p[k] - side) >= 0.) {
+                    continue;
                 }
-                if (da < 0. && db > 0.) || (da > 0. && db < 0.) {
-                    let mut p = add(a, mul(sub(b, a), da / finite(da - db)?));
-                    p[k] = side;
-                    output.push(validate(p)?);
+                for (&a, &b) in input.iter().zip(input.iter().cycle().skip(1)) {
+                    let da = sign * (a[k] - side);
+                    let db = sign * (b[k] - side);
+                    if da >= 0. {
+                        output.push(a);
+                    }
+                    if (da < 0. && db > 0.) || (da > 0. && db < 0.) {
+                        let mut p = add(a, mul(sub(b, a), da / finite(da - db)?));
+                        p[k] = side;
+                        output.push(validate(p)?);
+                    }
+                }
+                std::mem::swap(input, &mut output);
+                output.clear();
+                if input.len() >= 3 && input.iter().filter(|p| p[k] == side).count() > 2 {
+                    let cut = std::mem::take(input);
+                    split_cut(&cut, k, side, &mut patches)?;
                 }
             }
-            std::mem::swap(&mut input, &mut output);
-            output.clear();
-            if input.len() < 3 {
-                return Ok(vec![]);
-            }
+            patches.retain(|p| p.len() >= 3);
         }
     }
-    Ok(input)
+    Ok(patches)
+}
+
+// A concave boundary can cross the cutting plane more than twice. Pair
+// entries and exits along the intersection line, dropping doubled links
+// before the next cut can trim one into a spur.
+fn split_cut(
+    cut: &[Point],
+    k: usize,
+    side: f64,
+    patches: &mut Vec<Vec<Point>>,
+) -> Result<(), String> {
+    let mut next: Vec<_> = (1..=cut.len()).map(|i| i % cut.len()).collect();
+    let mut ends = Vec::new();
+    for (i, &j) in next.iter().enumerate() {
+        match (cut[i][k] == side, cut[j][k] == side) {
+            (false, true) => ends.push((j, false)),
+            (true, false) => ends.push((i, true)),
+            _ => (),
+        }
+    }
+    let Some(b) = bounds(ends.iter().map(|&(i, _)| cut[i])) else {
+        return Ok(());
+    };
+    let span = sub(b.max, b.min);
+    let axis = (0..3).max_by(|&i, &j| span[i].total_cmp(&span[j])).unwrap();
+    ends.sort_unstable_by(|&(i, _), &(j, _)| cut[i][axis].total_cmp(&cut[j][axis]));
+    if ends
+        .windows(2)
+        .any(|w| cut[w[0].0][axis] == cut[w[1].0][axis])
+    {
+        return Err("coincident clipped polygon crossings".into());
+    }
+    for &[a, b] in ends.as_chunks::<2>().0 {
+        if a.1 == b.1 {
+            return Err("ambiguous clipped polygon crossings".into());
+        }
+        let (exit, entry) = if a.1 { (b.0, a.0) } else { (a.0, b.0) };
+        next[exit] = entry;
+    }
+    for (mut i, entry) in ends {
+        if !entry || next[i] == usize::MAX {
+            continue;
+        }
+        let mut patch = Vec::new();
+        while next[i] != usize::MAX {
+            patch.push(cut[i]);
+            i = std::mem::replace(&mut next[i], usize::MAX);
+        }
+        patches.push(patch);
+    }
+    Ok(())
 }
 
 #[test]
@@ -363,9 +409,9 @@ fn enclosed_selection_borrows_and_partial_selection_shares_vertices() {
         min: [-1.; 3],
         max: [x, 1., 1.],
     };
-    let whole = select(&mesh, Some(&region(2.)), false).unwrap();
+    let whole = select(&mesh, Some(&region(2.))).unwrap();
     assert!(std::ptr::eq(whole.mesh().unwrap(), &mesh));
-    let partial = select(&mesh, Some(&region(1.5)), false).unwrap();
+    let partial = select(&mesh, Some(&region(1.5))).unwrap();
     let cut = partial.mesh().unwrap();
     assert_eq!(cut.face_count(), 3);
     assert_eq!(cut.vertex_count(), 6); // four shared originals and two cuts

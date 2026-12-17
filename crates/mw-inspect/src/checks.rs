@@ -1,6 +1,7 @@
 use crate::{
     Contact, IntersectionTest, Plane, Region, compare, describe, directional_distance, extent,
-    math::finite, normal_angle, relate, section, symmetry, wall_thickness,
+    math::finite, normal_angle, relate, relation::surface_distance, section, spatial::Surface,
+    symmetry, wall_thickness,
 };
 use mw_geom::{Mesh, Point};
 use serde::{Deserialize, Serialize};
@@ -297,7 +298,12 @@ fn evaluate(
             other,
             other_group,
         } => exact(normal_angle(mesh, group, get(other)?, other_group)?),
-        Distance { other } | Clearance { other } | ContactArea { other, .. } => {
+        Distance { other } => {
+            let (distance, points) =
+                surface_distance(&Surface::new(mesh)?, &Surface::new(get(other)?)?)?;
+            exact(distance).at(points)
+        }
+        Clearance { other } | ContactArea { other, .. } => {
             let tolerance = if let ContactArea { tolerance, .. } = check.measure {
                 tolerance
             } else {
@@ -318,7 +324,7 @@ fn evaluate(
                     };
                     Evidence::sampled(value, r.overlap_samples)
                 }
-                Clearance { .. } => {
+                _ => {
                     // With overlapping bounds, surface distance alone cannot
                     // establish clearance when there is no solid evidence.
                     let bounds = |m: &Mesh| {
@@ -330,7 +336,6 @@ fn evaluate(
                     }
                     exact(r.distance)
                 }
-                _ => exact(r.distance),
             }
             .at(r.points)
         }

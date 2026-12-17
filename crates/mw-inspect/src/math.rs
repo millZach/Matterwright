@@ -49,6 +49,10 @@ pub(crate) fn unit(v: Point) -> Result<Point, String> {
 pub(crate) fn normal([a, b, c]: Tri) -> Point {
     cross(sub(b, a), sub(c, a))
 }
+pub(crate) fn coplanar([a, b, c]: Tri, p: Point) -> bool {
+    let coord = |[x, y, z]: Point| robust::Coord3D { x, y, z };
+    robust::orient3d(coord(a), coord(b), coord(c), coord(p)) == 0.
+}
 pub(crate) fn center([a, b, c]: Tri) -> Point {
     add(a, mul(add(sub(b, a), sub(c, a)), 1. / 3.))
 }
@@ -153,7 +157,16 @@ impl Ray {
         if sum == 0. {
             return None;
         }
-        let d = ((u * a[2] + v * b[2] + w * c[2]) / sum) / self.direction[z];
+        let (da, db, dc) = (u * a[2], v * b[2], w * c[2]);
+        let depth = da + db + dc;
+        // The projected edge tests already put the hit inside the triangle.
+        // Resolve cancellation at the ray origin on the original plane.
+        if depth.abs() <= 16. * f64::EPSILON * (da.abs() + db.abs() + dc.abs())
+            && coplanar(t, self.origin)
+        {
+            return Some(0.);
+        }
+        let d = (depth / sum) / self.direction[z];
         (d >= 0. && d.is_finite()).then_some(d)
     }
     pub fn point(&self, d: f64) -> Point {

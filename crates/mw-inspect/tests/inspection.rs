@@ -759,3 +759,183 @@ fn small_projections_are_independent_of_large_translation() {
         expected,
     );
 }
+
+#[test]
+fn an_enclosing_box_keeps_the_evaluated_diagonal_of_a_warped_face() {
+    let skin = |indices| {
+        Mesh::new(
+            vec![[0.; 3], X, [1.; 3], [0., 1., 0.]],
+            indices,
+            vec![0, 4],
+            [("skin".into(), vec![0])].into(),
+            vec![],
+        )
+        .unwrap()
+    };
+    let (a, b) = (skin(vec![0, 1, 2, 3]), skin(vec![1, 2, 3, 0]));
+    let region = Region::Box {
+        min: [-1.; 3],
+        max: [2.; 3],
+    };
+    let c = compare(&a, &b, Some(&region), 24).unwrap();
+    assert!(!c.unchanged);
+    assert_eq!(c.changed_groups, ["skin"]);
+    assert!(c.forward.unwrap().maximum > 0.3);
+}
+
+fn block(min: Point, max: Point) -> Mesh {
+    cube()
+        .transform(|p| std::array::from_fn(|k| if p[k] < 0. { min[k] } else { max[k] }))
+        .unwrap()
+}
+
+#[test]
+fn unrelated_rays_cannot_certify_clearance_of_an_enclosed_shell() {
+    let mut a = block([0.; 3], [4.; 3]);
+    for k in 0..3 {
+        let mut delta = [0.; 3];
+        delta[k] = 4.;
+        a = joined(&a, &block(delta, delta.map(|x| x + 4.)));
+    }
+    let b = joined(&block([1.; 3], [2.; 3]), &block([6.; 3], [7.; 3]));
+    let checks = [
+        Measure::Distance { other: "b".into() },
+        Measure::Clearance { other: "b".into() },
+    ]
+    .map(|measure| Check {
+        name: "gap".into(),
+        part: "a".into(),
+        measure,
+        target: Target::Range { min: 1., max: 1. },
+        units: "m".into(),
+        required: true,
+    });
+    for (x, y) in [(&a, &b), (&b, &a)] {
+        let results = run_checks([("a", x), ("b", y)], "m", &checks);
+        assert_eq!(results[0].status, Status::Pass);
+        assert_eq!(results[1].status, Status::NoEvidence);
+    }
+}
+
+#[test]
+fn a_ray_along_a_shared_wall_is_not_solid_overlap() {
+    let a = joined(&block([0.; 3], [1.; 3]), &block([0., 0., 2.], [3., 1., 3.]));
+    let b = joined(
+        &block([1., 0., 0.], [2., 1., 1.]),
+        &block([-1., 2., 3.], [0., 3., 4.]),
+    );
+    for (x, y) in [(&a, &b), (&b, &a)] {
+        let r = relate(x, y, 0.).unwrap();
+        assert_eq!(r.contact, Contact::Touching);
+        assert_eq!(r.contact_area, [1.; 2]);
+    }
+}
+
+const P: Point = [0.7, 0., -0.7];
+const Q: Point = [0., 0.5, -0.5];
+const R: Point = [0.175, 0.125, -0.3]; // (P + Q) / 4
+
+#[test]
+fn coplanar_overlap_beyond_a_shared_edge_is_an_intersection() {
+    let m = Mesh::from_faces(vec![[0.; 3], P, Q, R], &[vec![0, 1, 2], vec![1, 0, 3]]).unwrap();
+    assert!(matches!(
+        describe(&m, Some(1)).unwrap().self_intersection,
+        IntersectionTest::Checked {
+            first_pair: Some([0, 1])
+        }
+    ));
+}
+
+#[test]
+fn coplanar_contact_is_clipped_on_both_sides() {
+    let a = Mesh::from_faces(vec![[0.; 3], P, Q], &[vec![0, 1, 2]]).unwrap();
+    let b = Mesh::from_faces(
+        vec![P.map(|x| x / 4.), Q.map(|x| x / 4.), R],
+        &[vec![0, 1, 2]],
+    )
+    .unwrap();
+    for (x, y) in [(&a, &b), (&b, &a)] {
+        let r = relate(x, y, 0.).unwrap();
+        assert_eq!(r.contact_samples, [0; 2]);
+        for area in r.contact_area {
+            close(area, 0.175 * 0.125 * 3f64.sqrt() / 2.);
+        }
+    }
+}
+
+#[test]
+fn opposite_skinny_triangles_have_no_average_normal() {
+    let m = Mesh::new(
+        vec![
+            [0.; 3],
+            [2., 1.9, 0.],
+            [2.1, 2., 0.],
+            Z,
+            [2., 1.9, 1.],
+            [2.1, 2., 1.],
+        ],
+        vec![0, 1, 2, 4, 3, 5],
+        vec![0, 3, 6],
+        [("both".into(), vec![0, 1]), ("first".into(), vec![0])].into(),
+        vec![],
+    )
+    .unwrap();
+    assert!(normal_angle(&m, "both", &m, "first").is_err());
+}
+
+#[test]
+fn a_clipped_away_arm_cannot_extend_the_retained_patch() {
+    let rim = |x| {
+        Mesh::new(
+            vec![
+                [-3., -3., 0.],
+                [x, -3., 0.],
+                [x, -1., 0.],
+                [-1., -1., 0.],
+                [-1., 1., 0.],
+                [2., 1., 0.],
+                [2., 3., 0.],
+                [-3., 3., 0.],
+            ],
+            (0..8).collect(),
+            vec![0, 8],
+            [("rim".into(), vec![0])].into(),
+            vec![],
+        )
+        .unwrap()
+    };
+    let region = Region::Box {
+        min: [0., 0., -1.],
+        max: [1., 4., 1.],
+    };
+    let a = rim(2.);
+    for b in [&a, &rim(-0.5)] {
+        let c = compare(&a, b, Some(&region), 24).unwrap();
+        assert_eq!(c.before_bounds.unwrap().min, [0., 1., 0.]);
+        assert_eq!(c.after_bounds.unwrap().max, [1., 3., 0.]);
+        assert_eq!(c.bounds_change, Some([[0.; 3]; 2]));
+        assert!(c.unchanged);
+        assert!(c.changed_groups.is_empty());
+    }
+}
+
+#[test]
+fn rays_starting_on_a_face_hit_it_at_zero_for_either_direction() {
+    let m = block([0.; 3], [1.; 3]);
+    let scene = RayScene::build([("box", &m)]).unwrap();
+    for direction in [[1., 0., -0.3], [10., 0., -3.], [1., 0.2, 0.4], [5., 1., 2.]] {
+        let hit = scene
+            .cast_ray([0.25, 0.75, 1.], direction)
+            .unwrap()
+            .unwrap();
+        assert_eq!((hit.face, hit.distance), (1, 0.));
+    }
+}
+
+#[test]
+fn coplanar_edges_with_odd_multiplicity_survive_sectioning() {
+    let m = Mesh::from_faces(vec![[0.; 3], X, [0., 1., 0.]], &vec![vec![0, 1, 2]; 3]).unwrap();
+    let cut = section(&m, plane(Z)).unwrap();
+    assert_eq!(cut.area, Some(0.5));
+    assert_eq!(cut.loops.len(), 1);
+}
