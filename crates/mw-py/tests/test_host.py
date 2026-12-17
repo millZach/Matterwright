@@ -1,5 +1,6 @@
 """Exercise the installed wheel, including both recipe front ends in fresh stores."""
 
+import importlib
 import inspect
 import json
 import re
@@ -9,9 +10,10 @@ import sys
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 import matterwright as mw
-from matterwright import _native
+from matterwright import _model, _native, _reference
 
 EXAMPLES = Path(__file__).resolve().parents[3] / "examples"
 
@@ -38,10 +40,19 @@ class Host(unittest.TestCase):
     def test_every_catalog_operation_and_printed_call(self):
         catalog = json.loads(_native.catalog())
         mesh = self.scene.box()
+        self.scene.part("body", mesh)
+        rev = self.scene.run()
+        owners = {"mw": mw, "scene": self.scene, "rev": rev}
         arguments = {
             "scene": self.scene,
             "mesh": mesh,
             "more": [mesh],
+            "name": "body",
+            "node": mesh,
+            "id_or_prefix": rev.id,
+            "checks": [check("body", "face_count", 6)],
+            "before": rev,
+            "path": self.root / "body.glb",
             "Text": "x_max",
             "Float": 0.5,
             "Integer": 1,
@@ -51,21 +62,36 @@ class Host(unittest.TestCase):
             "Faces": [[0, 1, 2]],
         }
         printed = {}
-        for line in mw.reference().splitlines():
+        calls = []
+        for line in mw.reference().split("\nWorked example\n")[0].splitlines():
             if line.startswith("scene.") and "  # v" in line:
                 printed[line[6:].split("(")[0]] = line
-        self.assertEqual(printed.keys(), catalog.keys())
+            elif match := re.match(r"(?:\w+ = )?(mw|scene|rev)\.(\w+)\(([^)]*)\)", line):
+                owner, method, args = match.groups()
+                calls.append(f"{owner}.{method}")
+                bind = inspect.signature(getattr(owners[owner], method)).bind
+                eval(f"bind({args})", arguments, {"bind": bind})
+        self.assertCountEqual(
+            calls,
+            [
+                "mw.Scene", "scene.part", "mw.revision",
+                "mw.reference", "scene.run", "rev.show", "rev.describe", "rev.check",
+                "rev.sheet", "rev.compare", "rev.export", "mw.import_file",
+            ],
+        )
+        self.assertCountEqual(printed, map(_model.spelling, catalog))
         for name, op in catalog.items():
             with self.subTest(name=name):
-                method = getattr(self.scene, name)
+                spelling = _model.spelling(name)
+                method = getattr(self.scene, spelling)
                 self.assertTrue(callable(method))
                 if op["inputs"]:
-                    self.assertTrue(callable(getattr(mesh, name)))
-                self.assertIn(f"# v{op['version']} ", printed[name])
-                self.assertIsInstance(eval(printed[name], arguments), mw.Node)
+                    self.assertTrue(callable(getattr(mesh, spelling)))
+                self.assertIn(f"# v{op['version']} ", printed[spelling])
+                self.assertIsInstance(eval(printed[spelling], arguments), mw.Node)
                 for param in op["params"]:
-                    key = param["name"]
-                    field = inspect.signature(method).parameters["from_" if key == "from" else key]
+                    key = _model.spelling(param["name"])
+                    field = inspect.signature(method).parameters[key]
                     self.assertEqual(field.kind, inspect.Parameter.KEYWORD_ONLY)
                     self.assertEqual(field.annotation, param["kind"])
                     default = param["default"]
@@ -73,8 +99,44 @@ class Host(unittest.TestCase):
                         field.default, inspect.Parameter.empty if default is None else default
                     )
 
+    def test_catalog_collisions(self):
+        catalog = json.loads(_native.catalog())
+        names = ("run", "part", "units", "inputs", "class", "self", "more", "mesh1")
+        for name in names:
+            catalog[name] = dict(catalog["box"], name=name)
+        catalog["press"] = dict(
+            catalog["join"],
+            name="press",
+            params=[dict(catalog["box"]["params"][0], name=key) for key in names],
+        )
+        # Restore the module's original classes and catalog after exercising import.
+        with (
+            patch.dict(vars(_model)),
+            patch.object(_native, "catalog", return_value=json.dumps(catalog)),
+        ):
+            importlib.reload(_model)
+            scene = _model.Scene(project=self.store)
+            scene.part("body", scene.box())
+            self.assertEqual(scene.run().units, "m")
+            self.assertEqual(scene.inputs, {})
+            guide = mw.reference()
+            keys = {name + "_": [1, 2, 3] for name in names}
+            node = scene.box().press(**keys)
+            self.assertEqual(scene._nodes[node._label]["params"].keys(), set(names))
+            for name in names:
+                with self.subTest(name=name):
+                    self.assertIsInstance(getattr(scene, name + "_")(), _model.Node)
+                    self.assertIn(name + "_", inspect.signature(scene.press).parameters)
+                    self.assertIn(f"scene.{name}_(", guide)
+                    self.assertIn(f"{name}_=[", guide)
+                    self.assertIn(f"{name}_ for {name}", guide)
+
     def test_reference_command_and_exact_worked_output(self):
         text = mw.reference()
+        self.assertIn("? means optional", text)
+        self.assertIn('mw.revision(result["revision"], project=...)', text)
+        self.assertIn("parts maps names to IDs", text)
+        self.assertIn("describe() gives measurements", text)
         printed = subprocess.check_output(
             [sys.executable, "-m", "matterwright", "reference"], cwd=self.root
         )
@@ -89,6 +151,12 @@ class Host(unittest.TestCase):
             text.split("\nChecks\n")[1].split("\nWorked example")[0],
             shared.split("\nChecks\n")[1].split("\nWorked exchange")[0],
         )
+        lines = shared.splitlines()
+        first = lines.index("Worked exchange") + 2
+        lines[first] = json.dumps({"request": "run", "script": "a=grid\npart mat=a"})
+        changed = "\n".join(lines)
+        with patch.object(_reference, "request", return_value={"text": changed}):
+            self.assertIn('scene.part("mat", scene.grid())', mw.reference())
 
     def test_twins(self):
         for path in EXAMPLES.glob("*.mw"):
@@ -159,7 +227,10 @@ class Host(unittest.TestCase):
         self.assertEqual(glb.read_bytes()[:4], b"glTF")
         imported = mw.import_file(glb, project=self.store, format="glb")
         self.assertEqual(imported["file"], exported["file"])
-        original = mw.revision(imported["revision"], project=self.store).show()
+        reopened = mw.revision(imported["revision"], project=self.store)
+        original = reopened.show()
+        self.assertEqual(reopened.parts, original["parts"])
+        self.assertGreater(reopened.describe()["parts"]["orb"]["face_count"], 0)
         self.assertEqual(original["inputs"], {"source": exported["file"]["digest"]})
         literals = {
             key: json.loads(value)
@@ -191,6 +262,71 @@ class Host(unittest.TestCase):
         self.assertEqual(parts["pair"]["shell_count"], 2)
         self.assertEqual(parts["pair"]["volume"], 2)
 
+    def test_part_declared_once_per_run_attempt(self):
+        s = self.scene
+        s.part("mat", s.box())
+        with self.assertRaisesRegex(mw.Error, "duplicate.*mat"):
+            s.part("mat", s.grid())
+        first = s.run()
+        self.assertEqual(first.parts["mat"]["measurements"]["face_count"], 6)
+        s.part("mat", s.grid())
+        with self.assertRaisesRegex(mw.Error, "duplicate.*mat"):
+            s.part("mat", s.box())
+        edited = s.run(parent=first)
+        self.assertEqual(edited.parts["mat"]["measurements"]["face_count"], 1)
+        self.assertEqual(edited.show()["parent"], first.id)
+
+    def test_part_name_parity(self):
+        s = self.scene
+        s.part("\x1c", s.box())
+        script = {"request": "run", "script": 'x=box\npart "\\u001c"=x'}
+        reply = json.loads(_native.Engine(self.store).handle(json.dumps(script)))
+        rev = s.run()
+        self.assertEqual(rev.parts, reply["result"]["parts"])
+        self.assertIn("\x1c", mw.revision(rev.id, project=self.store).parts)
+        s.part("", s.box())
+        with self.assertRaisesRegex(mw.Error, "invalid output ''"):
+            s.run()
+
+    def test_bad_paths_and_recovery(self):
+        s = self.scene
+        s.part("mat", s.grid())
+        rev = s.run()
+        for method, call in [
+            ("export", lambda: rev.export(None)),
+            ("sheet", lambda: rev.sheet(12)),
+            ("import_file", lambda: mw.import_file([], project=self.store)),
+            ("export", lambda: rev.export(b"file.glb")),
+        ]:
+            with self.subTest(method=method), self.assertRaisesRegex(mw.Error, f"{method}.*path"):
+                call()
+            self.assertEqual(rev.show()["revision"], rev.id)
+
+    def test_text_limits_at_run(self):
+        for value, reason in [("a\n", "control character"), ("x" * 257, "256 UTF-8 bytes")]:
+            with self.subTest(reason=reason):
+                s = mw.Scene(project=self.store)
+                line = sys._getframe().f_lineno + 1
+                node = s.box().select(group=value)
+                s.part("mat", node)
+                with self.assertRaisesRegex(mw.Error, f"select.*mat.*group.*{reason}") as failed:
+                    s.run()
+                self.assertIn(f"{Path(__file__).name}:{line}", str(failed.exception))
+
+    def test_value_limits_at_run(self):
+        for build, reason in [
+            (lambda s: s.box(size=[1, 2]), "size.*length 3"),
+            (lambda s: s.sphere(rings=2**63), "rings.*i64"),
+            (lambda s: s.mesh(vertices=[], faces=[[-1]]), "faces.*u32"),
+            (lambda s: s.mesh(vertices={"literal": "bad"}, faces=[]), "vertices.*64 hex"),
+            (lambda s: s.grid(width=float("inf")), "run.*JSON"),
+        ]:
+            with self.subTest(reason=reason):
+                s = mw.Scene(project=self.store)
+                s.part("mat", build(s))
+                with self.assertRaisesRegex(mw.Error, reason):
+                    s.run()
+
     def test_arguments_fail_at_call(self):
         s = self.scene
         cube = s.box()
@@ -201,10 +337,11 @@ class Host(unittest.TestCase):
             (lambda: s.mesh(vertices=[], faces=[[True]]), "mesh.*faces.*faces"),
             (lambda: s.sphere(rings=2.0), "sphere.*rings.*integer"),
             (lambda: s.cylinder(caps=1), "cylinder.*caps.*boolean"),
-            (lambda: s.grid(width=float("inf")), "grid.*width.*float"),
-            (lambda: s.box(size=[1, 2]), "box.*size.*vec3"),
+            (lambda: s.grid(width=True), "grid.*width.*float"),
+            (lambda: s.box(size=[1, 2, "3"]), "box.*size.*vec3"),
             (lambda: s.extrude(profile=[[1, 2, False]]), "extrude.*profile.*points"),
-            (lambda: cube.select(group="a\n"), "select.*group.*text"),
+            (lambda: cube.select(group=12), "select.*group.*text"),
+            (lambda: s.part(12, cube), "part.*name.*str"),
             (lambda: cube.difference(), "difference.*at least 2"),
             (lambda: s.box([1, 2, 3]), "box.*positional"),
         ]:

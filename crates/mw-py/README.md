@@ -33,11 +33,12 @@ print(first.id, first.parts["body"]["measurements"])
 
 - `Scene(units="m", project=".matterwright", helper=None)` opens a sequential engine session.
   Set `helper` to a trusted `mw` executable to move geometry work to short-lived processes.
-- `mw.reference()` returns the guide. Operations take mesh nodes positionally and parameters
-  by keyword. `node.rotate(angle=90)` supplies the first input. Use `from_=` or unpack
-  `**{"from": "z_max"}` for Python's reserved word. Lists and tuples are captured when called.
-- `s.part(name, node)` names or replaces an output. Keep imported `{"literal": digest}` arrays
-  in the same project and copy provenance with `s.inputs.update(rev.show()["inputs"])`.
+- `mw.reference()` returns the guide. Pass nodes positionally and parameters by keyword.
+  `node.rotate(angle=90)` supplies the first input. Calls capture lists and tuples.
+  Python keywords and names reserved by the builder or mesh inputs gain a trailing underscore.
+  Use `from_="z_max"` or unpack `**{"from": "z_max"}`.
+- `s.part(name, node)` binds each name once and allows rebinding after `s.run()` succeeds or fails.
+  Reuse `{"literal": digest}` in the same project with `s.inputs.update(rev.show()["inputs"])`.
 - `s.run(parent=None, parts=None, stats=False)` saves the entire recipe. The revision has
   `id`, `units`, evaluated `parts` with IDs and measurements, and `stats` or `None`.
   `mw.revision(id_or_prefix, project=..., helper=...)` uses `show`, so its `parts` maps names
@@ -48,13 +49,14 @@ print(first.id, first.parts["body"]["measurements"])
   `mw.import_file(path, format=None, units=None, project=..., helper=...)` return
   [result dictionaries](../mw-engine/README.md#json-interface). Pass lists and dictionaries directly.
   Write sheets and GLBs outside the project and avoid recorded inputs.
-  Import returns a revision ID under `"revision"`.
+  Open an import with `mw.revision(result["revision"], project=...)` and call `describe()` for measurements.
 - `mw.Error` carries `message`, `details` and each available detail as an attribute.
+  Calls check argument names and types. The engine checks value limits at `run()`.
   Check findings remain data. Geometry errors identify the operation, affected parts and file line.
 
 ## Measurements
 
-This project counted 10,057 characters in the Python guide and 10,806 in `mw reference`,
+This project counted 10,403 characters in the Python guide and 10,806 in `mw reference`,
 including final newlines. It measured release builds with engine `70d6764` on one Windows
 laptop with CPython 3.14.9. In five fresh processes, `import matterwright` took a median
 53.37 ms (47.15–60.91 ms), excluding interpreter startup. Median peak working set was 15.41 MiB.

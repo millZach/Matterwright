@@ -5,8 +5,8 @@ from collections.abc import Callable
 from inspect import Parameter, signature
 from tempfile import TemporaryDirectory
 
+from . import _model
 from ._engine import Record, Revision, import_file, open_engine, request, revision
-from ._model import CATALOG, Scene, spelling
 
 
 def _operation(op: Record) -> str:
@@ -15,7 +15,7 @@ def _operation(op: Record) -> str:
         args.append("*more")
     units = []
     for param in op["params"]:
-        key = spelling(param["name"])
+        key = _model.spelling(param["name"])
         default = param["default"]
         value = param["kind"].capitalize() if default is None else repr(default)
         args.append(f"{key}={value}")
@@ -24,7 +24,7 @@ def _operation(op: Record) -> str:
         if param["unit"]:
             units.append(f"{key}:{param['unit']}")
     notes = " ".join([f"v{op['version']}", *units, op["description"]])
-    return f"scene.{spelling(op['name'])}({', '.join(args)})  # {notes}"
+    return f"scene.{_model.spelling(op['name'])}({', '.join(args)})  # {notes}"
 
 
 def _args(method: Callable[..., object]) -> str:
@@ -53,34 +53,44 @@ def text() -> str:
         for name in help_text
         if hasattr(Revision, name)
     )
-    _, run, check, reply = map(json.loads, example.splitlines()[1:])
-    operations = "\n".join(map(_operation, CATALOG.values()))
+    start, run, check, reply = map(json.loads, example.splitlines()[1:])
+    assignment, output = start["script"].splitlines()
+    operation = _model.spelling(assignment.split("=", 1)[1])
+    part = output.removeprefix("part ").split("=", 1)[0]
+    operations = "\n".join(map(_operation, _model.CATALOG.values()))
+    aliases = ", ".join(f"{alias} for {name}" for name, alias in _model.ALIASES.items())
+    spellings = f" Use {aliases}." if aliases else ""
     return f"""import matterwright as mw
-scene = mw.Scene({_args(Scene)})
-scene.part(name, node) names an output (at least one). scene.inputs[name] = '64hex' records provenance.
+scene = mw.Scene({_args(_model.Scene)})
+scene.part({_args(_model.Scene.part)}) names an output (at least one). scene.inputs[name] = '64hex' records provenance.
+Each part name can be declared once, then reused after scene.run() succeeds or fails.
 Each call below returns a mesh node. Pass mesh nodes positionally, then keyword parameters.
 mesh.op(...) means scene.op(mesh, ...). *more repeats the last mesh zero or more times.
 Replace bare type names with required arguments. Other values show defaults and types.
 Text is str, Float is finite, Integer is int, Boolean is bool. Vec3=[x,y,z], Points=[Vec3,...],
-Faces=[[i,j,k,...],...]. A stored array is {{"literal":"64hex"}}. Use from_ for the key "from".
+Faces=[[i,j,k,...],...]. A stored array is {{"literal":"64hex"}}.
+Append _ to Python keywords and names reserved by the builder or mesh inputs.{spellings}
 Comments give pinned versions and units. scene means scene units. Angles use degrees.
 {operations}
 
 Requests
 mw.reference() returns this text. python -m matterwright reference prints it.
-rev = scene.run({_args(Scene.run)})  Evaluate and save. Read rev.id, rev.units, rev.parts and rev.stats.
+rev = scene.run({_args(_model.Scene.run)})  Evaluate and save. Read rev.id, rev.units, rev.parts and rev.stats.
 rev = mw.revision({_args(revision)})  Open a saved revision.
 {methods}
-mw.import_file({_args(import_file)})  {help_text["import"]}
+result = mw.import_file({_args(import_file)})  {help_text["import"]}
+Open the import result with mw.revision(result["revision"], project=...).
+On a reopened revision, rev.parts maps names to IDs and rev.describe() gives measurements.
 Set helper to the mw executable to run geometry requests in fresh processes.
 Revision methods and import_file return result dictionaries. On failure mw.Error has message and details.
 Use dictionaries and lists for checks, regions and options (JSON true/false/null become True/False/None).
+? means optional.
 {paths}
 {notes}
 Worked example
 import matterwright as mw
 scene = mw.Scene()
-scene.part("cube", scene.box())
+scene.part({json.dumps(part)}, scene.{operation}())
 rev = scene.run()
 print(rev.units, rev.parts)
 print(rev.check({check["checks"]!r})["checks"])

@@ -33,6 +33,16 @@ def open_engine(project: Path, helper: Path | None) -> Engine:
         raise Error(str(exc)) from exc
 
 
+def _path(method: str, path: Path) -> str:
+    try:
+        value = os.fspath(path)
+    except TypeError as exc:
+        raise Error(f"{method}: path: {exc}") from exc
+    if not isinstance(value, str):
+        raise Error(f"{method}: path must resolve to a string")
+    return value
+
+
 def request(engine: Engine, action: str, **fields: Any) -> Record:
     payload = {"request": action}
     payload.update((k, v) for k, v in fields.items() if v is not None)
@@ -69,7 +79,9 @@ class Revision:
     def sheet(
         self, path: Path, before: "Revision | str | None" = None, options: Record | None = None
     ) -> Record:
-        return self._send("sheet", path=os.fspath(path), before=identity(before), options=options)
+        return self._send(
+            "sheet", path=_path("sheet", path), before=identity(before), options=options
+        )
 
     def compare(
         self, before: "Revision | str", region: Record | None = None, samples: int | None = None
@@ -84,7 +96,7 @@ class Revision:
     ) -> Record:
         return self._send(
             "export",
-            path=os.fspath(path),
+            path=_path("export", path),
             meters_per_unit=meters_per_unit,
             smooth_angle_degrees=smooth_angle_degrees,
         )
@@ -109,5 +121,9 @@ def import_file(
     helper: Path | None = None,
 ) -> Record:
     return request(
-        open_engine(project, helper), "import", path=os.fspath(path), format=format, units=units
+        open_engine(project, helper),
+        "import",
+        path=_path("import_file", path),
+        format=format,
+        units=units,
     )

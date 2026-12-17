@@ -62,8 +62,10 @@ or encoding error fails that request. See the
 [decision and measured cost](adr/0020-engine-interface.md). One-shot commands use the engine in process.
 
 The [Python host](adr/0021-python-host.md) generates methods on `Scene` and `Node` from the registry.
-A call records a versioned recipe node and the Python file name and line. `Scene.run()` sends one
-`run` request and returns a revision. Inspection and file methods return the engine's result dictionaries.
+Each call checks argument names and types and records a versioned node with its Python file and line.
+`Scene.run()` sends one `run` request for value checks and evaluation and returns a revision.
+Reopening a revision reads part IDs with `show`. Call `describe()` for measurements.
+Inspection and file methods return the engine's result dictionaries.
 PyO3 releases the interpreter lock during each request. Pass `helper` to use the same process isolation
 as `mw serve`. Run `python -m matterwright reference` for Python calls and the shared protocol notes.
 

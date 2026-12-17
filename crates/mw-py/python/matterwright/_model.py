@@ -2,9 +2,7 @@
 
 import json
 import keyword
-import math
 import os
-import re
 import sys
 from collections.abc import Callable
 from inspect import Parameter, Signature
@@ -25,19 +23,12 @@ from ._engine import (
 CATALOG: dict[str, Record] = json.loads(_native.catalog())
 
 
-def spelling(name: str) -> str:
-    return name + "_" if keyword.iskeyword(name) else name
-
-
 def _number(value: Any) -> bool:
-    try:
-        return type(value) in (int, float) and math.isfinite(value)
-    except OverflowError:
-        return False
+    return type(value) in (int, float)
 
 
 def _vector(value: Any) -> bool:
-    return isinstance(value, (list, tuple)) and len(value) == 3 and all(map(_number, value))
+    return isinstance(value, (list, tuple)) and all(map(_number, value))
 
 
 def _valid(kind: str, value: Any) -> bool:
@@ -45,31 +36,22 @@ def _valid(kind: str, value: Any) -> bool:
         case "float":
             return _number(value)
         case "integer":
-            return type(value) is int and -(2**63) <= value < 2**63
+            return type(value) is int
         case "boolean":
             return type(value) is bool
         case "text":
-            return (
-                isinstance(value, str)
-                and not re.search(r"[\x00-\x1f\x7f-\x9f\ud800-\udfff]", value)
-                and len(value.encode()) <= 256
-            )
+            return isinstance(value, str)
         case "vec3":
             return _vector(value)
         case "points" | "faces":
             if isinstance(value, dict):
-                return (
-                    value.keys() == {"literal"}
-                    and isinstance(value["literal"], str)
-                    and re.fullmatch("[0-9a-fA-F]{64}", value["literal"]) is not None
-                )
+                return value.keys() == {"literal"} and isinstance(value["literal"], str)
             if not isinstance(value, (list, tuple)):
                 return False
             if kind == "points":
                 return all(map(_vector, value))
             return all(
-                isinstance(face, (list, tuple))
-                and all(type(i) is int and 0 <= i < 2**32 for i in face)
+                isinstance(face, (list, tuple)) and all(type(i) is int for i in face)
                 for face in value
             )
     return False
@@ -92,20 +74,31 @@ class _Operations:
 
 
 class Node(_Operations):
+    _scene: "Scene"
+    _label: str
+
     def __init__(self, scene: "Scene", label: str) -> None:
         self._scene = scene
         self._label = label
 
 
 class Scene(_Operations):
+    units: str
+    inputs: dict[str, str]
+    _engine: _native.Engine
+    _nodes: dict[str, Record]
+    _outputs: dict[str, str]
+    _declared: set[str]
+
     def __init__(
         self, units: str = "m", project: Path = DEFAULT_PROJECT, helper: Path | None = None
     ) -> None:
         self._engine = open_engine(project, helper)
         self.units = units
-        self.inputs: dict[str, str] = {}
-        self._nodes: dict[str, Record] = {}
-        self._outputs: dict[str, str] = {}
+        self.inputs = {}
+        self._nodes = {}
+        self._outputs = {}
+        self._declared = set()
 
     def _label(self, node: Node, operation: str) -> str:
         if not isinstance(node, Node) or node._scene is not self:
@@ -113,9 +106,12 @@ class Scene(_Operations):
         return node._label
 
     def part(self, name: str, node: Node) -> None:
-        if not isinstance(name, str) or not name.strip():
-            raise Error("part: expected a nonempty name")
+        if not isinstance(name, str):
+            raise Error("part: name must be a str")
+        if name in self._declared:
+            raise Error(f"part: duplicate name {name!r}")
         self._outputs[name] = self._label(node, "part")
+        self._declared.add(name)
 
     def run(
         self,
@@ -123,6 +119,7 @@ class Scene(_Operations):
         parts: list[str] | None = None,
         stats: bool = False,
     ) -> Revision:
+        self._declared.clear()
         recipe = {
             "settings": {"units": self.units},
             "inputs": self.inputs,
@@ -133,6 +130,39 @@ class Scene(_Operations):
             self._engine, "run", recipe=recipe, parent=identity(parent), parts=parts, stats=stats
         )
         return Revision(self._engine, result)
+
+
+def _input_fields(op: Record, chained: bool) -> list[Parameter]:
+    fields = [Parameter("self", Parameter.POSITIONAL_ONLY)]
+    for i in range(int(chained), len(op["inputs"])):
+        fields.append(Parameter(f"mesh{i + 1}", Parameter.POSITIONAL_ONLY, annotation=Node))
+    if op["repeat_last"]:
+        fields.append(Parameter("more", Parameter.VAR_POSITIONAL, annotation=Node))
+    return fields
+
+
+def _aliases() -> dict[str, str]:
+    # Snapshot builder names before installing any catalog methods.
+    reserved = set(dir(Scene)) | set(dir(Node))
+    reserved.update(Scene.__annotations__)
+    reserved.update(Node.__annotations__)
+    names = set(CATALOG)
+    for op in CATALOG.values():
+        reserved.update(field.name for field in _input_fields(op, False))
+        names.update(p["name"] for p in op["params"])
+    aliases = {}
+    for name in sorted(names):
+        if keyword.iskeyword(name) or name in reserved:
+            aliases[name] = name + "_"
+            reserved.add(aliases[name])
+    return aliases
+
+
+ALIASES = _aliases()
+
+
+def spelling(name: str) -> str:
+    return ALIASES.get(name, name)
 
 
 def _operation(op: Record, chained: bool) -> Callable[..., Node]:
@@ -186,11 +216,7 @@ def _operation(op: Record, chained: bool) -> Callable[..., Node]:
         }
         return Node(scene, label)
 
-    fields = [Parameter("self", Parameter.POSITIONAL_ONLY)]
-    for i in range(int(chained), arity):
-        fields.append(Parameter(f"mesh{i + 1}", Parameter.POSITIONAL_ONLY, annotation=Node))
-    if op["repeat_last"]:
-        fields.append(Parameter("more", Parameter.VAR_POSITIONAL, annotation=Node))
+    fields = _input_fields(op, chained)
     for key, param in params.items():
         default = param["default"]
         fields.append(
