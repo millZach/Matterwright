@@ -205,6 +205,90 @@
       "units": "cm3",
       "required": true,
       "source": "For the standard hall the successive floor heights are 15, 30 and 45."
+    },
+    {
+      "name": "front tread minimum",
+      "kind": "extent",
+      "parts": [
+        "Riser"
+      ],
+      "axis": "z",
+      "stat": "min",
+      "region": {
+        "x": [
+          -119.89,
+          119.89
+        ],
+        "y": [
+          0.11,
+          39.89
+        ],
+        "z": [
+          7.5,
+          null
+        ]
+      },
+      "target": 15,
+      "tolerance": 0.1,
+      "units": "cm",
+      "required": true,
+      "source": "For the standard hall the successive floor heights are 15, 30 and 45."
+    },
+    {
+      "name": "middle tread minimum",
+      "kind": "extent",
+      "parts": [
+        "Riser"
+      ],
+      "axis": "z",
+      "stat": "min",
+      "region": {
+        "x": [
+          -119.89,
+          119.89
+        ],
+        "y": [
+          40.11,
+          79.89
+        ],
+        "z": [
+          7.5,
+          null
+        ]
+      },
+      "target": 30,
+      "tolerance": 0.1,
+      "units": "cm",
+      "required": true,
+      "source": "For the standard hall the successive floor heights are 15, 30 and 45."
+    },
+    {
+      "name": "rear tread minimum",
+      "kind": "extent",
+      "parts": [
+        "Riser"
+      ],
+      "axis": "z",
+      "stat": "min",
+      "region": {
+        "x": [
+          -119.89,
+          119.89
+        ],
+        "y": [
+          80.11,
+          119.89
+        ],
+        "z": [
+          7.5,
+          null
+        ]
+      },
+      "target": 45,
+      "tolerance": 0.1,
+      "units": "cm",
+      "required": true,
+      "source": "For the standard hall the successive floor heights are 15, 30 and 45."
     }
   ],
   "revision": {
@@ -239,6 +323,34 @@
         "target": 960000,
         "tolerance": 6000,
         "units": "cm3",
+        "required": true,
+        "source": "For the balcony hall they are 15, 30 and 55."
+      },
+      {
+        "name": "rear tread minimum",
+        "kind": "extent",
+        "parts": [
+          "Riser"
+        ],
+        "axis": "z",
+        "stat": "min",
+        "region": {
+          "x": [
+            -119.89,
+            119.89
+          ],
+          "y": [
+            80.11,
+            119.89
+          ],
+          "z": [
+            7.5,
+            null
+          ]
+        },
+        "target": 55,
+        "tolerance": 0.1,
+        "units": "cm",
         "required": true,
         "source": "For the balcony hall they are 15, 30 and 55."
       }

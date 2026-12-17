@@ -64,6 +64,18 @@
       "source": "Breaker is one piece with six separate front-to-back windows, the only enclosed openings in its middle section at Y = 0."
     },
     {
+      "name": "through passages",
+      "kind": "handles",
+      "parts": [
+        "Breaker"
+      ],
+      "min": 6,
+      "max": null,
+      "units": "count",
+      "required": true,
+      "source": "Breaker is one piece with six separate front-to-back windows, the only enclosed openings in its middle section at Y = 0."
+    },
+    {
       "name": "air gap",
       "kind": "clearance",
       "parts": [

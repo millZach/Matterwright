@@ -86,6 +86,87 @@
       "units": "mm",
       "required": true,
       "source": "For the long specimen take the left tip down to Z = -14."
+    },
+    {
+      "name": "solid sections",
+      "kind": "contours",
+      "parts": [
+        "Molar"
+      ],
+      "plane": "z",
+      "at": -6,
+      "select": "inner",
+      "target": 0,
+      "tolerance": 0,
+      "units": "count",
+      "required": true,
+      "source": "Let two tapered roots fork below the neck so that a horizontal slice at Z = -6 shows two separate solid ovals."
+    },
+    {
+      "name": "negative outline",
+      "kind": "contours",
+      "parts": [
+        "Molar"
+      ],
+      "plane": "z",
+      "at": -6,
+      "select": "outer",
+      "region": {
+        "x": [
+          null,
+          0
+        ]
+      },
+      "target": 1,
+      "tolerance": 0,
+      "units": "count",
+      "required": true,
+      "source": "Below that slice the left root stays on the negative X side and the right root on the positive X side."
+    },
+    {
+      "name": "positive outline",
+      "kind": "contours",
+      "parts": [
+        "Molar"
+      ],
+      "plane": "z",
+      "at": -6,
+      "select": "outer",
+      "region": {
+        "x": [
+          0,
+          null
+        ]
+      },
+      "target": 1,
+      "tolerance": 0,
+      "units": "count",
+      "required": true,
+      "source": "Below that slice the left root stays on the negative X side and the right root on the positive X side."
+    },
+    {
+      "name": "divider below fork",
+      "kind": "extent",
+      "parts": [
+        "Molar"
+      ],
+      "axis": "z",
+      "stat": "min",
+      "region": {
+        "x": [
+          0,
+          0
+        ]
+      },
+      "compare": {
+        "op": "lt",
+        "value": -6
+      },
+      "target": 0,
+      "tolerance": 0,
+      "units": "count",
+      "required": true,
+      "source": "Below that slice the left root stays on the negative X side and the right root on the positive X side."
     }
   ],
   "revision": {

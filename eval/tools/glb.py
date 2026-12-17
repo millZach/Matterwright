@@ -229,6 +229,7 @@ class Delivery:
     def __init__(self, path, names):
         self.file = dict(path=str(path), bytes=None, sha256=None)
         self.notes, self.parts, self.errors = set(), {}, {}
+        self.ambiguous = set()
         self.error = None
         try:
             raw = Path(path).read_bytes()
@@ -241,11 +242,15 @@ class Delivery:
     def part(self, name, delivery=None):
         if self.error:
             raise Undefined(self.error)
+        where = f" in the {delivery} delivery" if delivery else ""
+        if name in self.ambiguous:
+            raise Undefined(f"ambiguous part {name}{where}")
         if name in self.errors:
             raise Undefined(self.errors[name])
         if name not in self.parts:
-            where = f" in the {delivery} delivery" if delivery else ""
             raise Undefined(f"missing part {name}{where}")
+        if self.parts[name] is None:
+            raise Undefined(f"no triangles for {name}{where}")
         return self.parts[name]
 
     def read(self, reader, names):
@@ -286,14 +291,13 @@ class Delivery:
             roots = node_names[name] or meshes[name]
             # An ambiguous name claims no root, by node or by mesh.
             if len(node_names[name]) > 1 or len({instances[i][0] for i in roots}) > 1:
-                self.errors[name] = f"ambiguous part {name}"
+                self.ambiguous.add(name)
                 continue
             for i in roots:
                 claims[i].append(name)
         for roots in claims.values():
             if len(roots) > 1:
-                for name in roots:
-                    self.errors[name] = f"ambiguous part {name}"
+                self.ambiguous.update(roots)
 
         owners = {}
         blocks = defaultdict(list)
@@ -346,5 +350,4 @@ class Delivery:
                 self.parts[name] = Part(faces, high)
         for owners in claims.values():
             for name in owners:
-                if name not in self.parts:
-                    self.errors.setdefault(name, f"no triangles for {name}")
+                self.parts.setdefault(name, None)

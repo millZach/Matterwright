@@ -60,6 +60,26 @@
       "units": "count",
       "required": true,
       "source": "Let them hang unsupported in the air above the jaw, with clear space between every piece."
+    },
+    {
+      "name": "sounds above stone bottom",
+      "kind": "extent",
+      "parts": [
+        "Echoes",
+        "Jaw"
+      ],
+      "axis": "z",
+      "stat": "max",
+      "compare": {
+        "op": "gt",
+        "stat": "min",
+        "each": "shell"
+      },
+      "target": 4,
+      "tolerance": 0,
+      "units": "count",
+      "required": true,
+      "source": "Let them hang unsupported in the air above the jaw, with clear space between every piece."
     }
   ],
   "revision": {

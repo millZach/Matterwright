@@ -457,6 +457,126 @@
       "units": "mm3",
       "required": true,
       "source": "Start with the dot edition, where all three pads are 4 long along Y."
+    },
+    {
+      "name": "left z min",
+      "kind": "extent",
+      "parts": [
+        "Code"
+      ],
+      "axis": "z",
+      "stat": "min",
+      "region": {
+        "x": [
+          null,
+          -5
+        ]
+      },
+      "target": 6,
+      "tolerance": 0.02,
+      "units": "mm",
+      "required": true,
+      "source": "Seat all three flat rectangular pads directly on the top at Z = 6, rising 2 above it."
+    },
+    {
+      "name": "left z max",
+      "kind": "extent",
+      "parts": [
+        "Code"
+      ],
+      "axis": "z",
+      "stat": "max",
+      "region": {
+        "x": [
+          null,
+          -5
+        ]
+      },
+      "target": 8,
+      "tolerance": 0.02,
+      "units": "mm",
+      "required": true,
+      "source": "Seat all three flat rectangular pads directly on the top at Z = 6, rising 2 above it."
+    },
+    {
+      "name": "middle z min",
+      "kind": "extent",
+      "parts": [
+        "Code"
+      ],
+      "axis": "z",
+      "stat": "min",
+      "region": {
+        "x": [
+          -5,
+          5
+        ]
+      },
+      "target": 6,
+      "tolerance": 0.02,
+      "units": "mm",
+      "required": true,
+      "source": "Seat all three flat rectangular pads directly on the top at Z = 6, rising 2 above it."
+    },
+    {
+      "name": "middle z max",
+      "kind": "extent",
+      "parts": [
+        "Code"
+      ],
+      "axis": "z",
+      "stat": "max",
+      "region": {
+        "x": [
+          -5,
+          5
+        ]
+      },
+      "target": 8,
+      "tolerance": 0.02,
+      "units": "mm",
+      "required": true,
+      "source": "Seat all three flat rectangular pads directly on the top at Z = 6, rising 2 above it."
+    },
+    {
+      "name": "right z min",
+      "kind": "extent",
+      "parts": [
+        "Code"
+      ],
+      "axis": "z",
+      "stat": "min",
+      "region": {
+        "x": [
+          5,
+          null
+        ]
+      },
+      "target": 6,
+      "tolerance": 0.02,
+      "units": "mm",
+      "required": true,
+      "source": "Seat all three flat rectangular pads directly on the top at Z = 6, rising 2 above it."
+    },
+    {
+      "name": "right z max",
+      "kind": "extent",
+      "parts": [
+        "Code"
+      ],
+      "axis": "z",
+      "stat": "max",
+      "region": {
+        "x": [
+          5,
+          null
+        ]
+      },
+      "target": 8,
+      "tolerance": 0.02,
+      "units": "mm",
+      "required": true,
+      "source": "Seat all three flat rectangular pads directly on the top at Z = 6, rising 2 above it."
     }
   ],
   "revision": {
@@ -571,6 +691,7 @@
   },
   "intentional": [
     "The stock has one clipped corner only.",
-    "Code consists of three separate pads. Their bottom faces sit flush against Stock and stay separate from it."
+    "Code consists of three separate pads. Their bottom faces sit flush against Stock and stay separate from it.",
+    "In the dash edition only, the middle Code pad is 12 mm long along Y. Both outside pads remain 4 mm long. Do not equalize them."
   ]
 }
