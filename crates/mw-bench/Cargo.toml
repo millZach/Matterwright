@@ -7,3 +7,12 @@ license.workspace = true
 
 [lints]
 workspace = true
+
+[dependencies]
+mw-core.workspace = true
+mw-geom.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+winsafe = { version = "0.0.29", features = ["psapi"] }
