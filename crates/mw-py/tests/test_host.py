@@ -326,6 +326,16 @@ class Host(unittest.TestCase):
                 s.part("mat", build(s))
                 with self.assertRaisesRegex(mw.Error, reason):
                     s.run()
+        # Every recorded call is checked again, so a corrected part needs a new scene.
+        s = mw.Scene(project=self.store)
+        s.part("mat", s.box(size=[1, 2]))
+        for _ in range(2):
+            with self.assertRaisesRegex(mw.Error, "size.*length 3"):
+                s.run()
+            s.part("mat", s.box(size=[1, 2, 3]))
+        fresh = mw.Scene(project=self.store)
+        fresh.part("mat", fresh.box(size=[1, 2, 3]))
+        self.assertEqual(fresh.run().parts["mat"]["measurements"]["volume"], 6)
 
     def test_arguments_fail_at_call(self):
         s = self.scene

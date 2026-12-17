@@ -64,6 +64,7 @@ def text() -> str:
 scene = mw.Scene({_args(_model.Scene)})
 scene.part({_args(_model.Scene.part)}) names an output (at least one). scene.inputs[name] = '64hex' records provenance.
 Each part name can be declared once, then reused after scene.run() succeeds or fails.
+run() checks every call made on the scene, used or not. After a bad value, start a new Scene.
 Each call below returns a mesh node. Pass mesh nodes positionally, then keyword parameters.
 mesh.op(...) means scene.op(mesh, ...). *more repeats the last mesh zero or more times.
 Replace bare type names with required arguments. Other values show defaults and types.
