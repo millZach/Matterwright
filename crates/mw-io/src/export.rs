@@ -1,5 +1,7 @@
 use crate::{
-    Result, normals,
+    Result,
+    glb::{EMPTY_GROUPS, FACE_GROUP},
+    normals,
     verify::{ExportReport, verify_glb},
 };
 use mw_core::{Id, Settings};
@@ -125,6 +127,10 @@ impl<'a> Groups<'a> {
     }
 }
 
+/// One stored vertex: a float32 position followed by a float32 normal.
+const VERTEX_BYTES: usize = 24;
+const NORMAL_OFFSET: usize = 12;
+
 #[derive(Default)]
 struct Writer {
     bin: Vec<u8>,
@@ -168,7 +174,7 @@ impl Writer {
         self.views.push(json!({"buffer":0,"byteOffset":index_start,"byteLength":start-index_start,"target":34963}));
         let mut min = [f64::INFINITY; 3];
         let mut max = [f64::NEG_INFINITY; 3];
-        let mut last = vec![u32::MAX; mesh.vertex_count()];
+        let mut last_emitted = vec![u32::MAX; mesh.vertex_count()];
         for triangle in mesh.triangulate()? {
             let face = triangle.face as usize;
             let offsets = &mesh.face_offsets()[face..];
@@ -191,18 +197,18 @@ impl Writer {
                 let normal = packed(y_up(normal));
                 // Reuse a source vertex while its normal is unchanged. Never
                 // identify different vertices just because they coincide.
-                let previous = &mut last[v as usize];
+                let previous = &mut last_emitted[v as usize];
                 if *previous == u32::MAX
                     || smooth.as_ref().is_some_and(|s| s.split[v as usize])
                     || {
-                        let n = start + 24 * *previous as usize + 12;
-                        self.bin[n..n + 12] != normal
+                        let n = start + VERTEX_BYTES * *previous as usize + NORMAL_OFFSET;
+                        self.bin[n..n + normal.len()] != normal
                     }
                 {
-                    if self.bin.len() > u32::MAX as usize - 24 {
+                    if self.bin.len() > u32::MAX as usize - VERTEX_BYTES {
                         return Err("GLB vertex data exceeds file length limit".into());
                     }
-                    *previous = ((self.bin.len() - start) / 24) as u32;
+                    *previous = ((self.bin.len() - start) / VERTEX_BYTES) as u32;
                     let p = y_up(p);
                     for i in 0..3 {
                         min[i] = min[i].min(p[i]);
@@ -215,14 +221,14 @@ impl Writer {
                 *cursor += 4;
             }
         }
-        if last.contains(&u32::MAX) {
+        if last_emitted.contains(&u32::MAX) {
             return Err("GLB triangles cannot retain unreferenced vertices".into());
         }
         let view = self.views.len();
         let length = self.bin.len() - start;
-        self.views.push(json!({"buffer":0,"byteOffset":start,"byteLength":length,"byteStride":24,"target":34962}));
-        let pos = self.accessor(json!({"bufferView":view,"count":length/24,"type":"VEC3","componentType":5126,"min":min,"max":max}));
-        let normal = self.accessor(json!({"bufferView":view,"byteOffset":12,"count":length/24,"type":"VEC3","componentType":5126}));
+        self.views.push(json!({"buffer":0,"byteOffset":start,"byteLength":length,"byteStride":VERTEX_BYTES,"target":34962}));
+        let pos = self.accessor(json!({"bufferView":view,"count":length/VERTEX_BYTES,"type":"VEC3","componentType":5126,"min":min,"max":max}));
+        let normal = self.accessor(json!({"bufferView":view,"byteOffset":NORMAL_OFFSET,"count":length/VERTEX_BYTES,"type":"VEC3","componentType":5126}));
         let mut primitives = Vec::new();
         let mut empty = Vec::new();
         for ((group, count), end) in groups.names.into_iter().zip(groups.counts).zip(cursors) {
@@ -238,7 +244,7 @@ impl Writer {
             );
             primitives.push(
                 json!({"attributes":{"POSITION":pos,"NORMAL":normal},"indices":idx,"material":0,
-                "extras":{"face_group":group}}),
+                "extras":{FACE_GROUP:group}}),
             );
         }
         self.nodes.push(
@@ -247,7 +253,7 @@ impl Writer {
         );
         let mut mesh = json!({"name":part.name,"extras":{}});
         mesh["primitives"] = Value::Array(primitives);
-        mesh["extras"]["empty_groups"] = Value::Array(empty);
+        mesh["extras"][EMPTY_GROUPS] = Value::Array(empty);
         self.meshes.push(mesh);
         Ok(())
     }

@@ -186,7 +186,7 @@ fn measure(
         min: [f64::INFINITY; 3],
         max: [f64::NEG_INFINITY; 3],
     };
-    if let Some(groups) = glb::extras(instance.mesh.extras())?["empty_groups"].as_array() {
+    if let Some(groups) = glb::extras(instance.mesh.extras())?[glb::EMPTY_GROUPS].as_array() {
         for name in groups {
             counts.insert(
                 Some(name.as_str().ok_or("invalid empty group name")?.to_owned()),
@@ -195,7 +195,7 @@ fn measure(
         }
     }
     for primitive in instance.mesh.primitives() {
-        let group = glb::extras(primitive.extras())?["face_group"]
+        let group = glb::extras(primitive.extras())?[glb::FACE_GROUP]
             .as_str()
             .map(str::to_owned);
         let positions = primitive

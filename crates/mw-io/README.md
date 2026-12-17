@@ -51,14 +51,14 @@ Duplicate names gain suffixes starting at `.2`. The following limits are design 
 
 | Format | Geometry and naming |
 | --- | --- |
-| `Format::Glb` | Default or first scene, otherwise root nodes or bare meshes. Prefer node names over mesh names. Bake nested transforms, reverse winding for reflections and rotate to +Z up in meters. Accept triangles, strips and fans in one embedded buffer. No sparse accessors, compression or external resources. Limit expanded coordinates plus indices to 16 million scalar values and expanded node names to 16 MiB. |
-| `Format::Obj` | UTF-8 polygon faces, including negative references. Object and group directives start parts. An empty group restores the object name. Each part numbers its used vertices in first-use order. |
+| `Format::Glb` | Default or first scene, otherwise root nodes or bare meshes. Prefer node names over mesh names. Bake nested transforms, reverse winding for reflections and rotate to +Z up in meters. Accept triangles, strips and fans in one embedded buffer. No compression, external resources or sparse accessors in drawn data. Limit expanded coordinates plus indices to 16 million scalar values and expanded node names to 16 MiB. |
+| `Format::Obj` | UTF-8 polygon faces, including negative references. Object and group directives start parts. A label keeps its spaces. An empty group restores the object name. A trailing backslash continues a line. Each part numbers its used vertices in first-use order. |
 | `Format::Stl` | Standard binary records or line-based ASCII solids. Exact equality shares vertices within each solid, including both signs of zero. |
 | `Format::Ply` | ASCII or binary little-endian PLY 1.0. Read scalar XYZ and polygon lists named `vertex_indices` or `vertex_index`. |
 
 OBJ, STL and PLY coordinates stay unchanged. Their units and up axis are unknown
 (`None`). Resolve both before assigning scene settings. Calls contain only positions
-and polygons. GLB groups, materials, normals, UVs, skins, morphs and animation do not enter them.
+and polygons. GLB groups, extras, materials, normals, UVs, skins, morphs and animation do not enter them.
 
 Both GLB readers reject positional arrays in place of objects, non-finite base float
 attributes and drawn indices equal to the largest value of their encoded width.
@@ -74,6 +74,6 @@ Export and in-memory reopen of 1,000,000 triangles took 556 ms and produced 24,0
 Timing excludes grid creation, compilation and disk output. Reproduce with
 `cargo test --release -p mw-io --test exchange million_triangles -- --ignored --exact --nocapture`.
 
-On the same laptop this project measured 10,000 disjoint triangles, each in its
-own named group. Export and reopen took 121 ms and produced 2,690,688 bytes.
-The release process peaked at 41,246,720 bytes including mesh creation.
+On the same laptop at `f0a3819` this project measured 10,000 triangles, each in its own
+named group, with corners (2i, 0, 0), (2i+1, 0, 0) and (2i, 1, 0), from a program that was not kept.
+Export and reopen took 121 ms and produced 2,690,688 bytes. The process peaked at 41,246,720 bytes with the mesh.

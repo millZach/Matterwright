@@ -160,6 +160,9 @@ fn saved_scene_reopens_in_meters_and_imported_calls_rebuild() {
     );
     assert!(imported.report.dropped.contains("material: Neutral"));
     assert!(imported.report.dropped.contains("NORMAL"));
+    for provenance in ["asset extras: revision", "node extras: node"] {
+        assert!(imported.report.dropped.contains(provenance));
+    }
     let mut recipe = Recipe::default();
     recipe
         .inputs

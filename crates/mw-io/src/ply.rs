@@ -131,7 +131,8 @@ pub(crate) fn read(mut bytes: &[u8], out: &mut Builder) -> Result<()> {
         let words = header.split_whitespace().collect::<Vec<_>>();
         match words.as_slice() {
             ["end_header"] => break,
-            ["comment" | "obj_info", ..] => continue,
+            ["comment", ..] => continue,
+            ["obj_info", ..] => out.dropped("PLY obj_info"),
             ["element", name, n] => {
                 let count = n
                     .parse::<usize>()

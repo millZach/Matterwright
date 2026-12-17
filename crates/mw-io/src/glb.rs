@@ -11,6 +11,10 @@ use mw_geom::Point;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
+/// Extras keys this crate writes for face groups and reads back.
+pub(crate) const FACE_GROUP: &str = "face_group";
+pub(crate) const EMPTY_GROUPS: &str = "empty_groups";
+
 // gltf-json narrows these indices and numeric codes with `as u32`. Limit
 // the check to those fields so even integer-valued coordinates pass through.
 fn check_references(field: &str, value: &Value) -> Result<()> {
@@ -137,9 +141,22 @@ pub(crate) fn open(bytes: &[u8]) -> Result<(Document, &[u8])> {
             ));
         }
     }
+    // Only attributes and indices are read. Morph targets, skins and animation
+    // are reported as dropped, so a sparse accessor there does not block the file.
+    let mut read = vec![false; doc.accessors().len()];
+    for mesh in doc.meshes() {
+        for p in mesh.primitives() {
+            for a in p.attributes().map(|(_, a)| a).chain(p.indices()) {
+                read[a.index()] = true;
+            }
+        }
+    }
     for a in doc.accessors() {
         if a.sparse().is_some() {
-            return Err("sparse glTF accessors are unsupported".into());
+            if read[a.index()] {
+                return Err("sparse glTF accessors are unsupported".into());
+            }
+            continue;
         }
         let view = a.view().ok_or("missing glTF accessor buffer view")?;
         let stride = view.stride().unwrap_or(a.size());
@@ -209,6 +226,28 @@ pub(crate) fn extras(raw: &gltf::json::Extras) -> Result<Value> {
     })
 }
 
+// Name each extras key that import leaves behind. Face groups get their own entries.
+fn dropped_extras(kind: &str, raw: &gltf::json::Extras, out: &mut Builder) -> Result<Value> {
+    let value = extras(raw)?;
+    match &value {
+        Value::Null => {}
+        Value::Object(map) => {
+            for key in map
+                .keys()
+                .filter(|k| *k != FACE_GROUP && *k != EMPTY_GROUPS)
+            {
+                out.dropped(format!("{kind} extras: {key}"));
+            }
+        }
+        _ => out.dropped(format!("{kind} extras")),
+    }
+    Ok(value)
+}
+
+fn active_scene(doc: &Document) -> Option<gltf::Scene<'_>> {
+    doc.default_scene().or_else(|| doc.scenes().next())
+}
+
 type Matrix = [[f64; 4]; 4];
 const IDENTITY: Matrix = [
     [1., 0., 0., 0.],
@@ -273,7 +312,7 @@ pub(crate) fn instances(doc: &Document) -> Result<(Vec<Instance<'_>>, Vec<bool>)
             .collect();
         return Ok((meshes, Vec::new()));
     }
-    let scene = doc.default_scene().or_else(|| doc.scenes().next());
+    let scene = active_scene(doc);
     let roots = if let Some(s) = &scene {
         s.nodes().collect::<Vec<_>>()
     } else {
@@ -422,7 +461,13 @@ fn discarded(doc: &Document, seen: &[bool], out: &mut Builder) -> Result<()> {
     for e in doc.extensions_used() {
         out.dropped(format!("extension: {e}"));
     }
+    dropped_extras("file", &doc.as_json().extras, out)?;
+    dropped_extras("asset", &doc.as_json().asset.extras, out)?;
+    for scene in doc.scenes() {
+        dropped_extras("scene", scene.extras(), out)?;
+    }
     for node in doc.nodes() {
+        dropped_extras("node", node.extras(), out)?;
         if node.mesh().is_some() {
             if !seen[node.index()] {
                 let name = node
@@ -445,11 +490,12 @@ fn discarded(doc: &Document, seen: &[bool], out: &mut Builder) -> Result<()> {
             if p.morph_targets().len() > 0 {
                 out.dropped(named("morph targets", mesh.name(), mesh.index()));
             }
-            if let Some(group) = extras(p.extras())?["face_group"].as_str() {
+            if let Some(group) = dropped_extras("primitive", p.extras(), out)?[FACE_GROUP].as_str()
+            {
                 out.dropped(format!("face group: {group}"));
             }
         }
-        if let Some(groups) = extras(mesh.extras())?["empty_groups"].as_array() {
+        if let Some(groups) = dropped_extras("mesh", mesh.extras(), out)?[EMPTY_GROUPS].as_array() {
             for group in groups.iter().filter_map(Value::as_str) {
                 out.dropped(format!("face group: {group}"));
             }
@@ -464,10 +510,7 @@ pub(crate) fn read(bytes: &[u8], out: &mut Builder) -> Result<()> {
     discarded(&doc, &seen, out)?;
     out.note("Baked node transforms and rotated +Y up to +Z up in meters.");
     let used: BTreeSet<_> = instances.iter().map(|i| i.mesh.index()).collect();
-    let active = doc
-        .default_scene()
-        .or_else(|| doc.scenes().next())
-        .map(|s| s.index());
+    let active = active_scene(&doc).map(|s| s.index());
     for s in doc.scenes().filter(|s| Some(s.index()) != active) {
         out.dropped(format!(
             "scene #{}: {}",

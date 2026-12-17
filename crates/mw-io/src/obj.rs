@@ -17,6 +17,14 @@ fn index(word: &str, len: usize, kind: &str) -> Result<usize> {
 
 pub(crate) fn read(bytes: &[u8], out: &mut Builder) -> Result<()> {
     let text = std::str::from_utf8(bytes).map_err(|_| "expected UTF-8 OBJ")?;
+    // A backslash that ends a line continues it. Only such files pay for a copy.
+    let joined;
+    let text = if text.contains('\\') {
+        joined = text.replace("\\\r\n", " ").replace("\\\n", " ");
+        joined.as_str()
+    } else {
+        text
+    };
     let mut vertices = Vec::new();
     let mut used = Vec::new();
     let (mut uv, mut normals) = (0, 0);

@@ -41,6 +41,17 @@ f 2//1 4//1 5//1";
     );
 }
 
+#[test]
+fn obj_faces_continue_after_a_trailing_backslash() {
+    for bytes in [
+        &b"v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 \\\n3"[..],
+        b"v 0 0 0\r\nv 1 0 0\r\nv 0 1 0\r\nf 1 2 \\\r\n3",
+    ] {
+        let imported = import(Format::Obj, bytes).unwrap();
+        assert_eq!(imported.parts[0].call.params["faces"], json!([[0, 1, 2]]));
+    }
+}
+
 fn binary_stl() -> Vec<u8> {
     let mut bytes = vec![0; 80];
     bytes[..5].copy_from_slice(b"solid");
@@ -92,6 +103,7 @@ endsolid Kite";
 const PLY: &str = "ply
 format ascii 1.0
 comment test
+obj_info scanner 3
 element vertex 4
 property float z
 property uchar red
@@ -134,7 +146,12 @@ fn ply_property_order_and_polygon_list_in_both_encodings() {
             result.parts[0].call.params["vertices"],
             json!([[0., 0., 7.], [2., 0., 7.], [2., 3., 7.], [0., 3., 7.]])
         );
-        for property in ["PLY vertex.red", "PLY vertex.nx", "PLY face.texcoord"] {
+        for property in [
+            "PLY vertex.red",
+            "PLY vertex.nx",
+            "PLY face.texcoord",
+            "PLY obj_info",
+        ] {
             assert!(result.report.dropped.contains(property));
         }
         assert_eq!((result.report.units, result.report.up_axis), (None, None));
@@ -225,6 +242,23 @@ fn glb_nested_transforms_reflection_and_dropped_assets() {
 fn fails(format: Format, data: &[u8], reason: &str) {
     let error = import(format, data).unwrap_err();
     assert!(error.contains(reason), "{error} should contain {reason}");
+}
+
+#[test]
+fn a_sparse_accessor_blocks_only_data_that_is_read() {
+    let sparse = json!({"componentType":5126,"type":"VEC3","count":3,"min":[0,0,0],"max":[1,1,0],
+        "sparse":{"count":1,"indices":{"bufferView":1,"componentType":5121},"values":{"bufferView":0}}});
+    let morph = fixture(|r, _| {
+        r["accessors"].as_array_mut().unwrap().push(sparse.clone());
+        r["meshes"][0]["primitives"][0]["targets"] = json!([{"POSITION":5}]);
+    });
+    let dropped = import(Format::Glb, &morph).unwrap().report.dropped;
+    assert!(dropped.contains("morph targets: fallback"));
+    let drawn = fixture(|r, _| {
+        r["accessors"].as_array_mut().unwrap().push(sparse.clone());
+        r["meshes"][1]["primitives"][0]["attributes"]["POSITION"] = json!(5);
+    });
+    fails(Format::Glb, &drawn, "sparse");
 }
 
 #[test]
