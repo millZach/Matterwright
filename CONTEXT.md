@@ -13,6 +13,14 @@ Use the same terms for measured objects and imaginary ones.
 | Blockout | A low-cost first representation of the main shapes, volumes and relationships. |
 | Rig | An optional set of controls and relationships that drives pose, deformation or motion. A rigid assembly may use only joints. |
 | Revision | A reproducible state of the source, inputs and settings. A revision should identify what changed and what should remain intact. |
+| Operation | A versioned declaration and the function that implements it, such as `translate`. |
+| Recipe | An acyclic graph of operation calls with named outputs, such as a box followed by a translation. |
+| Node | One validated call in a recipe, identified by its operation, version, parameters and input identities. |
+| Scene | A recipe prepared by a session, with validated nodes, named parts and settings. The box scene uses millimeters. |
+| Part | A named output of a scene. In the box recipe, `body` refers to the node `raised`. |
+| Artifact | An immutable result that the core can store, reload and count against its cache budget, such as the mesh returned by `box`. |
+| Store | The project folder's collection of objects, literals, recipes and revisions, each addressed by identity. |
+| Session | A host's registry, store and object cache for one project folder, shared across edits. |
 | Engine | Matterwright as a whole, including the core and its helpers. |
 | Core | The Rust process that stays running. It manages the scene and named parts, stores operation history and revisions on disk, and loads geometry on demand. When an agent widens the ceramic bird’s wings, the core reuses the unchanged ring geometry. |
 | Helper | A separate process that starts on demand and exits when its work is done, freeing its memory. Examples include Cycles for final renders and Blender for optional `.blend` export. |

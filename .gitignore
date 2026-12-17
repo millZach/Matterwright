@@ -25,6 +25,8 @@ desktop.ini
 /dist/
 /output/
 /.scratch/
+target/
+.matterwright/
 
 # Design studies are shared as prototype tags
 /visual-feedback.prototype.html

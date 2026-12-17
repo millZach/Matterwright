@@ -1,0 +1,8 @@
+{
+  "settings": { "units": "mm" },
+  "nodes": {
+    "block": { "op": "box", "params": { "size": [2, 4, 6] } },
+    "raised": { "op": "translate", "inputs": ["block"], "params": { "offset": [0, 0, 3] } }
+  },
+  "outputs": { "body": "raised" }
+}

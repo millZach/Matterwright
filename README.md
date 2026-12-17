@@ -1,10 +1,10 @@
 # Matterwright
 
-**Matterwright will be a standalone 3D engine for agents only.**
+**Matterwright is a standalone 3D engine under development for agents only.**
 
 The goal is to keep system RAM use low while agents model, inspect and revise scenes. Agents will be able to build, rig, animate, light and render a scene from a text brief alone. Photographs, drawings and dimensions can guide the work. Blender will be needed only to export an editable `.blend` file.
 
-**Status** · Design and research. The standalone engine has yet to be built. The interactive study runs in a browser.
+**Status** · The [stage 1 foundation](docs/architecture.md) runs today. It includes the Rust core, five mesh operations, the `mw` command and CI for Linux and Windows.
 
 [Read the plan](docs/plan.md) · [Explore the research](docs/research.md) · [Download the visual study](https://github.com/millZach/Matterwright/archive/refs/tags/prototype/visual-feedback.zip)
 
@@ -18,7 +18,7 @@ Imagine two requests.
 
 Both need a way to inspect the result and preserve what already works. The checks differ. A detached lens mount might be a mistake. Detached rings are part of the design.
 
-An agent will drive a small Rust core from a script. When the agent reruns the script after an edit, the core will rebuild only what changed. Helpers for final renders and `.blend` export will start on demand and exit when done.
+An agent runs a recipe through a small Rust core. After an edit, the core reuses unchanged results from disk. Helpers for final renders and `.blend` export will start on demand and exit when done.
 
 | What the agent needs | What it should get |
 | --- | --- |
@@ -30,7 +30,7 @@ An agent will drive a small Rust core from a script. When the agent reruns the s
 
 ## Why standalone
 
-Agents can work from scripts without a human modeling interface. In our [headless Blender test](docs/research.md#memory-measurements), an empty scene used 169 MiB of RAM. To keep memory use low, the core will load geometry on demand and share unchanged geometry across revisions.
+Agents can work from scripts without a human modeling interface. To keep memory use low, the core loads geometry on demand and shares unchanged geometry across revisions.
 
 Blender’s renderer, Cycles, is licensed under Apache-2.0 and builds without Blender. When the render helper exits, the system will reclaim the memory used by its copy of the scene.
 
@@ -53,7 +53,11 @@ The example uses synthetic geometry and known landmarks. It illustrates a feedba
 
 ## First milestone
 
-In [stage 1](docs/plan.md#stages), build the Rust core with support for meshes, cuts, subdivision, inspection, previews and GLB export.
+The core validates recipes against an operation registry, evaluates named parts on demand and saves revisions. Run `mw ops` to see `box`, `mesh`, `translate`, `rotate` and `scale`. CI checks formatting, lint, tests and dependency licenses.
+
+Try `cargo run -p mw-cli -- run examples/box.recipe.json --stats` twice to see disk reuse. This project measured about 5.7 MB of peak process memory in one debug run of this small example on one Windows laptop.
+
+To finish [stage 1](docs/plan.md#stages), add solid cuts and joins, subdivision, inspection, previews, mesh import, GLB export, both scripting interfaces and benchmarks.
 
 Test the core on three unfamiliar inputs. Revise a measured assembly, a deforming organic form and an invention described only in words. Check both the intended change and what should have stayed fixed.
 
