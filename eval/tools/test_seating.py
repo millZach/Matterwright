@@ -21,7 +21,21 @@ def diagonal(shape):
 BASE = box((0,0,-1), (1,1,0))
 
 
+def rounded_bottom(ys, low):
+    # One float32 step below 1 m is 1/8 of the allowance for this two-meter model.
+    grid = [i/16 for i in range(17)]
+    points, faces = blocks(grid, ys, [1,2], lambda *cell: True)
+    return [(x,y,1-2**-24 if z == 1 and low(x) else z) for x,y,z in points], faces
+
+
 class Seating(GradeCase):
+    def assert_partial_band_contact(self, raw, at=0):
+        rows = self.assert_rows(raw, seats(at=at), ["no_evidence", "fail"])
+        self.assertIsNone(rows[0]["value"])
+        self.assertIn("within the allowance", rows[0]["reason"])
+        self.assertIn("not flat over their part", rows[0]["reason"])
+        self.assertEqual(rows[1]["value"], 0)
+
     def test_opposing_diagonals_and_three_bounds(self):
         # The peak stays at one meter. Place the two faces independently.
         eps = 2**-22
@@ -57,14 +71,14 @@ class Seating(GradeCase):
                              ["pass", "pass", "fail", "fail"])
 
     def test_extrapolate_flatness_and_test_separation_over_overlap(self):
-        # Only the tiny strip is within one allowance. Its plane leaves
-        # that band when extrapolated to the far edge of the whole object.
+        # Only the tiny strip is in the band. Its plane leaves that band at
+        # the far edge, so partial coverage cannot settle the patch question.
         eps = 2**-22
         p, f = blocks([0,1/16,1], [0,1], [0,1], lambda *cell: True)
         slope = ([(x,y,z or x*8*eps) for x,y,z in p], f)
-        self.assert_rows(scene(Plinth=BASE, Bell=slope), seats(), ["fail"]*2)
-        self.assert_rows(scene(Plinth=([(x,y,-z) for x,y,z in slope[0]], f), Bell=box()),
-                         seats(), ["fail"]*2)
+        self.assert_partial_band_contact(scene(Plinth=BASE, Bell=slope))
+        self.assert_partial_band_contact(scene(Plinth=([(x,y,-z) for x,y,z in slope[0]], f),
+                                               Bell=box()))
         # Each plane alone qualifies. The gap reaches twice its individual rise.
         p, f = box()
         for rise, status in ((eps/2, "pass"), (3*eps/4, "fail")):
@@ -153,6 +167,55 @@ class Seating(GradeCase):
             w.add(name, shape, rotation=[0,.6,0,.8], scale=[.043,.012,.057],
                   translation=[.17,.04,-.32])
         self.assert_rows(w.binary(), seats(at=40))
+
+    def test_rounded_columns_and_sliver(self):
+        for ys in ([0,1], [i/16 for i in range(17)]):
+            for low in (lambda x: round(x*16) % 2, lambda x: x == 1/16):
+                raw = scene(Plinth=box(), Bell=rounded_bottom(ys, low))
+                self.assert_rows(raw, seats(at=1000))
+
+    def test_tilted_storage_rounds_along_the_seat_axis(self):
+        grid = [i/32 for i in range(33)]
+        points, faces = blocks(grid, grid, [0,1], lambda *cell: True)
+        for sign in (1, -1):
+            tilted = [(x, .28*y-sign*.96*z, sign*.96*y+.28*z) for x,y,z in points]
+            w = Writer()
+            w.add("Plinth", BASE)
+            w.add("Bell", (tilted, faces), rotation=[-.6*sign,0,0,.8])
+            self.assert_rows(w.binary(), seats())
+
+    def test_rounded_partial_contact(self):
+        # Each triangle slopes by one step over 1/16 m. Extending its plane
+        # to the more distant edge puts it outside the eight-step allowance.
+        bell = rounded_bottom([i/16 for i in range(17)], lambda x: round(x*16) % 2)
+        raw = scene(Plinth=box(hi=(.5,1,1)), Bell=bell)
+        self.assert_partial_band_contact(raw, at=1000)
+
+    def test_flat_patch_with_the_same_projection(self):
+        # Two separate supports project to the same narrow strip. The
+        # third sets the width over which the sloping plane leaves the band.
+        eps = 2**-22
+        p, f = box((0,0,-.5), (1/16,1,0))
+        slope = ([(x,y,z if z else -eps*(.25+4*x)) for x,y,z in p], f)
+        flat = box((0,0,-eps/8), (1/16,1,0))
+        distant = box((.75,0,-1), (1,1,-.5))
+        for first, second in ((slope,flat), (flat,slope)):
+            raw = scene(Plinth=join(first, second, distant), Bell=box())
+            self.assert_rows(raw, seats(), ["pass","fail"])
+
+    def test_subdividing_a_tip_cannot_seat_it(self):
+        points, faces = box((0,0,.5))
+        points.append((.5,.5,0))
+        coarse, fine = faces[2:], faces[2:]
+        for i in range(4):
+            x, y, _ = points[i]
+            points.append((.5+(x-.5)*2**-22, .5+(y-.5)*2**-22, 2**-23))
+            j = (i+1) % 4
+            coarse.append((i,8,j))
+            # Introduce a ring halfway through the allowance on the same slopes.
+            fine.extend([(i,i+9,j), (i+9,j+9,j), (i+9,8,j+9)])
+        self.assert_rows(scene(Plinth=BASE, Bell=(points[:9],coarse)), seats(), ["fail"]*2)
+        self.assert_partial_band_contact(scene(Plinth=BASE, Bell=(points,fine)))
 
     def test_missing_solid_and_proof_limits(self):
         sheet = box()[0], box()[1][1:]

@@ -3,8 +3,9 @@
 from collections import defaultdict
 from fractions import Fraction as Q
 from itertools import product
+from typing import NamedTuple
 
-from geometry import Tree, bounds, cross, cut, dot, edges, require, sub
+from geometry import Tree, bounds, cross, cut, dot, edges, polygon_edges, require, sub
 from sections import det, side
 
 
@@ -21,18 +22,44 @@ class Budget:
         require(self.remaining >= 0, "seat polygon test budget exhausted")
 
 
-def height(plane, point):
-    u, v, w, d = plane
-    if not u and not v:
-        return Q(d, w)
-    return Q(d - u*point[0] - v*point[1], w)
+def within_seat_bounds(a, b, at, limit2):
+    """Bound each plane offset and the gap or penetration independently."""
+    return (a-at)**2 <= limit2 and (b-at)**2 <= limit2 and (b-a)**2 <= limit2
+
+
+def in_band(face, axis, extremum, limit2):
+    return all((p[axis]-extremum)**2 <= limit2 for p in face)
+
+
+class Plane(NamedTuple):
+    """u*x + v*y + w*height = d, with w nonzero for a facing triangle."""
+    u: int
+    v: int
+    w: int
+    d: int
+
+    def height(self, point):
+        if not self.u and not self.v:
+            return Q(self.d, self.w)
+        return Q(self.d - self.u*point[0] - self.v*point[1], self.w)
+
+
+class Face(NamedTuple):
+    poly: tuple
+    plane: Plane
+    in_band: bool
+    extremum: int
+    rectangle: tuple
+
+    def flat_over_part(self, limit2):
+        return all((self.plane.height(p)-self.extremum)**2 <= limit2 for p in self.rectangle)
 
 
 def projections(solids, box, axis, sign, limit2):
-    """Counterclockwise projections facing sign, with a plane only if flat enough."""
+    """Project all faces pointing to the specified side, counterclockwise."""
     i, j = (axis+1) % 3, (axis+2) % 3
     extremum = box[int(sign > 0)][axis]
-    corners = list(product((box[0][i], box[1][i]), (box[0][j], box[1][j])))
+    corners = tuple(product((box[0][i], box[1][i]), (box[0][j], box[1][j])))
     for solid in solids:
         for a, b, c in solid.faces:
             n = cross(sub(b, a), sub(c, a))
@@ -40,10 +67,8 @@ def projections(solids, box, axis, sign, limit2):
                 continue
             face = (a, b, c) if sign > 0 else (a, c, b)
             poly = tuple((p[i], p[j]) for p in face)
-            plane = n[i], n[j], n[axis], dot(n, a)
-            # Extrapolate even a tiny facet over the whole part or shell.
-            flat = all((height(plane, p)-extremum)**2 <= limit2 for p in corners)
-            yield poly, plane if flat else None
+            plane = Plane(n[i], n[j], n[axis], dot(n, a))
+            yield Face(poly, plane, in_band(face, axis, extremum, limit2), extremum, corners)
 
 
 def intersection(poly, triangle):
@@ -51,26 +76,41 @@ def intersection(poly, triangle):
         poly = cut(poly, lambda p: side(a, b, p))
         if len(poly) < 3:
             return None
-    if sum(det(a, b) for a, b in zip(poly, poly[1:]+poly[:1])) > 0:
+    if sum(det(a, b) for a, b in polygon_edges(poly)) > 0:
         return poly
     return None
 
 
-def overlaps(poly, plane, support, tree, limit2, budget):
-    if plane is None:
-        return
-    box = bounds(poly)
-    for other in tree.nearby(box, 0):
-        budget.spend()
-        if any(x >= v or y <= u for x, y, u, v in zip(*box, *bounds(other))):
-            continue
-        common = intersection(poly, other)
-        if common:
-            for top in support[other]:
-                budget.spend()
-                if all((height(top, p)-height(plane, p))**2 <= limit2 for p in common):
-                    yield other, common
-                    break
+class Support:
+    """Index positive-facing triangles in the first part's band once for all shells."""
+
+    def __init__(self, faces, allowance):
+        self.allowance = allowance
+        self.budget = Budget()
+        self.tops = defaultdict(list)
+        for face in faces:
+            if face.in_band:
+                self.tops[face.poly].append(face)
+        self.tree = Tree(list(self.tops)) if self.tops else None
+
+    def kept_overlaps(self, bottom):
+        """Both faces must be in band and close across a positive-area overlap."""
+        if not bottom.in_band:
+            return
+        box = bounds(bottom.poly)
+        for other in self.tree.nearby(box, 0):
+            self.budget.spend()
+            if any(x >= v or y <= u for x, y, u, v in zip(*box, *bounds(other))):
+                continue
+            common = intersection(bottom.poly, other)
+            if common:
+                for top in self.tops[other]:
+                    self.budget.spend()
+                    if all((top.plane.height(p)-bottom.plane.height(p))**2 <= self.allowance.squared
+                           for p in common):
+                        # Equal projections may have different planes. A later
+                        # one could be the flat pair needed by patch mode.
+                        yield top
 
 
 def grow(poly, radius):
@@ -91,7 +131,7 @@ def grow(poly, radius):
 
 def subtract(poly, cover):
     """Emit only positive-area convex pieces outside a counterclockwise cover."""
-    for a, b in zip(cover, cover[1:]+cover[:1]):
+    for a, b in polygon_edges(cover):
         values = [side(a, b, p) for p in poly]
         if max(values) <= 0:
             yield poly
@@ -115,32 +155,14 @@ def covered(poly, covers, budget):
     return False
 
 
-def footprint(pairs, radii, budget):
-    # On a closed oriented shell a generic line through the projection
-    # crosses as many positive as negative faces. Taking the closure, the
-    # negative faces alone cover the projection, including vertical walls.
-    patches, remaining = [], []
-    for poly, overlaps_here in pairs:
-        local = list(overlaps_here)
-        # Within poly the original triangle and its intersection remove
-        # exactly the same points. Use the simpler integer edges here.
-        if covered(poly, (other for other, _ in local), budget):
-            # A complete local union is exactly this triangle. Avoid growing
-            # and re-clipping all the seams of an already covered flat base.
-            patches.append(poly)
-        else:
-            patches.extend(common for _, common in local)
-            remaining.append(poly)
-    if not patches:
-        return False
-    if not remaining:
-        return True
-
-    # Expand the query box to find nearby patches before constructing hulls.
+def expanded_coverage(remaining, patches, radii, budget):
+    """Prove coverage with the smaller square or a miss with the larger."""
     tree = Tree(patches)
 
     def expanded_covers(radius):
         for poly in remaining:
+            # The square is symmetric. Growing the query box finds all
+            # patches whose expanded hulls could reach this triangle.
             (x, y), (u, v) = bounds(poly)
             box = (x-radius, y-radius), (u+radius, v+radius)
             covers = (grow(p, radius) for p in tree.nearby(box, 0))
@@ -155,31 +177,70 @@ def footprint(pairs, radii, budget):
     return False
 
 
-def seated(parts, axis, at, coverage, limit2, radii):
+def footprint(support, pairs):
+    """Cover all negative-facing projections with the union of kept overlaps."""
+    patches, remaining = [], []
+    for bottom, tops in pairs:
+        # Even faces outside the band need support. Skipping them here
+        # would let a small foot hide the overhang of a wider pad.
+        poly = bottom.poly
+        local = [top.poly for top in tops]
+        # Within this triangle the original integer edges remove exactly
+        # the same points as the clipped overlap. Keep a complete union
+        # as one triangle and reconstruct only partial intersections.
+        if covered(poly, local, support.budget):
+            patches.append(poly)
+        else:
+            support.budget.spend(len(local))
+            patches.extend(intersection(poly, other) for other in local)
+            remaining.append(poly)
+    if not patches:
+        return False
+    if not remaining:
+        return True
+    return expanded_coverage(remaining, patches, support.allowance.radii, support.budget)
+
+
+def patch(support, pairs):
+    """Prefer a flat pair. Rounding on small facets may require full coverage."""
+    pending = []
+    found = False
+    limit2 = support.allowance.squared
+    for bottom, tops in pairs:
+        local = []
+        for top in tops:
+            if bottom.flat_over_part(limit2) and top.flat_over_part(limit2):
+                return True
+            found = True
+            local.append(top)
+        # Keep face references for the fallback, not all clipped vertices.
+        pending.append((bottom, local))
+    if not found:
+        return False
+    require(footprint(support, pending),
+            "contact lies within the allowance on faces that are not flat over their part")
+    return True
+
+
+SEAT_MODES = {"patch": patch, "footprint": footprint}
+
+
+def seated(parts, axis, at, coverage, allowance):
     base, load = parts
     # Resolve both solids before using any bound to declare a miss.
     solids, shells = base.solids, load.solids
     a = base.box[1][axis]
-    if (a-at)**2 > limit2:
-        return 0
-    support = defaultdict(list)
-    for poly, plane in projections(solids, base.box, axis, 1, limit2):
-        if plane is not None:
-            support[poly].append(plane)
-    if not support:
-        return 0
-    tree = Tree(list(support))
-    budget = Budget()
+    support = None
+    test = SEAT_MODES[coverage]
     count = 0
     for shell in shells:
         b = shell.box[0][axis]
-        if (b-at)**2 > limit2 or (b-a)**2 > limit2:
+        if not within_seat_bounds(a, b, at, allowance.squared):
             continue
-        faces = projections([shell], shell.box, axis, -1, limit2)
-        pairs = ((poly, overlaps(poly, plane, support, tree, limit2, budget))
-                 for poly, plane in faces)
-        if coverage == "patch":
-            count += any(any(patches) for _, patches in pairs)
-        else:
-            count += footprint(pairs, radii, budget)
+        if support is None:
+            support = Support(projections(solids, base.box, axis, 1, allowance.squared), allowance)
+            if not support.tops:
+                return 0
+        faces = projections([shell], shell.box, axis, -1, allowance.squared)
+        count += test(support, ((face, support.kept_overlaps(face)) for face in faces))
     return count
