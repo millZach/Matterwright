@@ -1,0 +1,312 @@
+{
+  "initial": [
+    {
+      "name": "Guide shells",
+      "kind": "shells",
+      "parts": [
+        "Guide"
+      ],
+      "target": 1,
+      "tolerance": 0,
+      "units": "count",
+      "required": true,
+      "source": "I need a fit sample for the shop, with two separate solid pieces named Guide and Pin in one GLB."
+    },
+    {
+      "name": "Guide rims",
+      "kind": "boundaries",
+      "parts": [
+        "Guide"
+      ],
+      "target": 0,
+      "tolerance": 0,
+      "units": "count",
+      "required": true,
+      "source": "I need a fit sample for the shop, with two separate solid pieces named Guide and Pin in one GLB."
+    },
+    {
+      "name": "Pin shells",
+      "kind": "shells",
+      "parts": [
+        "Pin"
+      ],
+      "target": 1,
+      "tolerance": 0,
+      "units": "count",
+      "required": true,
+      "source": "I need a fit sample for the shop, with two separate solid pieces named Guide and Pin in one GLB."
+    },
+    {
+      "name": "Pin rims",
+      "kind": "boundaries",
+      "parts": [
+        "Pin"
+      ],
+      "target": 0,
+      "tolerance": 0,
+      "units": "count",
+      "required": true,
+      "source": "I need a fit sample for the shop, with two separate solid pieces named Guide and Pin in one GLB."
+    },
+    {
+      "name": "guide x min",
+      "kind": "extent",
+      "parts": [
+        "Guide"
+      ],
+      "axis": "x",
+      "stat": "min",
+      "target": -30,
+      "tolerance": 0.05,
+      "units": "mm",
+      "required": true,
+      "source": "Guide is a plain rectangular block, 60 along X by 40 along Y by 12 high, centered at the origin, with a single straight 16.2 diameter through bore on the Z axis."
+    },
+    {
+      "name": "guide x max",
+      "kind": "extent",
+      "parts": [
+        "Guide"
+      ],
+      "axis": "x",
+      "stat": "max",
+      "target": 30,
+      "tolerance": 0.05,
+      "units": "mm",
+      "required": true,
+      "source": "Guide is a plain rectangular block, 60 along X by 40 along Y by 12 high, centered at the origin, with a single straight 16.2 diameter through bore on the Z axis."
+    },
+    {
+      "name": "guide y min",
+      "kind": "extent",
+      "parts": [
+        "Guide"
+      ],
+      "axis": "y",
+      "stat": "min",
+      "target": -20,
+      "tolerance": 0.05,
+      "units": "mm",
+      "required": true,
+      "source": "Guide is a plain rectangular block, 60 along X by 40 along Y by 12 high, centered at the origin, with a single straight 16.2 diameter through bore on the Z axis."
+    },
+    {
+      "name": "guide y max",
+      "kind": "extent",
+      "parts": [
+        "Guide"
+      ],
+      "axis": "y",
+      "stat": "max",
+      "target": 20,
+      "tolerance": 0.05,
+      "units": "mm",
+      "required": true,
+      "source": "Guide is a plain rectangular block, 60 along X by 40 along Y by 12 high, centered at the origin, with a single straight 16.2 diameter through bore on the Z axis."
+    },
+    {
+      "name": "guide z min",
+      "kind": "extent",
+      "parts": [
+        "Guide"
+      ],
+      "axis": "z",
+      "stat": "min",
+      "target": -6,
+      "tolerance": 0.05,
+      "units": "mm",
+      "required": true,
+      "source": "Guide is a plain rectangular block, 60 along X by 40 along Y by 12 high, centered at the origin, with a single straight 16.2 diameter through bore on the Z axis."
+    },
+    {
+      "name": "guide z max",
+      "kind": "extent",
+      "parts": [
+        "Guide"
+      ],
+      "axis": "z",
+      "stat": "max",
+      "target": 6,
+      "tolerance": 0.05,
+      "units": "mm",
+      "required": true,
+      "source": "Guide is a plain rectangular block, 60 along X by 40 along Y by 12 high, centered at the origin, with a single straight 16.2 diameter through bore on the Z axis."
+    },
+    {
+      "name": "pin z min",
+      "kind": "extent",
+      "parts": [
+        "Pin"
+      ],
+      "axis": "z",
+      "stat": "min",
+      "target": -10,
+      "tolerance": 0.05,
+      "units": "mm",
+      "required": true,
+      "source": "Pin is a plain round cylinder on that same axis, 20 long with its midpoint at the origin."
+    },
+    {
+      "name": "pin z max",
+      "kind": "extent",
+      "parts": [
+        "Pin"
+      ],
+      "axis": "z",
+      "stat": "max",
+      "target": 10,
+      "tolerance": 0.05,
+      "units": "mm",
+      "required": true,
+      "source": "Pin is a plain round cylinder on that same axis, 20 long with its midpoint at the origin."
+    },
+    {
+      "name": "through hole",
+      "kind": "contours",
+      "parts": [
+        "Guide"
+      ],
+      "plane": "z",
+      "at": 0,
+      "select": "inner",
+      "target": 1,
+      "tolerance": 0,
+      "units": "count",
+      "required": true,
+      "source": "Guide is a plain rectangular block, 60 along X by 40 along Y by 12 high, centered at the origin, with a single straight 16.2 diameter through bore on the Z axis."
+    },
+    {
+      "name": "bore roundness and position",
+      "kind": "radial_error",
+      "parts": [
+        "Guide"
+      ],
+      "plane": "z",
+      "at": 0,
+      "select": "inner",
+      "radius": 8.1,
+      "target": 0,
+      "tolerance": 0.01,
+      "units": "mm",
+      "required": true,
+      "source": "Guide is a plain rectangular block, 60 along X by 40 along Y by 12 high, centered at the origin, with a single straight 16.2 diameter through bore on the Z axis."
+    },
+    {
+      "name": "guide stock",
+      "kind": "volume",
+      "parts": [
+        "Guide"
+      ],
+      "target": 26326.56,
+      "tolerance": 330,
+      "units": "mm3",
+      "required": true,
+      "source": "Guide is a plain rectangular block, 60 along X by 40 along Y by 12 high, centered at the origin, with a single straight 16.2 diameter through bore on the Z axis."
+    },
+    {
+      "name": "pin roundness and position",
+      "kind": "radial_error",
+      "parts": [
+        "Pin"
+      ],
+      "plane": "z",
+      "at": 0,
+      "select": "outer",
+      "radius": 8,
+      "target": 0,
+      "tolerance": 0.01,
+      "units": "mm",
+      "required": true,
+      "source": "Start with the close fit, a 16 diameter pin with 0.10 radial clearance."
+    },
+    {
+      "name": "pin stock",
+      "kind": "volume",
+      "parts": [
+        "Pin"
+      ],
+      "target": 4021.24,
+      "tolerance": 38,
+      "units": "mm3",
+      "required": true,
+      "source": "Start with the close fit, a 16 diameter pin with 0.10 radial clearance."
+    },
+    {
+      "name": "running gap",
+      "kind": "clearance",
+      "parts": [
+        "Guide",
+        "Pin"
+      ],
+      "target": 0.1,
+      "tolerance": 0.02,
+      "units": "mm",
+      "required": true,
+      "source": "Start with the close fit, a 16 diameter pin with 0.10 radial clearance."
+    }
+  ],
+  "revision": {
+    "request": "Switch to the loose fit. Keep the pin centered and leave the guide alone.",
+    "replace": [
+      {
+        "name": "pin roundness and position",
+        "kind": "radial_error",
+        "parts": [
+          "Pin"
+        ],
+        "plane": "z",
+        "at": 0,
+        "select": "outer",
+        "radius": 7.8,
+        "target": 0,
+        "tolerance": 0.01,
+        "units": "mm",
+        "required": true,
+        "source": "The loose fit takes a 15.6 diameter pin with 0.30 radial clearance."
+      },
+      {
+        "name": "pin stock",
+        "kind": "volume",
+        "parts": [
+          "Pin"
+        ],
+        "target": 3822.69,
+        "tolerance": 38,
+        "units": "mm3",
+        "required": true,
+        "source": "The loose fit takes a 15.6 diameter pin with 0.30 radial clearance."
+      },
+      {
+        "name": "running gap",
+        "kind": "clearance",
+        "parts": [
+          "Guide",
+          "Pin"
+        ],
+        "target": 0.3,
+        "tolerance": 0.02,
+        "units": "mm",
+        "required": true,
+        "source": "The loose fit takes a 15.6 diameter pin with 0.30 radial clearance."
+      }
+    ],
+    "preserve": [
+      {
+        "name": "same guide",
+        "kind": "surface_error",
+        "parts": [
+          "Guide"
+        ],
+        "against": "initial",
+        "target": 0,
+        "tolerance": 0.005,
+        "units": "mm",
+        "required": true,
+        "source": "Use exactly the same guide in both fits."
+      }
+    ]
+  },
+  "intentional": [
+    "The annular gap and the equal lengths of exposed pin above and below the block are deliberate."
+  ]
+}

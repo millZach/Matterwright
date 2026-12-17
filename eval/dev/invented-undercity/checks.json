@@ -1,0 +1,214 @@
+{
+  "initial": [
+    {
+      "name": "Waking shells",
+      "kind": "shells",
+      "parts": [
+        "Waking"
+      ],
+      "target": 1,
+      "tolerance": 0,
+      "units": "count",
+      "required": true,
+      "source": "The upper skyline and its foundation form one closed solid called Waking, rising from a flat base at Z = 0."
+    },
+    {
+      "name": "Waking rims",
+      "kind": "boundaries",
+      "parts": [
+        "Waking"
+      ],
+      "target": 0,
+      "tolerance": 0,
+      "units": "count",
+      "required": true,
+      "source": "The upper skyline and its foundation form one closed solid called Waking, rising from a flat base at Z = 0."
+    },
+    {
+      "name": "Dream shells",
+      "kind": "shells",
+      "parts": [
+        "Dream"
+      ],
+      "target": 1,
+      "tolerance": 0,
+      "units": "count",
+      "required": true,
+      "source": "Dream is a second closed solid, an exact upside-down reflection of Waking across Z = 0."
+    },
+    {
+      "name": "Dream rims",
+      "kind": "boundaries",
+      "parts": [
+        "Dream"
+      ],
+      "target": 0,
+      "tolerance": 0,
+      "units": "count",
+      "required": true,
+      "source": "Dream is a second closed solid, an exact upside-down reflection of Waking across Z = 0."
+    },
+    {
+      "name": "street",
+      "kind": "extent",
+      "parts": [
+        "Waking"
+      ],
+      "axis": "z",
+      "stat": "min",
+      "target": 0,
+      "tolerance": 0.05,
+      "units": "mm",
+      "required": true,
+      "source": "The upper skyline and its foundation form one closed solid called Waking, rising from a flat base at Z = 0."
+    },
+    {
+      "name": "base contact",
+      "kind": "clearance",
+      "parts": [
+        "Waking",
+        "Dream"
+      ],
+      "target": 0,
+      "tolerance": 0.01,
+      "units": "mm",
+      "required": true,
+      "source": "Their flat bases meet face to face but the two cities must stay separate."
+    },
+    {
+      "name": "reflected city",
+      "kind": "surface_error",
+      "parts": [
+        "Waking",
+        "Dream"
+      ],
+      "against": "mirror",
+      "plane": "z",
+      "at": 0,
+      "target": 0,
+      "tolerance": 0.05,
+      "units": "mm",
+      "required": true,
+      "source": "Dream is a second closed solid, an exact upside-down reflection of Waking across Z = 0."
+    },
+    {
+      "name": "tallest roof",
+      "kind": "extent",
+      "parts": [
+        "Waking"
+      ],
+      "axis": "z",
+      "stat": "max",
+      "target": 70,
+      "tolerance": 0.3,
+      "units": "mm",
+      "required": true,
+      "source": "For dawn the tip of the central tower reaches Z = 70 and is the highest point."
+    },
+    {
+      "name": "tower tip",
+      "kind": "extent",
+      "parts": [
+        "Waking"
+      ],
+      "axis": "z",
+      "stat": "max",
+      "region": {
+        "x": [
+          -10,
+          10
+        ]
+      },
+      "target": 70,
+      "tolerance": 0.3,
+      "units": "mm",
+      "required": true,
+      "source": "For dawn the tip of the central tower reaches Z = 70 and is the highest point."
+    }
+  ],
+  "revision": {
+    "request": "Take the monument to noon. Raise the bell tower, carry the change into the dream below and leave the outlying roofs alone.",
+    "replace": [
+      {
+        "name": "tallest roof",
+        "kind": "extent",
+        "parts": [
+          "Waking"
+        ],
+        "axis": "z",
+        "stat": "max",
+        "target": 90,
+        "tolerance": 0.3,
+        "units": "mm",
+        "required": true,
+        "source": "For noon it reaches Z = 90 and remains the highest point."
+      },
+      {
+        "name": "tower tip",
+        "kind": "extent",
+        "parts": [
+          "Waking"
+        ],
+        "axis": "z",
+        "stat": "max",
+        "region": {
+          "x": [
+            -10,
+            10
+          ]
+        },
+        "target": 90,
+        "tolerance": 0.3,
+        "units": "mm",
+        "required": true,
+        "source": "For noon it reaches Z = 90 and remains the highest point."
+      }
+    ],
+    "preserve": [
+      {
+        "name": "west roofs",
+        "kind": "surface_error",
+        "parts": [
+          "Waking",
+          "Dream"
+        ],
+        "against": "initial",
+        "region": {
+          "x": [
+            null,
+            -10
+          ]
+        },
+        "target": 0,
+        "tolerance": 0.1,
+        "units": "mm",
+        "required": true,
+        "source": "Keep the tower strictly between X = -10 and X = 10 and leave the rest of both cities beyond and along those lines unchanged between times."
+      },
+      {
+        "name": "east roofs",
+        "kind": "surface_error",
+        "parts": [
+          "Waking",
+          "Dream"
+        ],
+        "against": "initial",
+        "region": {
+          "x": [
+            10,
+            null
+          ]
+        },
+        "target": 0,
+        "tolerance": 0.1,
+        "units": "mm",
+        "required": true,
+        "source": "Keep the tower strictly between X = -10 and X = 10 and leave the rest of both cities beyond and along those lines unchanged between times."
+      }
+    ]
+  },
+  "intentional": [
+    "The two flat bases deliberately coincide at Z = 0. Keep them as separate faces on different parts.",
+    "The lower city is upside down by design."
+  ]
+}

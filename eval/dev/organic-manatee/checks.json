@@ -1,0 +1,205 @@
+{
+  "initial": [
+    {
+      "name": "Manatee shells",
+      "kind": "shells",
+      "parts": [
+        "Manatee"
+      ],
+      "target": 1,
+      "tolerance": 0,
+      "units": "count",
+      "required": true,
+      "source": "I'd like one smooth, closed body with the flippers tucked in and the muzzle heavy and blunt."
+    },
+    {
+      "name": "Manatee rims",
+      "kind": "boundaries",
+      "parts": [
+        "Manatee"
+      ],
+      "target": 0,
+      "tolerance": 0,
+      "units": "count",
+      "required": true,
+      "source": "I'd like one smooth, closed body with the flippers tucked in and the muzzle heavy and blunt."
+    },
+    {
+      "name": "nose",
+      "kind": "extent",
+      "parts": [
+        "Manatee"
+      ],
+      "axis": "y",
+      "stat": "min",
+      "target": 0,
+      "tolerance": 0.2,
+      "units": "cm",
+      "required": true,
+      "source": "Make it 60 long along Y from nose to tail, with the nose at Y = 0."
+    },
+    {
+      "name": "overall length",
+      "kind": "extent",
+      "parts": [
+        "Manatee"
+      ],
+      "axis": "y",
+      "stat": "span",
+      "target": 60,
+      "tolerance": 0.3,
+      "units": "cm",
+      "required": true,
+      "source": "Make it 60 long along Y from nose to tail, with the nose at Y = 0."
+    },
+    {
+      "name": "paddle width",
+      "kind": "extent",
+      "parts": [
+        "Manatee"
+      ],
+      "axis": "x",
+      "stat": "span",
+      "region": {
+        "y": [
+          45,
+          null
+        ]
+      },
+      "target": 14,
+      "tolerance": 0.3,
+      "units": "cm",
+      "required": true,
+      "source": "Start with the narrow paddle, 14 across X at its widest point behind the waist."
+    },
+    {
+      "name": "paddle min",
+      "kind": "extent",
+      "parts": [
+        "Manatee"
+      ],
+      "axis": "x",
+      "stat": "min",
+      "region": {
+        "y": [
+          45,
+          null
+        ]
+      },
+      "target": -7.0,
+      "tolerance": 0.3,
+      "units": "cm",
+      "required": true,
+      "source": "Center the paddle's full width on X = 0."
+    },
+    {
+      "name": "paddle max",
+      "kind": "extent",
+      "parts": [
+        "Manatee"
+      ],
+      "axis": "x",
+      "stat": "max",
+      "region": {
+        "y": [
+          45,
+          null
+        ]
+      },
+      "target": 7.0,
+      "tolerance": 0.3,
+      "units": "cm",
+      "required": true,
+      "source": "Center the paddle's full width on X = 0."
+    }
+  ],
+  "revision": {
+    "request": "Give this manatee the broad paddle. Keep the length, waist and everything forward of the waist just as they are.",
+    "replace": [
+      {
+        "name": "paddle width",
+        "kind": "extent",
+        "parts": [
+          "Manatee"
+        ],
+        "axis": "x",
+        "stat": "span",
+        "region": {
+          "y": [
+            45,
+            null
+          ]
+        },
+        "target": 20,
+        "tolerance": 0.3,
+        "units": "cm",
+        "required": true,
+        "source": "The broad version spreads to 20 across X behind the waist."
+      },
+      {
+        "name": "paddle min",
+        "kind": "extent",
+        "parts": [
+          "Manatee"
+        ],
+        "axis": "x",
+        "stat": "min",
+        "region": {
+          "y": [
+            45,
+            null
+          ]
+        },
+        "target": -10.0,
+        "tolerance": 0.3,
+        "units": "cm",
+        "required": true,
+        "source": "Center the paddle's full width on X = 0."
+      },
+      {
+        "name": "paddle max",
+        "kind": "extent",
+        "parts": [
+          "Manatee"
+        ],
+        "axis": "x",
+        "stat": "max",
+        "region": {
+          "y": [
+            45,
+            null
+          ]
+        },
+        "target": 10.0,
+        "tolerance": 0.3,
+        "units": "cm",
+        "required": true,
+        "source": "Center the paddle's full width on X = 0."
+      }
+    ],
+    "preserve": [
+      {
+        "name": "head flippers and trunk",
+        "kind": "surface_error",
+        "parts": [
+          "Manatee"
+        ],
+        "against": "initial",
+        "region": {
+          "y": [
+            null,
+            45
+          ]
+        },
+        "target": 0,
+        "tolerance": 0.1,
+        "units": "cm",
+        "required": true,
+        "source": "Both versions should be identical from the nose through Y = 45, including the flippers."
+      }
+    ]
+  },
+  "intentional": [
+    "The tucked flippers belong to the same continuous skin."
+  ]
+}

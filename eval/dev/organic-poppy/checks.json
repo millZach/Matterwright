@@ -1,0 +1,152 @@
+{
+  "initial": [
+    {
+      "name": "Petal shells",
+      "kind": "shells",
+      "parts": [
+        "Petal"
+      ],
+      "target": 1,
+      "tolerance": 0,
+      "units": "count",
+      "required": true,
+      "source": "Make Petal a single smooth, open surface with just one continuous free edge and no thickness."
+    },
+    {
+      "name": "Petal rims",
+      "kind": "boundaries",
+      "parts": [
+        "Petal"
+      ],
+      "target": 1,
+      "tolerance": 0,
+      "units": "count",
+      "required": true,
+      "source": "Make Petal a single smooth, open surface with just one continuous free edge and no thickness."
+    },
+    {
+      "name": "base",
+      "kind": "extent",
+      "parts": [
+        "Petal"
+      ],
+      "axis": "y",
+      "stat": "min",
+      "target": 0,
+      "tolerance": 0.3,
+      "units": "mm",
+      "required": true,
+      "source": "The petal runs from the narrow base at Y = 0 to the lip at Y = 48."
+    },
+    {
+      "name": "lip",
+      "kind": "extent",
+      "parts": [
+        "Petal"
+      ],
+      "axis": "y",
+      "stat": "max",
+      "target": 48,
+      "tolerance": 0.3,
+      "units": "mm",
+      "required": true,
+      "source": "The petal runs from the narrow base at Y = 0 to the lip at Y = 48."
+    },
+    {
+      "name": "right curl",
+      "kind": "extent",
+      "parts": [
+        "Petal"
+      ],
+      "axis": "z",
+      "stat": "max",
+      "region": {
+        "x": [
+          0,
+          null
+        ],
+        "y": [
+          24,
+          null
+        ]
+      },
+      "target": 9,
+      "tolerance": 0.4,
+      "units": "mm",
+      "required": true,
+      "source": "In the first, the highest point of that outer right quarter sits at Z = 9."
+    }
+  ],
+  "revision": {
+    "request": "Lift the outer right curl into the windblown shape. Keep the base and left half exactly as they are, and leave the edge open.",
+    "replace": [
+      {
+        "name": "right curl",
+        "kind": "extent",
+        "parts": [
+          "Petal"
+        ],
+        "axis": "z",
+        "stat": "max",
+        "region": {
+          "x": [
+            0,
+            null
+          ],
+          "y": [
+            24,
+            null
+          ]
+        },
+        "target": 16,
+        "tolerance": 0.4,
+        "units": "mm",
+        "required": true,
+        "source": "In the windblown study, the high point of that quarter reaches Z = 16."
+      }
+    ],
+    "preserve": [
+      {
+        "name": "basal half",
+        "kind": "surface_error",
+        "parts": [
+          "Petal"
+        ],
+        "against": "initial",
+        "region": {
+          "y": [
+            null,
+            24
+          ]
+        },
+        "target": 0,
+        "tolerance": 0.15,
+        "units": "mm",
+        "required": true,
+        "source": "I need two studies that differ only to the right of X = 0 and beyond Y = 24."
+      },
+      {
+        "name": "left side",
+        "kind": "surface_error",
+        "parts": [
+          "Petal"
+        ],
+        "against": "initial",
+        "region": {
+          "x": [
+            null,
+            0
+          ]
+        },
+        "target": 0,
+        "tolerance": 0.15,
+        "units": "mm",
+        "required": true,
+        "source": "I need two studies that differ only to the right of X = 0 and beyond Y = 24."
+      }
+    ]
+  },
+  "intentional": [
+    "The petal is a sheet with a free perimeter. Do not fill the opening, add a back or enforce bilateral symmetry."
+  ]
+}

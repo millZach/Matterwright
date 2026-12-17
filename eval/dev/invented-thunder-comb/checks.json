@@ -1,0 +1,164 @@
+{
+  "initial": [
+    {
+      "name": "Breaker shells",
+      "kind": "shells",
+      "parts": [
+        "Breaker"
+      ],
+      "target": 1,
+      "tolerance": 0,
+      "units": "count",
+      "required": true,
+      "source": "Deliver two distinct closed solids named Breaker and Hum in a GLB."
+    },
+    {
+      "name": "Breaker rims",
+      "kind": "boundaries",
+      "parts": [
+        "Breaker"
+      ],
+      "target": 0,
+      "tolerance": 0,
+      "units": "count",
+      "required": true,
+      "source": "Deliver two distinct closed solids named Breaker and Hum in a GLB."
+    },
+    {
+      "name": "Hum shells",
+      "kind": "shells",
+      "parts": [
+        "Hum"
+      ],
+      "target": 1,
+      "tolerance": 0,
+      "units": "count",
+      "required": true,
+      "source": "Deliver two distinct closed solids named Breaker and Hum in a GLB."
+    },
+    {
+      "name": "Hum rims",
+      "kind": "boundaries",
+      "parts": [
+        "Hum"
+      ],
+      "target": 0,
+      "tolerance": 0,
+      "units": "count",
+      "required": true,
+      "source": "Deliver two distinct closed solids named Breaker and Hum in a GLB."
+    },
+    {
+      "name": "windows",
+      "kind": "contours",
+      "parts": [
+        "Breaker"
+      ],
+      "plane": "y",
+      "at": 0,
+      "select": "inner",
+      "target": 6,
+      "tolerance": 0,
+      "units": "count",
+      "required": true,
+      "source": "Breaker is one piece with six separate front-to-back windows, all open through its middle plane at Y = 0."
+    },
+    {
+      "name": "air gap",
+      "kind": "clearance",
+      "parts": [
+        "Breaker",
+        "Hum"
+      ],
+      "min": 2,
+      "max": 4,
+      "units": "mm",
+      "required": true,
+      "source": "Leave air everywhere between the two solids, with the closest gap between 2 and 4 mm."
+    },
+    {
+      "name": "cord crossings",
+      "kind": "contours",
+      "parts": [
+        "Hum"
+      ],
+      "plane": "y",
+      "at": 0,
+      "select": "outer",
+      "target": 4,
+      "tolerance": 0,
+      "units": "count",
+      "required": true,
+      "source": "Start with the four-beat setting, threading four windows."
+    },
+    {
+      "name": "windows used once",
+      "kind": "occupied",
+      "parts": [
+        "Breaker",
+        "Hum"
+      ],
+      "plane": "y",
+      "at": 0,
+      "target": 4,
+      "tolerance": 0,
+      "units": "count",
+      "required": true,
+      "source": "Start with the four-beat setting, threading four windows."
+    }
+  ],
+  "revision": {
+    "request": "Retune it to six beats. Take the same continuous loop through all six windows and leave the breaker untouched.",
+    "replace": [
+      {
+        "name": "cord crossings",
+        "kind": "contours",
+        "parts": [
+          "Hum"
+        ],
+        "plane": "y",
+        "at": 0,
+        "select": "outer",
+        "target": 6,
+        "tolerance": 0,
+        "units": "count",
+        "required": true,
+        "source": "For six beats the cord visits all six."
+      },
+      {
+        "name": "windows used once",
+        "kind": "occupied",
+        "parts": [
+          "Breaker",
+          "Hum"
+        ],
+        "plane": "y",
+        "at": 0,
+        "target": 6,
+        "tolerance": 0,
+        "units": "count",
+        "required": true,
+        "source": "For six beats the cord visits all six."
+      }
+    ],
+    "preserve": [
+      {
+        "name": "same breaker",
+        "kind": "surface_error",
+        "parts": [
+          "Breaker"
+        ],
+        "against": "initial",
+        "target": 0,
+        "tolerance": 0.05,
+        "units": "mm",
+        "required": true,
+        "source": "Keep the breaker itself exactly the same for every tune."
+      }
+    ]
+  },
+  "intentional": [
+    "The cord passes through empty windows without touching their walls. It has no ends.",
+    "Two windows are deliberately empty in the four-beat setting."
+  ]
+}

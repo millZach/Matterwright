@@ -1,0 +1,167 @@
+{
+  "initial": [
+    {
+      "name": "Molar shells",
+      "kind": "shells",
+      "parts": [
+        "Molar"
+      ],
+      "target": 1,
+      "tolerance": 0,
+      "units": "count",
+      "required": true,
+      "source": "I need a simplified lower molar for a teaching model, one continuous closed tooth named Molar in a GLB."
+    },
+    {
+      "name": "Molar rims",
+      "kind": "boundaries",
+      "parts": [
+        "Molar"
+      ],
+      "target": 0,
+      "tolerance": 0,
+      "units": "count",
+      "required": true,
+      "source": "I need a simplified lower molar for a teaching model, one continuous closed tooth named Molar in a GLB."
+    },
+    {
+      "name": "root sections",
+      "kind": "contours",
+      "parts": [
+        "Molar"
+      ],
+      "plane": "z",
+      "at": -6,
+      "select": "outer",
+      "target": 2,
+      "tolerance": 0,
+      "units": "count",
+      "required": true,
+      "source": "Let two tapered roots fork below the neck so that a horizontal slice at Z = -6 shows two separate solid ovals."
+    },
+    {
+      "name": "right tip",
+      "kind": "extent",
+      "parts": [
+        "Molar"
+      ],
+      "axis": "z",
+      "stat": "min",
+      "region": {
+        "x": [
+          0,
+          null
+        ],
+        "z": [
+          null,
+          -6
+        ]
+      },
+      "target": -10,
+      "tolerance": 0.2,
+      "units": "mm",
+      "required": true,
+      "source": "The right tip ends at Z = -10."
+    },
+    {
+      "name": "left tip",
+      "kind": "extent",
+      "parts": [
+        "Molar"
+      ],
+      "axis": "z",
+      "stat": "min",
+      "region": {
+        "x": [
+          null,
+          0
+        ],
+        "z": [
+          null,
+          -6
+        ]
+      },
+      "target": -14,
+      "tolerance": 0.2,
+      "units": "mm",
+      "required": true,
+      "source": "For the long specimen take the left tip down to Z = -14."
+    }
+  ],
+  "revision": {
+    "request": "Show the worn specimen instead. Shorten just the left root below the fork and keep the new end rounded.",
+    "replace": [
+      {
+        "name": "left tip",
+        "kind": "extent",
+        "parts": [
+          "Molar"
+        ],
+        "axis": "z",
+        "stat": "min",
+        "region": {
+          "x": [
+            null,
+            0
+          ],
+          "z": [
+            null,
+            -6
+          ]
+        },
+        "target": -12,
+        "tolerance": 0.2,
+        "units": "mm",
+        "required": true,
+        "source": "For the worn specimen it ends at Z = -12, still softly rounded."
+      }
+    ],
+    "preserve": [
+      {
+        "name": "crown neck and fork",
+        "kind": "surface_error",
+        "parts": [
+          "Molar"
+        ],
+        "against": "initial",
+        "region": {
+          "z": [
+            -6,
+            null
+          ]
+        },
+        "target": 0,
+        "tolerance": 0.08,
+        "units": "mm",
+        "required": true,
+        "source": "Keep the whole tooth at and above the slice and the entire right root identical in both specimens."
+      },
+      {
+        "name": "right root",
+        "kind": "surface_error",
+        "parts": [
+          "Molar"
+        ],
+        "against": "initial",
+        "region": {
+          "x": [
+            0,
+            null
+          ],
+          "z": [
+            null,
+            -6
+          ]
+        },
+        "target": 0,
+        "tolerance": 0.08,
+        "units": "mm",
+        "required": true,
+        "source": "Keep the whole tooth at and above the slice and the entire right root identical in both specimens."
+      }
+    ]
+  },
+  "intentional": [
+    "The left root reaches lower than the right in both specimens. The gap between roots below the fork is intentional."
+  ]
+}
