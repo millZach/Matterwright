@@ -77,8 +77,8 @@ class Revision:
             return request(self._engine, "review", stop=True, before=revision_id(before), address=address)
         return self._send("review", before=revision_id(before), address=address)
 
-    def pins(self, wait: float | None = None) -> Record:
-        return self._send("pins", wait=wait)
+    def pins(self, wait_seconds: float | None = None) -> Record:
+        return self._send("pins", wait_seconds=wait_seconds)
 
     def describe(self, parts: list[str] | None = None, pair_budget: int | None = None) -> Record:
         return self._send("describe", parts=parts, pair_budget=pair_budget)

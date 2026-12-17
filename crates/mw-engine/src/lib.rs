@@ -18,6 +18,8 @@ use std::{
 };
 
 type Outcome = Result<Json, Failure>;
+/// Evaluated parts by name, in name order.
+type Meshes = Vec<(String, Arc<Mesh>)>;
 
 pub fn registry() -> Result<Registry<Mesh>, String> {
     let mut registry = Registry::default();
@@ -138,7 +140,10 @@ impl Engine {
                 address,
                 stop,
             } => self.review(revision.as_deref(), before.as_deref(), address, stop),
-            Action::Pins { revision, wait } => self.pins(&revision, wait.unwrap_or_default()),
+            Action::Pins {
+                revision,
+                wait_seconds,
+            } => self.pins(&revision, wait_seconds.unwrap_or_default()),
             Action::Compare {
                 revision,
                 before,
@@ -231,7 +236,7 @@ impl Engine {
         Ok((id, self.session.reopen(id)?))
     }
 
-    fn meshes(&mut self, scene: &Scene) -> mw_core::Result<Vec<(String, Arc<Mesh>)>> {
+    fn meshes(&mut self, scene: &Scene) -> mw_core::Result<Meshes> {
         scene
             .outputs()
             .keys()

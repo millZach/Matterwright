@@ -131,7 +131,7 @@ fn review_is_scoped_durable_and_checked_from_meshes() {
             thread::sleep(Duration::from_millis(500));
             post_pin(link, 0.5);
         });
-        exchange(json!({"request":"pins","revision":id,"wait":6}))
+        exchange(json!({"request":"pins","revision":id,"wait_seconds":6}))
     });
     assert!(start.elapsed() < Duration::from_secs(5));
     assert_eq!(pins["pins"][0]["distance"], 0.);
@@ -150,12 +150,14 @@ fn review_is_scoped_durable_and_checked_from_meshes() {
     let plain = send(json!({"request":"run","script":"a=box\npart body=a","stats":true}));
     assert_eq!(plain["revision"], *id);
     assert_eq!(plain["stats"]["operations"][0]["source"], "measurements");
+    let mut edits = Vec::new();
     for (script, missing) in [
         ("a=box | translate offset=[0,0,-1]\npart body=a", false),
         ("a=grid\npart fin=a", true),
     ] {
         let edit = send(json!({"request":"run","script":script,"parent":id}));
         let new = &edit["revision"];
+        edits.push(new.clone());
         let both = send(json!({"request":"review","revision":new,"before":id}));
         let url = both["url"].as_str().unwrap();
         assert!(http(url, "before", None, 200).starts_with(b"glTF"));
@@ -191,9 +193,55 @@ fn review_is_scoped_durable_and_checked_from_meshes() {
     http(url, "remove", Some(br#"{"pin":2}"#), 200);
     assert!(!root.0.join(second["picture"].as_str().unwrap()).exists());
     let start = Instant::now();
-    let after = send(json!({"request":"pins","revision":id,"wait":0.08}));
+    let after = send(json!({"request":"pins","revision":id,"wait_seconds":0.08}));
     assert!(start.elapsed() >= Duration::from_millis(80));
     assert_eq!(after["pins"], pins["pins"]);
+    // Removing an answered pin removes its answers on every later revision.
+    http(url, "remove", Some(br#"{"pin":1}"#), 200);
+    assert_eq!(
+        send(json!({"request":"pins","revision":id}))["pins"],
+        json!([])
+    );
+    for new in edits {
+        let reply = send(json!({"request":"pins","revision":new}));
+        assert_eq!(reply["answers"], json!([]));
+    }
     assert!(mw_view::stop(&root.0).unwrap());
     assert!(!mw_view::stop(&root.0).unwrap());
+}
+
+#[test]
+fn a_scene_with_an_unfamiliar_unit_label_can_be_reviewed() {
+    let root =
+        Project(std::env::temp_dir().join(format!("mw review units {}", std::process::id())));
+    let mut engine = Engine::open(
+        &root.0,
+        Options {
+            helper: Some(MW.into()),
+        },
+    )
+    .unwrap();
+    let mut send = |data: Value| {
+        let result = engine.handle(serde_json::from_value(data).unwrap());
+        assert!(result.ok, "{result:?}");
+        serde_json::from_str::<Value>(result.result.unwrap().get()).unwrap()
+    };
+    let script = "units furlong\na=box size=[2,3,4]\npart body=a";
+    let base = send(json!({"request":"run","script":script}));
+    let id = &base["revision"];
+    let review = send(json!({"request":"review","revision":id}));
+    assert_eq!(review["units"], "furlong");
+    let link = review["url"].as_str().unwrap();
+    let scene: Value = serde_json::from_slice(&http(link, "scene", None, 200)).unwrap();
+    assert_eq!(scene["after"]["parts"][0]["size"], json!([2., 3., 4.]));
+    // The file carries scene units one to one, and says so for the page to undo.
+    let model = http(link, "model", None, 200);
+    let length = u32::from_le_bytes(model[12..16].try_into().unwrap()) as usize;
+    let document: Value = serde_json::from_slice(&model[20..20 + length]).unwrap();
+    assert_eq!(document["asset"]["extras"]["meters_per_unit"], 1.);
+    post_pin(link, 2.);
+    let pins = send(json!({"request":"pins","revision":id}));
+    assert_eq!(pins["units"], "furlong");
+    assert_eq!(pins["pins"][0]["distance"], 0.);
+    assert_eq!(pins["pins"][0]["nearest"], json!([0., 0., 2.]));
 }

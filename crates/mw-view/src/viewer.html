@@ -142,8 +142,14 @@ const dot = (a,b) => a[0]*b[0]+a[1]*b[1]+a[2]*b[2];
 const cross = ([x,y,z],[u,v,w]) => [y*w-z*v,z*u-x*w,x*v-y*u];
 const norm = a => Math.hypot(...a);
 const unit = a => times(a,1/norm(a));
+// The one frame conversion. The engine is +Z up in scene units. The GLB is +Y up in
+// meters, relative to each node's origin. fromGlb and toGlb undo and redo the
+// exporter's axis swap and metersPerUnit is its scale. The vertex shader's fromGlb
+// is the same swap for the picture.
 const fromGlb = ([x,y,z]) => [x,-z,y];
 const toGlb = ([x,y,z]) => [x,z,-y];
+// Numbers per vertex in the GLB: a position, then a normal.
+const STRIDE = 6;
 const clamp = (n,a,b) => Math.max(a,Math.min(n,b));
 
 // Only the interleaved, flat-normal GLB layout written by mw-io.
@@ -153,22 +159,25 @@ function readModel(bytes, revision) {
   if (header.getUint32(0,true)!==0x46546c67 || header.getUint32(4,true)!==2 ||
       header.getUint32(8,true)!==bytes.byteLength) throw Error("Invalid GLB header.");
   const doc = JSON.parse(new TextDecoder().decode(new Uint8Array(bytes,20,size)));
-  const bin = 28+size, scale = doc.asset.extras.meters_per_unit;
-  if (doc.asset.extras.revision!==revision || !(scale>0)) throw Error("Wrong revision or scale.");
+  const bin = 28+size, metersPerUnit = doc.asset.extras.meters_per_unit;
+  if (doc.asset.extras.revision!==revision || !(metersPerUnit>0)) throw Error("Wrong revision or scale.");
   return doc.nodes.map(node => {
     const first = doc.meshes[node.mesh].primitives[0];
     const view = id => doc.bufferViews[doc.accessors[id].bufferView];
     const pos = view(first.attributes.POSITION), idx = view(first.indices);
-    if (pos.byteStride!==24 || doc.accessors[first.indices].componentType!==5125)
+    if (pos.byteStride!==STRIDE*4 || doc.accessors[first.indices].componentType!==5125)
       throw Error("Unexpected GLB vertex or index format.");
     return {
-      name:node.name, scale, origin:times(fromGlb(node.translation),1/scale),
+      name:node.name, metersPerUnit, origin:times(fromGlb(node.translation),1/metersPerUnit),
       vertices:new Float32Array(bytes,bin+pos.byteOffset,pos.byteLength/4),
       indices:new Uint32Array(bytes,bin+idx.byteOffset,idx.byteLength/4)
     };
   });
 }
 
+// Ray against one triangle (Moller-Trumbore). v holds STRIDE numbers per vertex and
+// i, j and k are where the triangle's corners start in it. o is the ray's start and
+// d its direction. Returns the distance along d, or Infinity for a miss.
 // Keep ray arithmetic in local meters. No back-face rejection.
 function intersect(v,i,j,k,o,d) {
   const x=v[i], y=v[i+1], z=v[i+2];
@@ -190,16 +199,16 @@ function intersect(v,i,j,k,o,d) {
 function cast(parts,eye,direction) {
   const d=toGlb(direction);
   let hit=null, best=Infinity;
-  for (const {name,scale,origin,vertices:v,indices:ix} of parts) {
-    const o=toGlb(times(minus(eye,origin),scale));
-    let index=-1, nearest=best*scale;
+  for (const {name,metersPerUnit,origin,vertices:v,indices:ix} of parts) {
+    const o=toGlb(times(minus(eye,origin),metersPerUnit));
+    let index=-1, nearest=best*metersPerUnit;
     for (let n=0;n<ix.length;n+=3) {
-      const i=ix[n]*6;
-      const t=intersect(v,i,ix[n+1]*6,ix[n+2]*6,o,d);
+      const i=ix[n]*STRIDE;
+      const t=intersect(v,i,ix[n+1]*STRIDE,ix[n+2]*STRIDE,o,d);
       if (t<nearest) {nearest=t; index=i}
     }
     if (index>=0) {
-      best=nearest/scale;
+      best=nearest/metersPerUnit;
       hit={part:name, point:plus(eye,times(direction,best)),
            normal:unit(fromGlb(v.subarray(index+3,index+6)))};
     }
@@ -235,7 +244,8 @@ const canvas=$("view"), panel=$("panel"), form=$("editor");
 const phone=matchMedia("(max-width:850px)");
 const fov=35, tangent=Math.tan(Math.PI*fov/360);
 let scene, records, current, renderer, center, radius, draft;
-let yaw, pitch, distance, panX, panY, autoFit, frame, pending=false;
+// shown is the camera of the last picture. Picks and markers must use it.
+let yaw, pitch, distance, panX, panY, autoFit, shown, pending=false;
 
 function webgl() {
   const gl=canvas.getContext("webgl2",{antialias:true});
@@ -253,14 +263,17 @@ function webgl() {
     layout(location=0) in vec3 position;
     layout(location=1) in vec3 normal;
     uniform vec3 right,up,back,offset;
-    uniform float scale;
+    uniform float toView;
     uniform vec4 projection;
     out vec3 n;
     vec3 camera(vec3 v) {return vec3(dot(v,right),dot(v,up),dot(v,back));}
+    vec3 fromGlb(vec3 v) {return vec3(v.x,-v.z,v.y);}
     void main() {
-      vec3 p=camera(offset+vec3(position.x,-position.z,position.y)*scale);
+      // View space has the eye at its origin and the sphere around the models at radius 1,
+      // so 32-bit depth stays precise at any model size.
+      vec3 p=camera(offset+fromGlb(position)*toView);
       gl_Position=vec4(p.xy*projection.xy,-p.z*projection.z+projection.w,-p.z);
-      n=camera(vec3(normal.x,-normal.z,normal.y));
+      n=camera(fromGlb(normal));
     }`);
   shader(gl.FRAGMENT_SHADER,`
     precision highp float;
@@ -288,13 +301,14 @@ function webgl() {
     }
     for (let i=0;i<2;i++) {
       gl.enableVertexAttribArray(i);
-      gl.vertexAttribPointer(i,3,gl.FLOAT,false,24,12*i);
+      gl.vertexAttribPointer(i,3,gl.FLOAT,false,STRIDE*4,12*i);
     }
   }
   const palette=[[.68,.76,.86],[.58,.71,.81],[.8,.81,.85],[.63,.77,.76]];
   return (model,camera) => {
     gl.viewport(0,0,canvas.width,canvas.height);
     gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
+    // Depth just encloses that sphere, in the same view units.
     const near=distance/radius-1.01, far=distance/radius+1.01;
     gl.uniform4f(loc("projection"),canvas.height/canvas.width/tangent,1/tangent,
       (far+near)/(far-near),-2*far*near/(far-near));
@@ -304,7 +318,7 @@ function webgl() {
       gl.bindVertexArray(p.vao);
       gl.uniform3fv(loc("base"),palette[i%palette.length]);
       gl.uniform3fv(loc("offset"),times(minus(p.origin,camera.eye),1/radius));
-      gl.uniform1f(loc("scale"),1/(p.scale*radius));
+      gl.uniform1f(loc("toView"),1/(p.metersPerUnit*radius));
       gl.drawElements(gl.TRIANGLES,p.indices.length,gl.UNSIGNED_INT,0);
     });
   };
@@ -321,6 +335,7 @@ function camera() {
 // Pan only parallel to the image plane. Keep the eye outside the sphere
 // enclosing both revisions at every orbit angle, even after a pan.
 function reset() {
+  // Only the axes of this first camera are used. The distance follows from the fit.
   yaw=.58; pitch=.48; panX=panY=0; distance=radius*4;
   const c=camera(), aspect=canvas.clientWidth/canvas.clientHeight;
   let fit=radius*1.12;
@@ -328,6 +343,7 @@ function reset() {
     if (!model) continue;
     for (const {bounds} of model.parts) {
       for (let i=0;i<8;i++) {
+        // Corner i of the bounds: bit j of i takes the maximum on axis j.
         const p=minus(bounds.min.map((v,j)=>i&(1<<j)?bounds.max[j]:v),center);
         const extent=Math.max(Math.abs(dot(p,c.right))/aspect,Math.abs(dot(p,c.up)));
         fit=Math.max(fit,dot(p,c.back)+extent/(.76*tangent));
@@ -339,19 +355,24 @@ function reset() {
 }
 
 function project(point) {
-  const p=minus(point,frame.eye), depth=-dot(p,frame.back);
+  const p=minus(point,shown.eye), depth=-dot(p,shown.back);
   if (depth<=0) return null;
-  const scale=canvas.clientHeight/(2*tangent*depth);
-  return [canvas.clientWidth/2+dot(p,frame.right)*scale,canvas.clientHeight/2-dot(p,frame.up)*scale];
+  const pixelsPerUnit=canvas.clientHeight/(2*tangent*depth);
+  return [canvas.clientWidth/2+dot(p,shown.right)*pixelsPerUnit,canvas.clientHeight/2-dot(p,shown.up)*pixelsPerUnit];
+}
+
+// The canvas in device pixels, at most two per CSS pixel, and that ratio.
+function pixelSize() {
+  const ratio=Math.min(2,devicePixelRatio);
+  return [Math.round(canvas.clientWidth*ratio),Math.round(canvas.clientHeight*ratio),ratio];
 }
 
 function draw() {
   if (!current || !canvas.clientWidth || !canvas.clientHeight) return;
-  const ratio=Math.min(2,devicePixelRatio);
-  const w=Math.round(canvas.clientWidth*ratio), h=Math.round(canvas.clientHeight*ratio);
+  const [w,h,ratio]=pixelSize();
   if (w!==canvas.width || h!==canvas.height) {canvas.width=w;canvas.height=h}
-  frame=camera();
-  renderer(current.model,frame);
+  shown=camera();
+  renderer(current.meshes,shown);
   $("markers").replaceChildren();
   for (const pin of [...records.pins,draft]) {
     if (!pin || (current===scene.before && pin.revision!==current.revision)) continue;
@@ -380,8 +401,8 @@ function redraw() {
 function pick(x,y) {
   const box=canvas.getBoundingClientRect(), k=2*tangent/box.height;
   const a=(x-box.left-box.width/2)*k, b=(box.top+box.height/2-y)*k;
-  const direction=unit(minus(plus(times(frame.right,a),times(frame.up,b)),frame.back));
-  return cast(current.model,frame.eye,direction);
+  const direction=unit(minus(plus(times(shown.right,a),times(shown.up,b)),shown.back));
+  return cast(current.meshes,shown.eye,direction);
 }
 
 function snapshot(point) {
@@ -422,6 +443,7 @@ function move(dx,dy) {
 function gestures() {
   const pointers=new Map();
   let tap=false, start, pan, hover;
+  // Distance between the first two fingers.
   const span=()=>norm(minus(...[...pointers.values()].slice(0,2)));
   canvas.oncontextmenu=e=>e.preventDefault();
   canvas.onwheel=e=>{
@@ -475,9 +497,12 @@ function showPanel(open) {
   $("toggle").setAttribute("aria-expanded",open);
 }
 
+// Return to the view a note was made from. The orbit keeps its target on the plane
+// through the center that faces the eye. Slide the saved target onto that plane along
+// the view direction and lengthen the distance by the same amount.
 function recall(pin) {
   const {eye,target}=pin.camera, back=unit(minus(eye,target));
-  yaw=Math.atan2(back[0],-back[1]);pitch=Math.asin(back[2]);
+  yaw=Math.atan2(back[0],-back[1]);pitch=clamp(Math.asin(clamp(back[2],-1,1)),-1.55,1.55);
   distance=Math.max(radius*1.06,norm(minus(eye,target)));
   const axes=camera(), offset=minus(target,center);
   panX=dot(offset,axes.right);panY=dot(offset,axes.up);
@@ -574,7 +599,7 @@ function validate() {
   $("submit").disabled=saving || !value.trim();
 }
 function edit(hit) {
-  const {eye,target,up}=frame;
+  const {eye,target,up}=shown;
   const camera={eye,target,up,vertical_fov_degrees:fov,size:[canvas.width,canvas.height]};
   draft={...hit,camera,picture:snapshot(hit.point)};
   $("part").textContent=label(hit);
@@ -622,7 +647,7 @@ async function openReview() {
       }
     }
     const path=model===scene.after?"model":"before";
-    model.model=readModel(await (await request(path)).arrayBuffer(),model.revision);
+    model.meshes=readModel(await (await request(path)).arrayBuffer(),model.revision);
   }
   center=times(plus(lo,hi),.5); radius=norm(minus(hi,lo))*.5;
   if (!radius) throw Error("This revision has no surface to review.");
@@ -642,9 +667,9 @@ async function openReview() {
   };
   document.onkeydown=e=>{if(e.key==="Escape" && draft && !saving) cancel()};
   new ResizeObserver(()=>{
-    const ratio=Math.min(2,devicePixelRatio);
+    const [w,h]=pixelSize();
     if (!canvas.clientHeight || !canvas.clientWidth) return;
-    if (canvas.width!==Math.round(canvas.clientWidth*ratio) || canvas.height!==Math.round(canvas.clientHeight*ratio)) {
+    if (canvas.width!==w || canvas.height!==h) {
       if (autoFit && !draft) reset(); else draw();
     }
   }).observe(canvas);

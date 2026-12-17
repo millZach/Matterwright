@@ -19,12 +19,15 @@ These are design choices. See [the engine](../mw-engine/README.md) and
 [decision 0026](../../docs/adr/0026-review-viewer.md).
 
 - Write a verified, flat-shaded GLB to `model_path(root, id)`. Call `describe` to publish
-  the units, bounds and size for each part. Review accepts the exporter's built-in unit labels.
+  the units, bounds and size for each part. The file states its scale and the page undoes it.
+  A unit label that GLB export does not know is carried one to one.
 - `start` launches or reuses a server and returns a URL and process ID. `serve` runs
   inside that child. The default is loopback on a free port. To change the binding,
   `stop` first, then pass `--address <ip:port>`. With a wildcard IP the URL uses loopback.
   Protect remote traffic separately. Anyone with a link can read its models and change
   its notes. Each link has a random 192-bit token. Stop or 30 idle minutes expire all links.
+  A server that is stopping finishes its open requests first. `start` waits up to ten
+  seconds for that before it launches the next one.
 - `records` reads the project snapshot and includes source pins for checking answers.
   Positive waits poll every 50 ms until the selected records change or time expires.
   The request returns the full current lists in save order, including on timeout.
@@ -46,7 +49,9 @@ These are design choices. See [the engine](../mw-engine/README.md) and
   PNG bytes. Limits are 4,000 characters and 2 MiB per picture. The server checks PNG
   framing without decoding pixels. POST `remove` takes a JSON `pin` number and POST
   `answer` takes `pin` and `answer`. The HTTP subset uses Content-Length and closes
-  after one request. It serves up to eight connections concurrently.
+  after one request. It answers eight connections at a time and leaves further ones
+  waiting in the listen queue. A client has eight seconds to send its request, and
+  four seconds for any single pause. A slower one gets status 408.
 - Run `node crates/mw-view/selftest.cjs` for the page arithmetic. For real clicks and
   screenshots use the optional [Edge driver](../../tools/review_drive.py).
 

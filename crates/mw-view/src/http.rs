@@ -1,12 +1,13 @@
-use crate::{PICTURE_LIMIT, Pair, Records, Verdict, bad, description, model_path, server};
+use crate::{
+    PICTURE_LIMIT, Pair, Records, Verdict, bad, description, model_path, picture,
+    server::{self, Shared},
+};
 use serde::Deserialize;
 use serde_json::json;
 use std::{
     fs::File,
     io::{self, BufRead, BufReader, Read, Write},
     net::TcpStream,
-    path::Path,
-    sync::Mutex,
     time::{Duration, Instant},
 };
 
@@ -49,20 +50,45 @@ impl Reply {
     }
 }
 
-pub(crate) fn handle(socket: TcpStream, root: &Path, writes: &Mutex<()>, active: &Mutex<Instant>) {
-    let timeout = Some(Duration::from_secs(4));
+/// One silent pause may last this long, in either direction.
+const PAUSE: Duration = Duration::from_secs(4);
+
+/// The socket's own timeout restarts with every read, so a client that sends
+/// a byte now and then could hold a worker for hours. Stop at a fixed time.
+struct Until<'a> {
+    socket: &'a TcpStream,
+    end: Instant,
+}
+
+impl Read for Until<'_> {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        let left = self.end.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Err(io::ErrorKind::TimedOut.into());
+        }
+        self.socket.set_read_timeout(Some(left.min(PAUSE)))?;
+        let mut socket = self.socket;
+        socket.read(buffer)
+    }
+}
+
+pub(crate) fn handle(socket: TcpStream, shared: &Shared) {
     if socket
         .set_nonblocking(false)
-        .and_then(|_| socket.set_read_timeout(timeout))
-        .and_then(|_| socket.set_write_timeout(timeout))
+        .and_then(|_| socket.set_write_timeout(Some(PAUSE)))
         .is_err()
     {
         return;
     }
-    let reply = request(&socket, root, writes, active).unwrap_or_else(|err| match err.kind() {
+    let reply = request(&socket, shared).unwrap_or_else(|err| match err.kind() {
         io::ErrorKind::InvalidInput | io::ErrorKind::InvalidData | io::ErrorKind::UnexpectedEof => {
             Reply::Error("400 Bad Request", err.to_string())
         }
+        // A socket timeout is WouldBlock on Unix and TimedOut on Windows.
+        io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock => Reply::Error(
+            "408 Request Timeout",
+            "The request took too long to arrive.".into(),
+        ),
         _ => Reply::Error(
             "500 Internal Server Error",
             "Could not read or save the review. Check the project folder and try again.".into(),
@@ -71,13 +97,18 @@ pub(crate) fn handle(socket: TcpStream, root: &Path, writes: &Mutex<()>, active:
     let _ = reply.send(socket);
 }
 
-fn request(
-    socket: &TcpStream,
-    root: &Path,
-    writes: &Mutex<()>,
-    active: &Mutex<Instant>,
-) -> io::Result<Reply> {
-    let mut reader = BufReader::new(socket);
+fn request(socket: &TcpStream, shared: &Shared) -> io::Result<Reply> {
+    let Shared {
+        root,
+        writes,
+        active,
+        request_time,
+    } = shared;
+    let root = root.as_path();
+    let mut reader = BufReader::new(Until {
+        socket,
+        end: Instant::now() + *request_time,
+    });
     let mut headers = String::new();
     while !headers.ends_with("\r\n\r\n") {
         if headers.len() >= 16384
@@ -158,7 +189,7 @@ fn request(
             Records::read(root)?.find(pair, number)?;
             Ok(Reply::File(
                 "image/png",
-                File::open(root.join(format!("review/{number}.png")))?,
+                File::open(root.join(picture(number)))?,
             ))
         }
         (Some("POST"), "pin" | "remove" | "answer") => {

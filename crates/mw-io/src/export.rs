@@ -29,18 +29,26 @@ pub struct Export {
     pub report: ExportReport,
 }
 
+/// Meters in one unit of a label that GLB export knows.
+pub fn meters_per_unit(label: &str) -> Option<f64> {
+    Some(match label {
+        "m" => 1.,
+        "mm" => 0.001,
+        "cm" => 0.01,
+        "km" => 1000.,
+        "in" => 0.0254,
+        "ft" => 0.3048,
+        _ => return None,
+    })
+}
+
 impl ExportOptions {
     pub(crate) fn scale(self, settings: &Settings) -> Result<f64> {
-        let scale = match (self.meters_per_unit, settings.units.as_str()) {
-            (Some(scale), _) => scale,
-            (_, "m") => 1.,
-            (_, "mm") => 0.001,
-            (_, "cm") => 0.01,
-            (_, "km") => 1000.,
-            (_, "in") => 0.0254,
-            (_, "ft") => 0.3048,
-            (_, label) => return Err(format!("unknown units '{label}', supply meters_per_unit")),
-        };
+        let label = &settings.units;
+        let scale = self
+            .meters_per_unit
+            .or_else(|| meters_per_unit(label))
+            .ok_or_else(|| format!("unknown units '{label}', supply meters_per_unit"))?;
         if !scale.is_finite() || scale <= 0. {
             return Err("meters_per_unit must be finite and positive".into());
         }

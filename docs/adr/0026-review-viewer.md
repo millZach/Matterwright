@@ -23,7 +23,7 @@ original mesh or the distance to that part in the new revision.
 | --- | --- |
 | Bundle a general viewer | It would add code and licenses for formats and features this page never uses. |
 | Load meshes in the waiting process | The review could keep a large model and its surface index resident between edits. |
-| Store comments in browser storage | Another device and the agent could not reliably recover them. |
+| Store notes in browser storage | Another device and the agent could not reliably recover them. |
 | Snap old pins to the new surface | This would hide the gap a person wants to check. |
 
 ## Consequences

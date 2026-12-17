@@ -1,4 +1,4 @@
-use crate::{Engine, Failure, Outcome, files};
+use crate::{Engine, Failure, Outcome};
 use mw_core::{Id, Scene};
 use mw_inspect::RayScene;
 use mw_view::{Description, Pair};
@@ -55,48 +55,37 @@ impl Engine {
     }
 
     fn review_model(&mut self, id: Id, scene: &Scene) -> Result<(), Failure> {
-        let meshes = self.meshes(scene)?;
-        let nodes = scene.parts();
-        let parts: Vec<_> = meshes
-            .iter()
-            .map(|(name, mesh)| mw_io::Part {
-                name,
-                node: nodes[name],
-                mesh,
-            })
-            .collect();
-        let options = mw_io::ExportOptions::default();
-        let export = mw_io::export_glb(&parts, scene.settings(), id, options)?;
-        let root = self.session.store().root();
-        files::save_glb(
-            &mw_view::model_path(root, id),
-            export,
-            &parts,
-            scene.settings(),
-            options,
-        )?;
+        let root = self.session.store().root().to_owned();
+        let units = &scene.settings().units;
+        // The page undoes whatever scale the file states, so a label that GLB
+        // export does not know is carried one to one.
+        let options = mw_io::ExportOptions {
+            meters_per_unit: Some(mw_io::meters_per_unit(units).unwrap_or(1.)),
+            ..Default::default()
+        };
+        let (_, meshes) = self.write_glb(id, scene, &mw_view::model_path(&root, id), options)?;
         let model = Description {
             revision: id,
-            units: scene.settings().units.clone(),
-            parts: parts
+            units: units.clone(),
+            parts: meshes
                 .iter()
-                .map(|part| {
-                    let mw_geom::Bounds { min, max } = part.mesh.bounds();
+                .map(|(name, mesh)| {
+                    let mw_geom::Bounds { min, max } = mesh.bounds();
                     mw_view::Part {
-                        name: part.name.to_owned(),
+                        name: name.clone(),
                         bounds: mw_view::Bounds { min, max },
                         size: std::array::from_fn(|i| max[i] - min[i]),
                     }
                 })
                 .collect(),
         };
-        mw_view::describe(root, &model).map_err(|e| e.to_string())?;
+        mw_view::describe(&root, &model).map_err(|e| e.to_string())?;
         Ok(())
     }
 
-    pub(crate) fn pins(&mut self, revision: &str, wait: f64) -> Outcome {
-        let wait = Duration::try_from_secs_f64(wait)
-            .map_err(|_| "wait must be finite nonnegative seconds".to_owned())?;
+    pub(crate) fn pins(&mut self, revision: &str, wait_seconds: f64) -> Outcome {
+        let wait = Duration::try_from_secs_f64(wait_seconds)
+            .map_err(|_| "wait_seconds must be finite and nonnegative".to_owned())?;
         let (revision, scene) = self.scene(revision)?;
         let records = mw_view::records(self.session.store().root(), revision, wait)
             .map_err(|e| e.to_string())?;

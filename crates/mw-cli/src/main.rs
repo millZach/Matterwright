@@ -71,7 +71,7 @@ fn command(args: Vec<OsString>) -> Result<()> {
             ("run", Some("--parent")) => parent = Some(word(args.next())?),
             ("review", Some("--stop")) => fields["stop"] = true.into(),
             ("review", Some("--address")) => fields["address"] = word(args.next())?.into(),
-            ("pins", Some("--wait")) => fields["wait"] = number(args.next())?,
+            ("pins", Some("--wait")) => fields["wait_seconds"] = number(args.next())?,
             ("check" | "sheet" | "compare" | "review", Some("--before")) => {
                 fields["before"] = word(args.next())?.into()
             }

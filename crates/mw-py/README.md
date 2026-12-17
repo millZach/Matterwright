@@ -54,8 +54,8 @@ print(first.id, first.parts["body"]["measurements"])
   Write sheets and GLBs outside the project and avoid recorded inputs.
   Open an import with `mw.revision(result["revision"], project=...)` and call `describe()` for measurements.
 - `rev.review(before=None, address=None)["url"]` opens a private review link.
-  `rev.pins(wait=None)` reads checked notes and answers, optionally waiting for changes
-  for up to `wait` seconds. Both use the configured helper or `mw` on PATH.
+  `rev.pins(wait_seconds=None)` reads checked notes and answers, optionally waiting that
+  long for a change. Both use the configured helper or `mw` on PATH.
   `rev.review(stop=True)` ends the project's review server and expires its links.
 - `mw.Error` carries `message`, `details` and each available detail as an attribute.
   Calls check argument names and types. The engine checks value limits at `run()`.
@@ -63,7 +63,7 @@ print(first.id, first.parts["body"]["measurements"])
 
 ## Measurements
 
-This project counted 10,509 characters in the Python guide and 10,806 in `mw reference`,
+This project counted 10,939 characters in the Python guide and 11,320 in `mw reference`,
 including final newlines. It measured release builds with engine `70d6764` on one Windows
 laptop with CPython 3.14.9. In five fresh processes, `import matterwright` took a median
 53.37 ms (47.15–60.91 ms), excluding interpreter startup. Median peak working set was 15.41 MiB.

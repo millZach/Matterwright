@@ -1,15 +1,38 @@
-use crate::{Pair, bad, http, publish};
+use crate::{ENDPOINT, FOLDER, Pair, bad, http, publish};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,
     fs::{self, File},
     io,
     net::{SocketAddr, TcpListener},
-    path::Path,
+    path::{Path, PathBuf},
     sync::{Arc, Mutex},
     thread,
     time::{Duration, Instant},
 };
+
+/// Held for a server's whole life. A crashed server releases it.
+const LIFETIME: &str = "running";
+/// Held while a server is started or stopped.
+const LAUNCH: &str = "launch";
+const STARTUP_ERROR: &str = "review/startup-error";
+const IDLE_TIME: Duration = Duration::from_secs(1800);
+/// One client may take this long to send a request.
+const REQUEST_TIME: Duration = Duration::from_secs(8);
+/// A stopping server finishes its open requests within this time.
+const STOP_TIME: Duration = Duration::from_secs(10);
+/// Requests answered at once. Further connections wait in the listen queue.
+const WORKERS: usize = 8;
+
+/// What the requests of one server share.
+pub(crate) struct Shared {
+    pub root: PathBuf,
+    /// Held while the records change.
+    pub writes: Mutex<()>,
+    /// When the last request with a valid link arrived.
+    pub active: Mutex<Instant>,
+    pub request_time: Duration,
+}
 
 #[derive(Serialize, Deserialize)]
 pub(crate) struct Server {
@@ -24,21 +47,27 @@ fn lock(root: &Path, name: &str) -> io::Result<File> {
         .write(true)
         .create(true)
         .truncate(false)
-        .open(root.join("review").join(name))
+        .open(root.join(FOLDER).join(name))
 }
 
 pub(crate) fn state(root: &Path) -> io::Result<Server> {
-    Ok(serde_json::from_slice(&fs::read(
-        root.join("review/server.json"),
-    )?)?)
+    Ok(serde_json::from_slice(&fs::read(root.join(ENDPOINT))?)?)
 }
 
 fn running(root: &Path) -> io::Result<bool> {
-    match lock(root, "running")?.try_lock() {
+    match lock(root, LIFETIME)?.try_lock() {
         Ok(()) => Ok(false),
         Err(fs::TryLockError::WouldBlock) => Ok(true),
         Err(fs::TryLockError::Error(e)) => Err(e),
     }
+}
+
+/// Quote one argument of a Windows command line. A backslash before the
+/// closing quote would escape it, so double the backslashes that end the text.
+#[cfg(any(windows, test))]
+pub(crate) fn quoted(argument: &str) -> String {
+    let trailing = argument.len() - argument.trim_end_matches('\\').len();
+    format!("\"{argument}{}\"", "\\".repeat(trailing))
 }
 
 // Command::spawn on Windows inherits even the caller's redirected, unused
@@ -51,7 +80,7 @@ fn launch(root: &Path, executable: &Path, address: SocketAddr) -> io::Result<()>
     let root = root
         .to_str()
         .ok_or_else(|| bad("expected UTF-8 project path"))?;
-    let line = format!(r#""{app}" review-server "{root}" {address}"#);
+    let line = format!("{} review-server {} {address}", quoted(app), quoted(root));
     let _child = winsafe::CreateProcess(
         Some(app),
         Some(&line),
@@ -90,11 +119,21 @@ pub fn start(
     address: SocketAddr,
     pair: Pair,
 ) -> io::Result<(String, u32)> {
-    let guard = lock(root, "launch")?;
+    let guard = lock(root, LAUNCH)?;
     guard.lock()?;
+    let endpoint = root.join(ENDPOINT);
+    // A server without its endpoint is finishing its last requests.
+    let waiting = Instant::now();
+    while running(root)? && !endpoint.try_exists()? {
+        if waiting.elapsed() >= STOP_TIME {
+            return Err(io::Error::other(
+                "the review server is still stopping, try again",
+            ));
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
     if !running(root)? {
-        let endpoint = root.join("review/server.json");
-        let error = root.join("review/startup-error");
+        let error = root.join(STARTUP_ERROR);
         for old in [&endpoint, &error] {
             if old.try_exists()? {
                 fs::remove_file(old)?;
@@ -124,7 +163,7 @@ pub fn start(
     getrandom::fill(&mut bytes).map_err(|e| io::Error::other(e.to_string()))?;
     let token: String = bytes.into_iter().map(|b| format!("{b:02x}")).collect();
     server.links.insert(token.clone(), pair);
-    publish(&root.join("review/server.json"), &server)?;
+    publish(&endpoint, &server)?;
     let mut url_addr = server.address;
     if url_addr.ip().is_unspecified() {
         url_addr.set_ip(if url_addr.is_ipv4() {
@@ -137,18 +176,22 @@ pub fn start(
 }
 
 pub fn stop(root: &Path) -> io::Result<bool> {
-    if !root.join("review").is_dir() {
+    if !root.join(FOLDER).is_dir() {
         return Ok(false);
     }
-    let guard = lock(root, "launch")?;
+    let guard = lock(root, LAUNCH)?;
     guard.lock()?;
     if !running(root)? {
         return Ok(false);
     }
-    fs::remove_file(root.join("review/server.json"))?;
+    // An earlier stop may already have removed the endpoint.
+    match fs::remove_file(root.join(ENDPOINT)) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+        _ => {}
+    }
     let start = Instant::now();
     while running(root)? {
-        if start.elapsed() > Duration::from_secs(10) {
+        if start.elapsed() > STOP_TIME {
             return Err(io::Error::other("review server stop timed out"));
         }
         thread::sleep(Duration::from_millis(20));
@@ -157,27 +200,36 @@ pub fn stop(root: &Path) -> io::Result<bool> {
 }
 
 pub fn serve(root: &Path, address: SocketAddr) -> io::Result<()> {
-    run(root, address, Duration::from_secs(1800)).inspect_err(|e| {
-        let _ = fs::write(root.join("review/startup-error"), e.to_string());
+    run(root, address, IDLE_TIME, REQUEST_TIME).inspect_err(|e| {
+        let _ = fs::write(root.join(STARTUP_ERROR), e.to_string());
     })
 }
 
-pub(crate) fn run(root: &Path, address: SocketAddr, idle: Duration) -> io::Result<()> {
-    let lifetime = lock(root, "running")?;
+pub(crate) fn run(
+    root: &Path,
+    address: SocketAddr,
+    idle: Duration,
+    request_time: Duration,
+) -> io::Result<()> {
+    let lifetime = lock(root, LIFETIME)?;
     lifetime.try_lock()?;
     let listener = TcpListener::bind(address)?;
     listener.set_nonblocking(true)?;
-    let path = root.join("review/server.json");
+    let path = root.join(ENDPOINT);
     let server = Server {
         address: listener.local_addr()?,
         pid: std::process::id(),
         links: HashMap::new(),
     };
     publish(&path, &server)?;
-    let launch = lock(root, "launch")?;
+    let launch = lock(root, LAUNCH)?;
     let mut changed = path.metadata()?.modified()?;
-    let active = Arc::new(Mutex::new(Instant::now()));
-    let writes = Arc::new(Mutex::new(()));
+    let shared = Arc::new(Shared {
+        root: root.to_path_buf(),
+        writes: Mutex::new(()),
+        active: Mutex::new(Instant::now()),
+        request_time,
+    });
     let mut workers: Vec<thread::JoinHandle<()>> = Vec::new();
     loop {
         workers.retain(|worker| !worker.is_finished());
@@ -188,10 +240,10 @@ pub(crate) fn run(root: &Path, address: SocketAddr, idle: Duration) -> io::Resul
         };
         if stamp != changed {
             changed = stamp;
-            *active.lock().unwrap() = Instant::now();
+            *shared.active.lock().unwrap() = Instant::now();
         }
         if workers.is_empty()
-            && active.lock().unwrap().elapsed() >= idle
+            && shared.active.lock().unwrap().elapsed() >= idle
             && launch.try_lock().is_ok()
         {
             // A new review may have arrived just before we took the lock.
@@ -202,16 +254,15 @@ pub(crate) fn run(root: &Path, address: SocketAddr, idle: Duration) -> io::Resul
             }
             launch.unlock()?;
         }
+        if workers.len() == WORKERS {
+            thread::sleep(Duration::from_millis(20));
+            continue;
+        }
         match listener.accept() {
-            Ok((socket, _)) if workers.len() < 8 => {
-                let root = root.to_path_buf();
-                let writes = Arc::clone(&writes);
-                let active = Arc::clone(&active);
-                workers.push(thread::spawn(move || {
-                    http::handle(socket, &root, &writes, &active)
-                }));
+            Ok((socket, _)) => {
+                let shared = Arc::clone(&shared);
+                workers.push(thread::spawn(move || http::handle(socket, &shared)));
             }
-            Ok(_) => (),
             Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
                 thread::sleep(Duration::from_millis(20))
             }

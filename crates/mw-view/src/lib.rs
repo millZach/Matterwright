@@ -16,6 +16,14 @@ use std::{
 
 type Point = [f64; 3];
 const PICTURE_LIMIT: usize = 2 * 1024 * 1024;
+/// Everything a review keeps lives in this folder of the project.
+const FOLDER: &str = "review";
+const RECORDS: &str = "review/pins.json";
+const ENDPOINT: &str = "review/server.json";
+
+fn picture(number: u64) -> String {
+    format!("{FOLDER}/{number}.png")
+}
 pub const EMPTY: &str = "This revision has no parts to review.";
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -58,11 +66,40 @@ pub struct Note {
     pub note: String,
 }
 
+fn valid(p: Point) -> bool {
+    p.iter().all(|x| x.is_finite() && x.abs() <= 1e70)
+}
+
+fn length([x, y, z]: Point) -> f64 {
+    x.hypot(y).hypot(z)
+}
+
+impl Camera {
+    fn check(&self) -> io::Result<()> {
+        if !valid(self.eye) || !valid(self.target) || self.eye == self.target {
+            return Err(bad("camera eye and target must be finite and distinct"));
+        }
+        let [x, y, z] = std::array::from_fn(|i| self.eye[i] - self.target[i]);
+        let [u, v, w] = self.up;
+        if !valid(self.up) || length([y * w - z * v, z * u - x * w, x * v - y * u]) == 0. {
+            return Err(bad(
+                "camera up must be finite and independent of the view direction",
+            ));
+        }
+        if !(self.vertical_fov_degrees > 0. && self.vertical_fov_degrees < 180.) {
+            return Err(bad(
+                "camera vertical field of view must be between 0 and 180 degrees",
+            ));
+        }
+        if self.size.contains(&0) {
+            return Err(bad("camera image size must be positive"));
+        }
+        Ok(())
+    }
+}
+
 impl Note {
     fn check(&self, model: &Description) -> io::Result<()> {
-        let c = &self.camera;
-        let valid = |p: Point| p.iter().all(|x| x.is_finite() && x.abs() <= 1e70);
-        let length = |[x, y, z]: Point| x.hypot(y).hypot(z);
         if !model.parts.iter().any(|p| p.name == self.part) {
             return Err(bad("unknown part for this revision"));
         }
@@ -77,25 +114,7 @@ impl Note {
         if !valid(self.normal) || (length(self.normal) - 1.).abs() > 1e-5 {
             return Err(bad("normal must be a finite unit vector"));
         }
-        if !valid(c.eye) || !valid(c.target) || c.eye == c.target {
-            return Err(bad("camera eye and target must be finite and distinct"));
-        }
-        let [x, y, z] = std::array::from_fn(|i| c.eye[i] - c.target[i]);
-        let [u, v, w] = c.up;
-        if !valid(c.up) || length([y * w - z * v, z * u - x * w, x * v - y * u]) == 0. {
-            return Err(bad(
-                "camera up must be finite and independent of the view direction",
-            ));
-        }
-        if !(c.vertical_fov_degrees > 0. && c.vertical_fov_degrees < 180.) {
-            return Err(bad(
-                "camera vertical field of view must be between 0 and 180 degrees",
-            ));
-        }
-        if c.size.contains(&0) {
-            return Err(bad("camera image size must be positive"));
-        }
-        Ok(())
+        self.camera.check()
     }
 }
 
@@ -138,7 +157,7 @@ fn is_zero(n: &u64) -> bool {
 
 impl Records {
     fn read(root: &Path) -> io::Result<Self> {
-        match fs::read(root.join("review/pins.json")) {
+        match fs::read(root.join(RECORDS)) {
             Ok(data) => Ok(serde_json::from_slice(&data)?),
             Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Self::default()),
             Err(e) => Err(e),
@@ -146,7 +165,7 @@ impl Records {
     }
 
     fn save(&self, root: &Path) -> io::Result<()> {
-        publish(&root.join("review/pins.json"), self)
+        publish(&root.join(RECORDS), self)
     }
 
     fn add(
@@ -165,7 +184,7 @@ impl Records {
         }
         self.last_number += 1;
         let number = self.last_number;
-        let picture = format!("review/{number}.png");
+        let picture = picture(number);
         fs::write(root.join(&picture), image)?;
         self.pins.push(Pin {
             number,
@@ -210,7 +229,7 @@ impl Records {
         self.pins.retain(|p| p.number != number);
         self.answers.retain(|a| a.pin != number);
         self.save(root)?;
-        fs::remove_file(root.join(format!("review/{number}.png")))
+        fs::remove_file(root.join(picture(number)))
     }
 
     fn visible(mut self, pair: Pair) -> Self {
@@ -268,7 +287,7 @@ fn publish(path: &Path, data: &impl Serialize) -> io::Result<()> {
 }
 
 pub fn model_path(root: &Path, id: Id) -> PathBuf {
-    root.join("review").join(format!("{id}.glb"))
+    root.join(FOLDER).join(format!("{id}.glb"))
 }
 
 pub fn describe(root: &Path, model: &Description) -> io::Result<()> {

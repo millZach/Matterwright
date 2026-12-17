@@ -1,5 +1,5 @@
-use crate::{Engine, Failure, Outcome};
-use mw_core::{Id, Recipe, Settings};
+use crate::{Engine, Failure, Meshes, Outcome};
+use mw_core::{Id, Recipe, Scene, Settings};
 use mw_io::{Export, ExportOptions, Format, Part};
 use serde_json::{Value as Json, json};
 use std::{
@@ -157,7 +157,21 @@ impl Engine {
     ) -> Outcome {
         let (id, scene) = self.scene(revision)?;
         self.check_destination(path, &[id])?;
-        let meshes = self.meshes(&scene)?;
+        let (mut result, _) = self.write_glb(id, &scene, path, options)?;
+        result["revision"] = json!(id);
+        Ok(result)
+    }
+
+    /// Write every part of a revision to a verified GLB. Returns the file
+    /// report and the named meshes that were written.
+    pub(crate) fn write_glb(
+        &mut self,
+        id: Id,
+        scene: &Scene,
+        path: &Path,
+        options: ExportOptions,
+    ) -> Result<(Json, Meshes), Failure> {
+        let meshes = self.meshes(scene)?;
         let nodes = scene.parts();
         let parts: Vec<_> = meshes
             .iter()
@@ -168,9 +182,8 @@ impl Engine {
             })
             .collect();
         let export = mw_io::export_glb(&parts, scene.settings(), id, options)?;
-        let mut result = save_glb(path, export, &parts, scene.settings(), options)?;
-        result["revision"] = json!(id);
-        Ok(result)
+        let report = save_glb(path, export, &parts, scene.settings(), options)?;
+        Ok((report, meshes))
     }
 
     pub(crate) fn import(

@@ -63,12 +63,12 @@ class Host(unittest.TestCase):
         body = json.dumps(data).encode() + b"\n" + picture
         with urlopen(review["url"] + "pin", body, timeout=5) as response:
             self.assertEqual(response.status, 200)
-        pin, = rev.pins(wait=0)["pins"]
+        pin, = rev.pins(wait_seconds=0)["pins"]
         self.assertEqual(pin["note"], "Keep open")
         self.assertEqual(pin["distance"], 0)
         self.assertEqual((self.store / pin["picture"]).read_bytes(), picture)
         with self.assertRaisesRegex(mw.Error, "wait"):
-            rev.pins(wait=-1)
+            rev.pins(wait_seconds=-1)
         self.assertTrue(rev.review(stop=True)["stopped"])
 
     def test_every_catalog_operation_and_printed_call(self):
