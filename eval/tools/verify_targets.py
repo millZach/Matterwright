@@ -1,5 +1,6 @@
 """Recompute grading constants from the assignments, without a modeling engine."""
 
+import hashlib
 import re
 from collections import Counter
 from fractions import Fraction as Q
@@ -28,7 +29,7 @@ def allowance(units, tolerance, *names):
 
 # Reviewed allowances, independent of the records being checked. Each pair
 # covers both phases, then the extra checks that apply only to the revision.
-# Counts are exact. Explicit ranges and the fit limits are checked below.
+# Counts are exact. A pair of limits in place of a tolerance denotes a range.
 ALLOWANCES = {
     "measured-locator": (
         allowance("mm", ".05", *extrema("guide x", "guide y", "guide z", "pin z"))
@@ -43,11 +44,12 @@ ALLOWANCES = {
     "measured-code-stamp": (
         allowance("mm", ".02", "clipped edge", "flush contact", "pad seats", "pad tops",
                   *xyz("stock", "left", "middle", "right"))
-        | allowance("mm3", 1, "blank volume") | allowance("mm3", 3, "pad stock"),
+        | allowance("mm3", 1, "blank volume") | allowance("mm3", 3, "pad stock")
+        | {"supplied stock": ("mm", (0, 0))},
         allowance("mm", ".01", "blank unchanged", "left pad", "right pad")),
     "organic-manatee": (
         allowance("cm", ".2", "nose")
-        | allowance("cm", ".3", "overall length", "paddle width", *extrema("paddle")),
+        | allowance("cm", ".3", "overall length", "paddle width", "paddle center"),
         allowance("cm", ".1", "same length", "head flippers and trunk")),
     "organic-molar": (
         allowance("mm", ".2", "left tip", "right tip"),
@@ -94,14 +96,19 @@ class Phase:
     def verify_limits(self):
         common, extra = ALLOWANCES[self.task]
         limits = common if self.phase == "initial" else common | extra
-        for name, (units, tolerance) in limits.items():
-            self.expect(name, units=units, tolerance=tolerance)
+        for name, (units, limit) in limits.items():
+            if isinstance(limit, tuple):
+                self.expect(name, units=units, min=limit[0], max=limit[1])
+            else:
+                self.expect(name, units=units, tolerance=limit)
         for name, row in self.rows.items():
             self.expect(name, required=True)
             if "max" in row and row["max"] is None and (
                     self.task != "invented-thunder-comb" or name != "through passages"):
                 self.fail(name, "max", "unexpected unbounded range")
-            if row["kind"] in {"surface_error", "radial_error"}:
+            if row.get("against") == "input":
+                self.expect(name, min=0, max=0)
+            elif row["kind"] in {"surface_error", "radial_error"}:
                 self.expect(name, target=0)
             if row["units"] == "count" and row["kind"] != "handles":
                 self.expect(name, tolerance=0)
@@ -148,6 +155,12 @@ def read(folder):
     first = index(data["initial"], "initial")
     edits = index(revision["replace"], "revision.replace")
     fixed = index(revision["preserve"], "revision.preserve")
+    if task == "organic-manatee":
+        if edits.keys() != {"paddle width"}:
+            raise ValueError(f"{task} revision.replace paddle width name: expected only paddle width")
+        for name in ("paddle min", "paddle max"):
+            if name in first:
+                raise ValueError(f"{task} initial {name} name: superseded by paddle center")
     if not edits.keys() <= first.keys():
         raise ValueError(f"{task} revision replace name: unknown {edits.keys() - first.keys()}")
     if not fixed or not fixed.keys().isdisjoint(first):
@@ -256,6 +269,12 @@ def clipped_edge(checks, perimeter):
 
 
 def stamp(pair, path):
+    pin = hashlib.sha256(path.read_bytes().replace(b"\r\n", b"\n")).hexdigest()
+    for checks in pair:
+        checks.expect("supplied stock", kind="surface_error", parts=["Stock"], against="input",
+                      obj="blank.obj", sha256=pin, region=None)
+    pair[1].expect("blank unchanged", kind="surface_error", parts=["Stock"], against="initial",
+                   region=None)
     points, perimeter, volume = blank(path)
     top = max(p[2] for p in points)
     centers = (-10, 0, 10)
@@ -294,10 +313,15 @@ def verify(dev=DEV):
     for checks, width in zip(tasks["organic-manatee"], (14, 20)):
         checks.expect("nose", target=0)
         checks.expect("overall length", target=60)
-        checks.pair("paddle", -width // 2, width // 2)
-        checks.expect("paddle width", target=width)
+        section = {"plane": "y", "select": "widest"}
+        common = dict(kind="extent", parts=["Manatee"], axis="x", region={"y": [45, None]})
+        checks.expect("paddle width", **common, stat="span", section=section, target=width)
+        checks.expect("paddle center", **common, stat="center_error",
+                      section=dict(section, center=0), target=0)
     tasks["organic-manatee"][1].expect("same length", kind="extent", region=None, axis="y",
                                        stat="span", target=0)
+    tasks["organic-manatee"][1].expect("head flippers and trunk", kind="surface_error",
+                                       parts=["Manatee"], region={"y": [None, 45]})
 
     for checks, left in zip(tasks["organic-molar"], (-14, -12)):
         checks.expect("left tip", target=left)

@@ -5,8 +5,8 @@
 An error in an inspection operation can guide both modeling languages toward
 the same wrong answer. Reusing that operation to grade their deliveries would
 hide the error. Apply the same [grading rules](../../eval/README.md#grading-a-delivery)
-to every producer, including headless Blender. Read only the assignment checks
-and the delivered files.
+to every producer, including headless Blender. Read only the assignment checks,
+the supplied OBJ when specified and the delivered files.
 
 Use a separate [Python program](../../eval/tools/grade.py) with no engine code.
 NumPy is its only external dependency. It reads typed, strided and sparse

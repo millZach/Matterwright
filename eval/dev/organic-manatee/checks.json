@@ -70,47 +70,36 @@
       "tolerance": 0.3,
       "units": "cm",
       "required": true,
-      "source": "Start with the narrow paddle, 14 across X at its widest point behind the waist."
+      "source": "Start with the narrow paddle, 14 across X at its widest point behind the waist.",
+      "section": {
+        "plane": "y",
+        "select": "widest"
+      }
     },
     {
-      "name": "paddle min",
+      "name": "paddle center",
       "kind": "extent",
       "parts": [
         "Manatee"
       ],
       "axis": "x",
-      "stat": "min",
+      "stat": "center_error",
       "region": {
         "y": [
           45,
           null
         ]
       },
-      "target": -7.0,
+      "target": 0,
       "tolerance": 0.3,
       "units": "cm",
       "required": true,
-      "source": "Center the paddle's full width on X = 0."
-    },
-    {
-      "name": "paddle max",
-      "kind": "extent",
-      "parts": [
-        "Manatee"
-      ],
-      "axis": "x",
-      "stat": "max",
-      "region": {
-        "y": [
-          45,
-          null
-        ]
-      },
-      "target": 7.0,
-      "tolerance": 0.3,
-      "units": "cm",
-      "required": true,
-      "source": "Center the paddle's full width on X = 0."
+      "source": "Center the paddle's full width on X = 0.",
+      "section": {
+        "plane": "y",
+        "select": "widest",
+        "center": 0
+      }
     }
   ],
   "revision": {
@@ -134,47 +123,11 @@
         "tolerance": 0.3,
         "units": "cm",
         "required": true,
-        "source": "The broad version spreads to 20 across X behind the waist."
-      },
-      {
-        "name": "paddle min",
-        "kind": "extent",
-        "parts": [
-          "Manatee"
-        ],
-        "axis": "x",
-        "stat": "min",
-        "region": {
-          "y": [
-            45,
-            null
-          ]
-        },
-        "target": -10.0,
-        "tolerance": 0.3,
-        "units": "cm",
-        "required": true,
-        "source": "Center the paddle's full width on X = 0."
-      },
-      {
-        "name": "paddle max",
-        "kind": "extent",
-        "parts": [
-          "Manatee"
-        ],
-        "axis": "x",
-        "stat": "max",
-        "region": {
-          "y": [
-            45,
-            null
-          ]
-        },
-        "target": 10.0,
-        "tolerance": 0.3,
-        "units": "cm",
-        "required": true,
-        "source": "Center the paddle's full width on X = 0."
+        "source": "The broad version spreads to 20 across X behind the waist.",
+        "section": {
+          "plane": "y",
+          "select": "widest"
+        }
       }
     ],
     "preserve": [

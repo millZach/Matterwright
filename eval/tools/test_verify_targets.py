@@ -79,6 +79,7 @@ class Targets(unittest.TestCase):
                 self.mutate("measured-locator", phase, name,
                             lambda r: r.update(target=r["target"]+Q(1,10**25)), "target")
         for task, name in (("invented-thunder-comb", "air gap"),
+                           ("measured-code-stamp", "supplied stock"),
                            ("invented-undercity", "street"), ("invented-undercity", "dream street")):
             for field, delta in (("min",-1), ("max",1)):
                 self.mutate(task, "initial", name,
@@ -93,6 +94,43 @@ class Targets(unittest.TestCase):
                     lambda r: r.update(max=6), "max")
         self.mutate("organic-poppy", "initial", "Petal shells",
                     lambda r: r.update(target=Q(3,2)), "target")
+
+    def test_supplied_stock(self):
+        task = "measured-code-stamp"
+        for field, value in (("sha256", "f"*64), ("obj", "different.obj"),
+                             ("parts", ["Code"]), ("region", {"y":[0,None]}),
+                             ("required", False)):
+            self.mutate(task, "initial", "supplied stock", lambda r: r.update({field:value}), field)
+        self.mutate(task, "preserve", "blank unchanged", lambda r: r.update(target=.001), "target")
+        path = self.dev / task / "blank.obj"
+        raw = path.read_bytes().replace(b"\r\n", b"\n")
+        for sep in (b"\n", b"\r\n"):
+            path.write_bytes(raw.replace(b"\n", sep))
+            self.assertEqual(verify(self.dev), 9)
+        path.write_bytes(raw + b"\n")
+        with self.assertRaisesRegex(ValueError, "initial supplied stock sha256"):
+            verify(self.dev)
+
+    def test_paddle_selectors_and_replacement(self):
+        task = "organic-manatee"
+        for phase, name in (("initial","paddle width"), ("replace","paddle width"),
+                            ("initial","paddle center")):
+            for field, value in (("axis","z"), ("parts",["Tail"]), ("region",{"y":[46,None]}),
+                                 ("target",1), ("required",False)):
+                self.mutate(task, phase, name, lambda r: r.update({field:value}), field)
+            self.mutate(task, phase, name, lambda r: r["section"].update(plane="z"), "section")
+            if name == "paddle width":
+                self.mutate(task, phase, name, lambda r: r.pop("section"), "section")
+            else:
+                self.mutate(task, phase, name, lambda r: r["section"].update(center=1), "section")
+        path = self.dev / task / "checks.json"
+        doc = parse(path.read_bytes())
+        first = {r["name"]:r for r in doc["initial"]}
+        for rows in ([], [*doc["revision"]["replace"], first["paddle center"]]):
+            doc["revision"]["replace"] = rows
+            path.write_text(encode(doc), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "revision.replace paddle width name"):
+                verify(self.dev)
 
     def test_all_pad_regions_and_dash_exception(self):
         task = "measured-code-stamp"
