@@ -283,12 +283,11 @@ class Delivery:
 
         claims = defaultdict(list)
         for name in sorted(names):
-            if len(node_names[name]) > 1:
+            roots = node_names[name] or meshes[name]
+            # An ambiguous name claims no root, by node or by mesh.
+            if len(node_names[name]) > 1 or len({instances[i][0] for i in roots}) > 1:
                 self.errors[name] = f"ambiguous part {name}"
                 continue
-            roots = node_names[name] or meshes[name]
-            if len({instances[i][0] for i in roots}) > 1:
-                self.errors[name] = f"ambiguous part {name}"
             for i in roots:
                 claims[i].append(name)
         for roots in claims.values():

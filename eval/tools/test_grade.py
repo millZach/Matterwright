@@ -122,6 +122,13 @@ def check(kind, target, *parts, units=None, tolerance=0, name=None, **fields):
                 target=target, tolerance=tolerance, required=True, source="test", **fields)
 
 
+def between(item, low, high):
+    """Swap a check's target and tolerance for an inclusive range."""
+    del item["target"], item["tolerance"]
+    item.update(min=low, max=high)
+    return item
+
+
 def checks(items, preserve=(), replace=()):
     return dict(initial=items, revision=dict(request="edit", replace=replace,
                                              preserve=preserve), intentional=["keep"])
@@ -343,6 +350,17 @@ class Cases(unittest.TestCase):
                                 ["pass", "no_evidence"])
         self.assertEqual(rows[1]["reason"], "ambiguous part B")
 
+    def test_duplicate_mesh_names_do_not_claim_roots(self):
+        w = Writer()
+        children = [w.add(name, box(), mesh="Skin", translation=[2*i,0,0])
+                    for i, name in enumerate(("Left", "Right"), 1)]
+        root = w.add("A", box(), mesh="Skin", children=children)
+        w.doc["scenes"][0]["nodes"] = [root]
+        rows = self.assert_rows(w.binary(),
+                                [check("shells", 3), check("boundaries", 0, "Skin")],
+                                ["pass", "no_evidence"])
+        self.assertEqual(rows[1]["reason"], "ambiguous part Skin")
+
     def test_count_and_ratio_length_unit(self):
         # The cut at 5 and the clip above 20 both hit in mm and miss in cm.
         raw = scene(A=box(hi=(1,1,1/32)))
@@ -468,16 +486,14 @@ class Cases(unittest.TestCase):
         view = w.view(bytes(v for point in box()[0] for v in point))
         w.doc["accessors"][0].update(bufferView=view, componentType=5121, normalized=True)
         item = check("extent", 0, axis="x", stat="min")
-        del item["target"], item["tolerance"]
-        item.update(min=0, max=0)
+        between(item, 0, 0)
         row = self.assert_rows(w.binary(), [item])[0]
         self.assertEqual(row["accepted"][1], 1000/255/2**22)
 
     def test_cross_file_allowance_before_clipping(self):
         change = check("extent", 0, axis="x", stat="span", against="initial",
                        region={"y":[0,10], "z":[0,10]})
-        del change["target"], change["tolerance"]
-        change.update(min=0, max=0)
+        between(change, 0, 0)
         first = scene(A=box((10000,0,0), (10001,20,20)))
         for x, allowance in [(0, 2000/2**22), (1000, .03)]:
             revised = scene(A=box((x,0,0), (x+1,2,2)))
@@ -491,8 +507,7 @@ class Cases(unittest.TestCase):
         x = 20000000
         raw = scene(A=box((x,)*3, (x+99998,)*3), B=box((x+100000,)*3, (x+200000,)*3))
         gap = check("clearance", 0, "A", "B")
-        del gap["target"], gap["tolerance"]
-        gap.update(min=0, max=0)
+        between(gap, 0, 0)
         row = self.assert_rows(raw, [gap], ["no_evidence"])[0]
         self.assertAlmostEqual(row["value"], 2000*math.sqrt(3))
         self.assertEqual(row["value"], row["accepted"][1])
@@ -532,8 +547,7 @@ class Cases(unittest.TestCase):
             records = []
             for i, distance in enumerate([.0002, .0003]):
                 c = check("extent", 0, axis="x", stat="max", name=str(i))
-                del c["target"], c["tolerance"]
-                c.update(min=x+distance, max=x+1)
+                between(c, x+distance, x+1)
                 records.append(c)
             return records
 
@@ -556,8 +570,7 @@ class Cases(unittest.TestCase):
         w.add("B", (points, faces[12:]))
         w.doc["meshes"][1]["primitives"][0]["attributes"]["POSITION"] = 0
         limit = check("extent", 0, axis="x", stat="max")
-        del limit["target"], limit["tolerance"]
-        limit.update(min=1000.01, max=1001)
+        between(limit, 1000.01, 1001)
         items = [limit, check("extent", 1001000, "B", axis="x", stat="max", name="far")]
         row = self.assert_rows(w.binary(), items, ["fail", "pass"])[0]
         self.assertEqual(row["accepted"][0], 1000.01 - 1000/2**22)
@@ -718,8 +731,7 @@ class Cases(unittest.TestCase):
     def test_unreadable_delivery_in_either_phase(self):
         mirror = check("surface_error", 0, "A", "B", against="mirror", plane="y", at=500)
         change = check("extent", 0, against="initial", axis="x", stat="span")
-        del change["target"], change["tolerance"]
-        change.update(min=0, max=1)
+        between(change, 0, 1)
         dependent = [
             dict(mirror, name="ratio", units="ratio"),
             check("surface_error", 0, against="initial", name="preserved"),

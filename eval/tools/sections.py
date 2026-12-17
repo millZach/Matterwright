@@ -310,17 +310,17 @@ def radial(solids, axis, select, radius):
     least, most = None, 0
     for low, high, active in sweep(solids, axis):
         if low == high:
-            rings, _ = slice_faces(active, axis, low, embedded=True)
-            contours = rings[select]
-            require(contours, "empty selected contour at an interior section")
-            for a, b in chain.from_iterable(contours):
+            contours, _ = slice_faces(active, axis, low, embedded=True)
+            chosen = contours[select]
+            require(chosen, "empty selected contour at an interior section")
+            for a, b in chain.from_iterable(chosen):
                 least = min(least, point_edge(zero, (*a, 0), (*b, 0)))
                 most = max(most, norm2((*a, 0)))
             continue
-        rings, sources = slice_faces(active, axis, Q(low+high, 2), embedded=True)
-        contours = rings[select]
-        require(contours, "empty selected contour between section events")
-        selected = (sources[e] for e in chain.from_iterable(contours))
+        contours, sources = slice_faces(active, axis, Q(low+high, 2), embedded=True)
+        chosen = contours[select]
+        require(chosen, "empty selected contour between section events")
+        selected = (sources[e] for e in chain.from_iterable(chosen))
         for patch in clip(selected, {axis: (low, high)}):
             projected = tuple((p[(axis+1) % 3], p[(axis+2) % 3], 0) for p in patch)
             d = point_face(zero, projected)
