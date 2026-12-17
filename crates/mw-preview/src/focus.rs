@@ -79,7 +79,7 @@ pub fn framing(parts: Parts<'_>, o: &Options) -> Result<Bounds, String> {
     }
 }
 
-// RayScene accepts whole meshes. Only a group needs a temporary subset. Keep
+// RayScene accepts whole meshes. Only a partial group needs a temporary subset. Keep
 // original polygon IDs for data, shading, creases and authored boundary tests.
 pub struct Subset {
     pub mesh: Mesh,
@@ -93,6 +93,9 @@ pub fn subset(parts: Parts<'_>, o: &Options) -> Result<Option<Subset>, String> {
     let mut source = group_ids(m, group)?.to_vec();
     source.sort_unstable();
     source.dedup();
+    if source.len() == m.face_count() {
+        return Ok(None);
+    }
     let mut remap = vec![u32::MAX; m.vertex_count()];
     let mut positions = Vec::new();
     let mut indices = Vec::new();
@@ -110,6 +113,34 @@ pub fn subset(parts: Parts<'_>, o: &Options) -> Result<Option<Subset>, String> {
     }
     let mesh = Mesh::new(positions, indices, offsets, Default::default(), vec![])?;
     Ok(Some(Subset { mesh, source }))
+}
+
+#[test]
+fn group_covering_every_face_borrows_the_mesh_after_deduplication() {
+    let mesh = Mesh::new(
+        vec![[0., 0., 0.], [1., 0., 0.], [0., 1., 0.], [1., 1., 0.]],
+        vec![0, 1, 2, 1, 3, 2],
+        vec![0, 3, 6],
+        [("all".into(), vec![1, 0, 1]), ("one".into(), vec![1, 1])].into(),
+        vec![],
+    )
+    .unwrap();
+    let select = |group: &str| {
+        subset(
+            &[("plate", &mesh)],
+            &Options {
+                focus: Some(Focus::Group {
+                    part: "plate".into(),
+                    group: group.into(),
+                }),
+                ghost: true,
+                ..Options::default()
+            },
+        )
+        .unwrap()
+    };
+    assert!(select("all").is_none());
+    assert_eq!(select("one").unwrap().source, [1]);
 }
 
 pub struct Rays<'a> {
@@ -171,11 +202,18 @@ impl<'a> Rays<'a> {
         }
         let pad = 32. * f64::EPSILON * near;
         let start = near - pad;
-        let mut hit = self.scene.cast_ray(add(origin, mul(dir, start)), dir)?;
+        let entry = add(origin, mul(dir, start));
+        let mut hit = self.scene.cast_ray(entry, dir)?;
         if let Some(ref mut h) = hit {
-            h.distance += start;
-            if h.distance > far + 32. * f64::EPSILON * far.abs() {
-                return Ok(None);
+            // Moving a short ray at large coordinates can round its origin by
+            // more than a distance-relative tolerance. Test the actual point.
+            h.distance += dot(sub(entry, origin), dir);
+            for i in 0..3 {
+                let scale = origin[i].abs().max(h.point[i].abs()).max(entry[i].abs());
+                let slack = 8. * f64::EPSILON * scale;
+                if h.point[i] < min[i] - slack || h.point[i] > max[i] + slack {
+                    return Ok(None);
+                }
             }
         }
         Ok(hit)

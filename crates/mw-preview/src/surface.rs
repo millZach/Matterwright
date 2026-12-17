@@ -1,7 +1,8 @@
 use crate::{
     Options, Pass, Rgb, Swatch,
     camera::*,
-    focus::{polygon, range},
+    focus::{Rays, polygon, range},
+    render::View,
 };
 use mw_geom::{Mesh, Point, Triangle};
 use mw_inspect::Hit;
@@ -13,7 +14,7 @@ pub const GHOST: Rgb = [205, 214, 219];
 
 pub struct Surface<'a> {
     mesh: &'a Mesh,
-    edges: Vec<Edge>,
+    edges: Vec<u8>,
     smooth: Option<Smooth>,
     groups: Vec<Rgb>,
 }
@@ -28,7 +29,13 @@ impl<'a> Surface<'a> {
         let smooth = if o.smooth && matches!(o.pass, Pass::Shaded | Pass::Lines | Pass::Normal) {
             Some(Smooth {
                 normals: mesh.vertex_normals(),
-                triangles: mesh.triangulate()?,
+                // Every face has at least three corners. A triangle-only
+                // mesh already stores exactly the indices we need.
+                triangles: if mesh.indices().len() == 3 * mesh.face_count() {
+                    Vec::new()
+                } else {
+                    mesh.triangulate()?
+                },
             })
         } else {
             None
@@ -56,11 +63,6 @@ impl<'a> Surface<'a> {
         if matches!(pass, Pass::Groups { .. }) {
             return self.groups[hit.face as usize];
         }
-        if !self.edges.is_empty()
-            && let Some(color) = self.line(frame, hit)
-        {
-            return color;
-        }
         let n = match &self.smooth {
             Some(s) => s.interpolate(self.mesh, hit).unwrap_or(hit.normal),
             None => hit.normal,
@@ -81,43 +83,110 @@ impl<'a> Surface<'a> {
         albedo.map(|x| (x * lighting).round() as u8)
     }
 
-    // Only mark the visible side of a source polygon. Never expose a hidden
-    // wire or one of the temporary diagonals introduced by triangulation.
-    fn line(&self, frame: &Frame, hit: &Hit<'_>) -> Option<Rgb> {
-        let [start, end] = range(self.mesh, hit.face);
-        let p = frame.project(hit.point)?;
-        let mut color = None;
-        for i in start..end {
-            let radius = match self.edges[i] {
-                Edge::None => continue,
-                Edge::Crease => 0.85,
-                Edge::Boundary => 2.,
-            };
-            let j = if i + 1 == end { start } else { i + 1 };
-            let project =
-                |k: usize| frame.project(self.mesh.positions()[self.mesh.indices()[k] as usize]);
-            let (Some(a), Some(b)) = (project(i), project(j)) else {
-                continue;
-            };
-            let [x, y] = [b[0] - a[0], b[1] - a[1]];
-            let [dx, dy] = [p[0] - a[0], p[1] - a[1]];
-            let t = ((dx * x + dy * y) / (x * x + y * y)).clamp(0., 1.);
-            if (dx - t * x).powi(2) + (dy - t * y).powi(2) <= radius * radius {
-                if matches!(self.edges[i], Edge::Boundary) {
-                    return Some(BOUNDARY);
-                }
-                color = Some(INK);
+    // Stream original edges over the completed image, even when no ray
+    // happened to hit the narrow polygon that owns an edge.
+    pub fn lines(&self, frame: &Frame, part: u32, rays: &Rays<'_>, view: &mut View) {
+        let count = rays
+            .subset
+            .map_or(self.mesh.face_count(), |s| s.source.len());
+        for index in 0..count {
+            let face = rays.subset.map_or(index as u32, |s| s.source[index]);
+            let [start, end] = range(self.mesh, face);
+            let mut normal = None;
+            for i in start..end {
+                let (color, radius) = match (self.edges[i / 4] >> corner_shift(i)) & 3 {
+                    CREASE => (INK, 0.85),
+                    OPEN => (BOUNDARY, 2.),
+                    _ => continue,
+                };
+                let j = if i + 1 == end { start } else { i + 1 };
+                let [a, b] = [i, j].map(|k| self.mesh.positions()[self.mesh.indices()[k] as usize]);
+                let Some(segment) = frame.segment(a, b, rays.focus) else {
+                    continue;
+                };
+                stroke(segment, radius, frame, |x, y, depth| {
+                    let k = y * frame.size[0] + x;
+                    let sample = view.samples[k];
+                    // Keep the stroke on the visible part. A hidden edge must
+                    // not bleed onto the background just beyond a silhouette.
+                    if sample.part != part || matches!(view.colors[k], GHOST | BOUNDARY) {
+                        return;
+                    }
+                    let Some((origin, dir)) = frame.ray(x, y) else {
+                        return;
+                    };
+                    let z = sample.depth * dot(dir, frame.forward);
+                    let error = 32. * f64::EPSILON * z.max(depth);
+                    // A pixel center on a slope can be nearer than its edge.
+                    // Accept the same plane across fine tessellation.
+                    if depth > z + error && sample.face != face {
+                        let n = *normal.get_or_insert_with(|| face_normal(self.mesh, face));
+                        let hit = add(origin, mul(dir, sample.depth));
+                        if dot(n, sub(hit, a)).abs() > error {
+                            return;
+                        }
+                    }
+                    view.colors[k] = color;
+                });
             }
         }
-        color
     }
 }
 
-#[derive(Clone, Copy)]
-enum Edge {
-    None,
-    Crease,
-    Boundary,
+// Scan the long axis so work is proportional to length even for diagonals.
+fn stroke(
+    [a, b]: [Point; 2],
+    radius: f64,
+    frame: &Frame,
+    mut paint: impl FnMut(usize, usize, f64),
+) {
+    let d = sub(b, a);
+    let len2 = d[0] * d[0] + d[1] * d[1];
+    let u = usize::from(d[1].abs() > d[0].abs());
+    let v = 1 - u;
+    let span = |min: f64, max: f64, size: usize| {
+        min.ceil() as usize..=(max.floor() as usize).min(size - 1)
+    };
+    for i in span(
+        a[u].min(b[u]) - radius,
+        a[u].max(b[u]) + radius,
+        frame.size[u],
+    ) {
+        let t = if d[u] == 0. {
+            0.
+        } else {
+            ((i as f64 - a[u]) / d[u]).clamp(0., 1.)
+        };
+        let center = a[v] + t * d[v];
+        let reach = radius * std::f64::consts::SQRT_2;
+        for j in span(center - reach, center + reach, frame.size[v]) {
+            let (du, dv) = (i as f64 - a[u], j as f64 - a[v]);
+            let t = if len2 == 0. {
+                f64::from(b[2] < a[2])
+            } else {
+                ((du * d[u] + dv * d[v]) / len2).clamp(0., 1.)
+            };
+            if (du - t * d[u]).powi(2) + (dv - t * d[v]).powi(2) > radius * radius {
+                continue;
+            }
+            let z = if frame.perspective {
+                // Reciprocal axial depth varies linearly on screen.
+                1. / ((1. - t) / a[2] + t / b[2])
+            } else {
+                a[2] + t * d[2]
+            };
+            let [x, y] = if u == 0 { [i, j] } else { [j, i] };
+            paint(x, y, z);
+        }
+    }
+}
+
+// Two bits per polygon corner, including on dense wireframe previews.
+const CREASE: u8 = 1;
+const OPEN: u8 = 2;
+
+fn corner_shift(i: usize) -> usize {
+    2 * (i % 4)
 }
 
 fn face_normal(mesh: &Mesh, id: u32) -> Point {
@@ -130,7 +199,7 @@ fn face_normal(mesh: &Mesh, id: u32) -> Point {
     unit(n).unwrap_or_default()
 }
 
-fn features(mesh: &Mesh, all: bool) -> Vec<Edge> {
+fn features(mesh: &Mesh, all: bool) -> Vec<u8> {
     let tagged: BTreeSet<_> = mesh
         .creases()
         .iter()
@@ -140,13 +209,12 @@ fn features(mesh: &Mesh, all: bool) -> Vec<Edge> {
             [a.min(b), a.max(b)]
         })
         .collect();
-    let mut edges = vec![Edge::None; mesh.indices().len()];
+    let mut edges = vec![0; mesh.indices().len().div_ceil(4)];
     let threshold = 35_f64.to_radians().cos();
-    // Keep a byte per corner. The temporary sorted topology drops before
-    // building the substantially larger ray index.
+    // Drop the temporary sorted topology before building the ray index.
     for (edge, uses) in mesh.edge_topology().edges() {
         let kind = match uses {
-            [_] => Edge::Boundary,
+            [_] => OPEN,
             [a, b]
                 if !all
                     && !tagged.contains(&edge)
@@ -154,14 +222,15 @@ fn features(mesh: &Mesh, all: bool) -> Vec<Edge> {
             {
                 continue;
             }
-            _ => Edge::Crease,
+            _ => CREASE,
         };
         for u in uses {
             let k = polygon(mesh, u.face)
                 .iter()
                 .position(|&v| v == u.from)
                 .unwrap();
-            edges[mesh.face_offsets()[u.face as usize] as usize + k] = kind;
+            let i = mesh.face_offsets()[u.face as usize] as usize + k;
+            edges[i / 4] |= kind << corner_shift(i);
         }
     }
     edges
@@ -172,15 +241,51 @@ struct Smooth {
     triangles: Vec<Triangle>,
 }
 
+#[test]
+fn smooth_triangles_use_original_corners_without_a_second_triangle_buffer() {
+    let mesh = Mesh::from_faces(
+        vec![[0., 0., 0.], [1., 0., 0.], [0., 1., 0.], [0., 0., 1.]],
+        &[vec![0, 1, 2], vec![0, 2, 3]],
+    )
+    .unwrap();
+    let o = Options {
+        pass: Pass::Normal,
+        smooth: true,
+        ..Options::default()
+    };
+    let surface = Surface::new(&mesh, &o, &[]).unwrap();
+    let smooth = surface.smooth.unwrap();
+    assert_eq!(smooth.triangles.capacity(), 0);
+    let shared = Hit {
+        part: "fold",
+        face: 1,
+        point: [0., 0.5, 0.],
+        distance: 1.,
+        normal: [1., 0., 0.],
+    };
+    let normal = smooth.interpolate(&mesh, &shared).unwrap();
+    assert!(normal[0] > 0. && normal[0] == normal[2] && normal[1] == 0.);
+}
+
 impl Smooth {
     // RayScene identifies the original polygon. Find the containing triangle
     // only within that polygon, using mw-geom's own triangulation and order.
     fn interpolate(&self, mesh: &Mesh, hit: &Hit<'_>) -> Option<Point> {
         let [a, b] = range(mesh, hit.face);
-        let first = a - 2 * hit.face as usize;
+        let direct;
+        let triangles = if self.triangles.is_empty() {
+            direct = [Triangle {
+                indices: mesh.indices()[a..b].try_into().ok()?,
+                face: hit.face,
+            }];
+            &direct[..]
+        } else {
+            let first = a - 2 * hit.face as usize;
+            &self.triangles[first..first + (b - a - 2)]
+        };
         let mut best = f64::INFINITY;
         let mut result = None;
-        for t in &self.triangles[first..first + (b - a - 2)] {
+        for t in triangles {
             let [p, q, r] = t.indices.map(|i| mesh.positions()[i as usize]);
             let (u, v, w) = (sub(q, p), sub(r, p), sub(hit.point, p));
             let n = cross(u, v);

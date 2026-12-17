@@ -28,11 +28,12 @@ The following defaults, colors and thresholds are design choices.
   The description retains the original names.
 - `Pass::Lines` (default) adds silhouettes, sharp folds (over 35 degrees), positive crease tags
   and orange single-use edges to `Shaded`. Set `all_edges` to see all visible polygon edges.
+  Clipped edges are drawn against the sampled depths without changing the raw hits.
   Rose indicates back faces. `smooth` interpolates area-weighted vertex normals across creases.
 - `Parts` assigns colors in input order. `Groups { part }` isolates one part. The first group by name
   wins overlaps and ungrouped faces are gray. Both passes include a legend.
 - `Depth` maps near to light and far to dark per panel. `Normal` maps world XYZ from [−1, 1] to RGB.
-- Set `focus` to `Part`, `Group` or an axis-aligned `Box`. A group needs a temporary subset mesh.
+- Set `focus` to `Part`, `Group` or an axis-aligned `Box`. Only partial groups need a temporary mesh.
   Box focus clips rays without capping geometry. With `ghost`, other surfaces show through misses in gray.
   Ghost hits count in visibility, raw data and comparisons. Group smoothing uses the original mesh.
 - `sheet.samples[i]` holds the row-major viewport of `description.panels[i]`, starting at its PNG
@@ -41,6 +42,7 @@ The following defaults, colors and thresholds are design choices.
 - Change panels mark additions in teal, removals in red and changed depth or part in amber.
   Samples retain the new hit or the removed hit, with misses elsewhere. Relative depth differences
   within 32 times f64 epsilon are ignored. Shares and changed fractions divide by all viewport pixels.
+  Where two parts have coincident faces, the part shown is unstable and a comparison can mark that overlap.
   `not_visible` lists names with no hit anywhere. Timing varies independently of the PNG.
 - One center ray per pixel can miss subpixel features. Coplanar rays miss that face.
   [Ray query limits](../mw-inspect/README.md) apply. Invisible and material changes need other checks.

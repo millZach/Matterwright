@@ -1,4 +1,4 @@
-use crate::Parts;
+use crate::{Focus, Parts};
 use mw_geom::{Bounds, Point};
 use serde::{Deserialize, Serialize};
 use std::array::from_fn;
@@ -138,8 +138,13 @@ impl Camera {
         }
         let forward =
             unit(sub(self.target, self.eye)).ok_or("camera eye and target must be distinct")?;
-        let right = unit(cross(forward, self.up))
-            .ok_or("camera up must be nonzero and independent of view direction")?;
+        let side = cross(forward, self.up);
+        let length = dot(side, side).sqrt();
+        // With unit forward, |side| / |up| is the sine of the angle.
+        if !length.is_normal() || length <= 32. * f64::EPSILON * dot(self.up, self.up).sqrt() {
+            return Err("camera up must be nonzero and independent of view direction".into());
+        }
+        let right = mul(side, 1. / length);
         let up = cross(right, forward);
         let (span, perspective) = match self.projection {
             Projection::Orthographic { height } => (height, false),
@@ -202,15 +207,80 @@ impl Frame {
         }
     }
 
-    // Screen coordinates relative to the viewport center, positive Y upward.
-    pub fn project(&self, p: Point) -> Option<[f64; 2]> {
-        let v = sub(p, self.eye);
-        let depth = if self.perspective {
-            dot(v, self.forward)
-        } else {
-            1.
+    // Eye-relative vector to offsets from the viewport center and axial depth.
+    fn project(&self, v: Point) -> Option<Point> {
+        let z = dot(v, self.forward);
+        let d = if self.perspective { z } else { 1. };
+        (d > 0.).then(|| {
+            [
+                dot(v, self.right) / d / self.pitch,
+                dot(v, self.up) / d / self.pitch,
+                z,
+            ]
+        })
+    }
+
+    // Clip only authored segments. Intersect the parameter interval with
+    // each half-space before the perspective divide, including the eye plane.
+    pub fn segment(&self, a: Point, b: Point, focus: Option<&Focus>) -> Option<[Point; 2]> {
+        let (mut lo, mut hi) = (0_f64, 1_f64);
+        let mut clip = |p: f64, q: f64| {
+            if p < 0. && q < 0. {
+                return None;
+            }
+            if p < 0. {
+                lo = lo.max(p / (p - q));
+            } else if q < 0. {
+                hi = hi.min(p / (p - q));
+            }
+            (lo <= hi).then_some(())
         };
-        (depth > 0.).then(|| [dot(v, self.right), dot(v, self.up)].map(|x| x / depth / self.pitch))
+        if let Some(Focus::Box { min, max }) = focus {
+            for i in 0..3 {
+                clip(a[i] - min[i], b[i] - min[i])?;
+                clip(max[i] - a[i], max[i] - b[i])?;
+            }
+        }
+        let [u, v] = [a, b].map(|p| sub(p, self.eye));
+        let [z0, z1] = [u, v].map(|p| dot(p, self.forward));
+        clip(z0, z1)?;
+        let (w0, w1) = if self.perspective { (z0, z1) } else { (1., 1.) };
+        for (axis, half) in [self.right, self.up].into_iter().zip(self.half) {
+            let span = half * self.pitch;
+            let (x, y) = (dot(u, axis), dot(v, axis));
+            clip(w0 * span - x, w1 * span - y)?;
+            clip(w0 * span + x, w1 * span + y)?;
+        }
+        // Screen coordinates at pixel centers, plus axial depth.
+        let [cx, cy] = self.size.map(|n| (n - 1) as f64 * 0.5);
+        let endpoint = |t: f64| {
+            let p = add(mul(u, 1. - t), mul(v, t));
+            let [x, y, z] = self.project(p)?;
+            Some([cx + x, cy - y, z])
+        };
+        Some([endpoint(lo)?, endpoint(hi)?])
+    }
+}
+
+#[test]
+fn camera_up_independence_does_not_depend_on_vector_length() {
+    let mut camera = Camera {
+        name: "Oblique".into(),
+        eye: [5., 6., 7.],
+        target: [0.; 3],
+        up: [0.; 3],
+        aspect: None,
+        projection: Projection::Orthographic { height: 4. },
+    };
+    for scale in [1., -1e40, 1e-40] {
+        camera.up = mul(camera.eye, scale);
+        assert!(
+            camera
+                .frame([200; 2])
+                .is_err_and(|e| e.contains("camera up"))
+        );
+        camera.up = [0., scale, 0.];
+        assert!(camera.frame([200; 2]).is_ok());
     }
 }
 
@@ -235,7 +305,7 @@ fn fitted_cameras_enclose_each_part_box() {
                             b.max[i]
                         }
                     });
-                    let [x, y] = frame.project(p).unwrap();
+                    let [x, y, _] = frame.project(sub(p, frame.eye)).unwrap();
                     assert!(dot(sub(p, frame.eye), frame.forward) > 0.);
                     assert!(x.abs() < size[0] as f64 / 2. && y.abs() < size[1] as f64 / 2.);
                 }

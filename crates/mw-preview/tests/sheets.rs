@@ -165,6 +165,84 @@ fn boundaries_crease_tags_wire_and_back_faces_are_distinct() {
 }
 
 #[test]
+fn subpixel_faces_still_outline_a_backed_opening() {
+    // Four cells per pixel. No center ray hits a cell touching the opening.
+    let grid = shape(
+        "grid",
+        json!({
+            "width": 0.48, "depth": 0.48, "x_divisions": 96, "y_divisions": 96
+        }),
+    );
+    let mut faces: Vec<_> = grid
+        .faces()
+        .enumerate()
+        .filter(|(i, _)| !(32..64).contains(&(i % 96)) || !(32..64).contains(&(i / 96)))
+        .map(|(_, f)| f.to_vec())
+        .collect();
+    let mut points = grid.positions().to_vec();
+    let a = points.len() as u32;
+    for [x, y] in [[-0.16, -0.16], [0.16, -0.16], [0.16, 0.16], [-0.16, 0.16]] {
+        points.push([x, y, -0.005]);
+    }
+    faces.push(vec![a, a + 1, a + 2, a + 3]);
+    let mesh = Mesh::from_faces(points, &faces).unwrap();
+    let parts = [("plate", &mesh)];
+    let mut o = top(Pass::Lines);
+    let lines = render(&parts, &o).unwrap();
+    let rgb = pixels(&lines, 0);
+    let orange = [214, 75, 30];
+    for y in 96..104 {
+        assert!(rgb[y * 200 + 95..y * 200 + 97].contains(&orange));
+        assert!(rgb[y * 200 + 103..y * 200 + 105].contains(&orange));
+    }
+    // The backing's own edges are hidden just behind the front surface.
+    assert_ne!(rgb[100 * 200 + 91], orange);
+    assert_ne!(rgb[100 * 200 + 108], orange);
+    o.threads = 1;
+    assert_eq!(lines.png, render(&parts, &o).unwrap().png);
+    o.pass = Pass::Shaded;
+    assert_eq!(lines.samples, render(&parts, &o).unwrap().samples);
+}
+
+#[test]
+fn perspective_clips_open_sides_and_tagged_fold_before_projection() {
+    let mesh = Mesh::new(
+        vec![
+            [-1., -1., -2.],
+            [0., -1., -2.],
+            [1., -1., -2.],
+            [0., 2., 1.],
+        ],
+        vec![0, 1, 3, 1, 2, 3],
+        vec![0, 3, 6],
+        Default::default(),
+        vec![Crease {
+            edge: [1, 3],
+            sharpness: 1.,
+        }],
+    )
+    .unwrap();
+    let mut o = top(Pass::Lines);
+    // Leave padding around the square view so the cut is inside the PNG.
+    o.size[1] += 40;
+    o.cameras[0].aspect = Some(1.);
+    o.cameras[0].eye = [0.; 3];
+    o.cameras[0].target = [0., 0., -1.];
+    o.cameras[0].projection = Projection::Perspective {
+        vertical_fov_degrees: 90.,
+    };
+    let sheet = render(&[("sail", &mesh)], &o).unwrap();
+    let rgb = pixels(&sheet, 0);
+    let row = &rgb[120 * 200..121 * 200];
+    assert!(row[32..35].contains(&[214, 75, 30]));
+    assert!(row[165..168].contains(&[214, 75, 30]));
+    assert!(row[99..101].contains(&[39, 57, 72]));
+    // The view cuts across the face at the top without adding an edge.
+    assert_eq!(rgb[20 * 200 + 70], rgb[21 * 200 + 70]);
+    assert!(rgb[..20 * 200].iter().all(|&c| c == rgb[0]));
+}
+
+#[test]
 fn camera_json_roundtrip_and_workers_keep_pixels_identical() {
     let cube = shape("box", json!({"size":[2.,1.,0.5]}));
     let parts = [("a", &*cube)];
@@ -272,6 +350,66 @@ fn hidden_parts_groups_and_clipped_box_preserve_source_faces() {
     let k = group.samples[0].iter().position(|s| s.hit()).unwrap();
     assert_eq!(group.samples[0][k].face, 1);
     assert_eq!(pixels(&group, 0)[k], swatch.color);
+}
+
+#[test]
+fn translated_box_includes_its_far_face_and_rejects_geometry_beyond_it() {
+    let grid = shape("grid", json!({"width":2., "depth":2.}));
+    for t in [1000., 1e9] {
+        let plane = |s, z| {
+            grid.transform(|[x, y, _]| [t + s * x, t + s * y, t + z])
+                .unwrap()
+        };
+        let large = plane(1., 0.);
+        let exact = plane(0.5, 0.);
+        let behind = plane(1., -0.001);
+        let mut o = Options {
+            size: [464, 576],
+            pass: Pass::Depth,
+            focus: Some(Focus::Box {
+                min: [t - 0.5, t - 0.5, t],
+                max: [t + 0.5, t + 0.5, t + 0.25],
+            }),
+            ..Default::default()
+        };
+        let cut = render(&[("plate", &large)], &o).unwrap();
+        let outside = render(&[("plate", &behind)], &o).unwrap();
+        assert!(outside.samples[0].iter().all(|s| !s.hit()));
+        o.cameras = cut.description.cameras;
+        o.focus = None;
+        let reference = render(&[("plate", &exact)], &o).unwrap();
+        for (a, b) in cut.samples[0].iter().zip(&reference.samples[0]) {
+            assert_eq!(a.hit(), b.hit(), "translation {t}");
+            if b.hit() {
+                assert!((a.depth - b.depth).abs() < 8. * f64::EPSILON * t);
+            }
+        }
+    }
+}
+
+#[test]
+fn groups_ghost_the_selected_part_outside_the_box() {
+    let grid = shape("grid", json!({"width":2., "depth":2.}));
+    let other = grid.transform(|[x, y, _]| [x, y, 1.]).unwrap();
+    let mut o = top(Pass::Groups {
+        part: "panel".into(),
+    });
+    o.size[1] += 42;
+    o.focus = Some(Focus::Box {
+        min: [-0.5; 3],
+        max: [0.5; 3],
+    });
+    o.ghost = true;
+    let sheet = render(&[("panel", &grid), ("other", &other)], &o).unwrap();
+    assert_eq!(sheet.description.not_visible, ["other"]);
+    assert_eq!(sheet.description.panels[0].visible["panel"], 0.25);
+    assert_eq!(
+        pixels(&sheet, 0)
+            .iter()
+            .filter(|&&c| c == [205, 214, 219])
+            .count(),
+        7500
+    );
 }
 
 #[test]

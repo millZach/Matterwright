@@ -1,9 +1,9 @@
 use crate::{
-    Options, Parts, Pass, Rgb, Sample, Swatch,
+    Focus, Options, Parts, Pass, Rgb, Sample, Swatch,
     camera::Frame,
     draw::{ADDED, CHANGED, PAPER, REMOVED},
     focus::{self, Rays},
-    surface::{BOUNDARY, GHOST, INK, Surface},
+    surface::{GHOST, INK, Surface},
 };
 use mw_inspect::RayScene;
 use std::{collections::BTreeMap, thread};
@@ -32,7 +32,8 @@ pub fn views(
         .collect::<Result<BTreeMap<_, _>, String>>()?;
     let scene =
         RayScene::build(included.map(|(name, m)| (name, subset.as_ref().map_or(m, |s| &s.mesh))))?;
-    let context = if o.ghost && selected.is_some() {
+    let ghost_box = o.ghost && matches!(o.focus, Some(Focus::Box { .. }));
+    let context = if o.ghost && !ghost_box && selected.is_some() {
         Some(RayScene::build(parts.iter().copied().filter(
             |(name, _)| subset.is_some() || Some(*name) != selected,
         ))?)
@@ -42,7 +43,7 @@ pub fn views(
     let rays = Rays {
         scene,
         context: context.as_ref(),
-        ghost_box: o.ghost && selected.is_none() && o.focus.is_some(),
+        ghost_box,
         subset: subset.as_ref(),
         focus: o.focus.as_ref(),
     };
@@ -107,7 +108,12 @@ pub fn views(
         })?;
         match o.pass {
             Pass::Depth => depth(&mut view),
-            Pass::Lines => outlines(&mut view, frame),
+            Pass::Lines => {
+                outlines(&mut view, frame);
+                for (&name, surface) in &surfaces {
+                    surface.lines(frame, ids[name], &rays, &mut view);
+                }
+            }
             _ => {}
         }
         views.push(view);
@@ -138,7 +144,7 @@ fn depth(view: &mut View) {
 fn outlines(view: &mut View, frame: &Frame) {
     let [w, h] = frame.size;
     for (i, &s) in view.samples.iter().enumerate() {
-        if !s.hit() || matches!(view.colors[i], BOUNDARY | GHOST) {
+        if !s.hit() || view.colors[i] == GHOST {
             continue;
         }
         let pitch = if frame.perspective {
@@ -148,6 +154,11 @@ fn outlines(view: &mut View, frame: &Frame) {
         };
         let silhouette = |j: usize, opposite: Option<usize>| {
             let other = view.samples[j];
+            // Padding around a replayed camera is outside the image. A
+            // surface crossing that border has no silhouette there.
+            if !other.hit() && frame.ray(j % w, j / w).is_none() {
+                return false;
+            }
             // Grazing views of a continuous slope can span many pixel widths
             // in depth. Only outline a jump beyond the local slope.
             let jump = other.depth - s.depth;
