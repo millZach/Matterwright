@@ -23,7 +23,7 @@ Report first delivery and revision separately by task, group and language, inclu
 
 ## Grading files
 
-Run `python eval/tools/verify_targets.py` from the repository root. It checks recorded arithmetic, stated tolerances, verbatim source sentences and the stamp's input digest. It also checks the stamp's pads and clipped edge, the choir's treads, the molar's two sides, the manatee's paddle sections and the city's tower lines. A reviewer still checks every other region and whether each sentence supports the measurement, its thresholds and its interpretation in context.
+Run `python eval/tools/verify_targets.py` from the repository root. It checks recorded arithmetic, stated tolerances, verbatim source sentences and the stamp's input digest. It also checks the stamp's pads and clipped edge, the choir's treads, the molar's two sides, the manatee's paddle sections, the city's tower lines and both plane seats. A reviewer still checks every other region and whether each sentence supports the measurement, its thresholds and its interpretation in context.
 
 ### Grading a delivery
 
@@ -99,6 +99,7 @@ Only the following kinds are used. Fields in the middle column supplement the co
 | `volume` | None | Sum of enclosed volumes of the part's separate solid shells. Use the absolute signed tetrahedral sum per consistently oriented closed shell. |
 | `clearance` | Optional `stat` | For each solid shell of the second part, measure its minimum Euclidean distance to the first solid, including face interiors and edges. Contact, overlap or containment gives zero. Report the smallest gap (`min`, default) or the largest (`max`) to test seating of every shell. |
 | `contacts` | None | Number of unordered pairs of distinct solid shells with zero clearance, including pairs within one listed part. |
+| `contacts` on a plane | `plane`, `at`, `coverage` together | Number of solid shells of the second part seated on the first at the specified coordinate, in `count`. |
 | `contours` | `plane`, `at`, `select`, optional `region` | Count section loops of the selected type whose entire boundary lies in the region. |
 | `radial_error` | `plane`, `select`, `radius` | Worst absolute difference between the prescribed radius and distance to the coordinate axis normal to the section, over the full axial span defined below. |
 | `occupied` | `plane`, `at` | Count holes in the first part's section that each wholly contain exactly one outer contour of the second part. The entire contour must lie strictly inside the hole's loop and strictly outside every island of the first part within it. |
@@ -123,11 +124,22 @@ For `handles`, every shell must be closed and orientable with exactly two triang
 
 Only a `handles` range may use `"max": null` to require at least the integer `min` with no upper limit.
 
-A `handles` check, an `extent` check with `compare` and a `contours` check with a `region` need whole-number limits and zero tolerance. A check file that gives them anything else is malformed.
+A `handles` check, an `extent` check with `compare`, a `contours` check with a `region` and a `contacts` check on a plane need whole-number limits and zero tolerance. A check file that gives them anything else is malformed.
 
 For solid measurements, infer consistent winding within each shell. Report missing evidence if no consistent orientation exists.
 
 Measure `volume`, `contours`, `occupied`, `clearance` and `contacts` on the stored shells without first testing for self-crossings. A crossing makes a measurement undefined only if it prevents that measurement, for example when crossing contours have no clear nesting depth in the requested section.
+
+For `contacts` on a plane, give exactly two distinct parts in order. The first lies on the negative side of the plane and the second on the positive side. Set `plane` to `x`, `y` or `z` and `at` to the coordinate in the inherited length unit. Compute the export allowance ε above on both complete parts. Let a be the first part's maximum along that axis and b the minimum of one shell of the second. Count that shell only if |a − at|, |b − at| and |b − a| are each at most ε. The first two bounds limit displacement from the plane. The third independently limits penetration and stand-off.
+
+Use outward faces pointing toward the positive side on the first part and toward the negative side on the shell. Ignore edge-on faces. A triangle is **in the band** if each of its three corners is within ε of the relevant extremum (a on the first part, b on the shell). It is **flat over the part** if its plane stays within ε of that extremum at all four corners of the projected bounding rectangle of the entire first part or the individual second shell. This stronger test can amplify rounding on a small triangle.
+
+Intersect opposing triangles in projection. Keep an overlap only if both triangles are in the band, the overlap has positive area and the absolute height difference is at most ε at every overlap vertex, hence throughout the overlap. A point or edge alone never counts. A shell with no kept overlap contributes zero in either mode.
+
+- `coverage: "footprint"` requires full coverage. The footprint is the orthogonal projection of all the shell's negative-facing triangles, including those outside the band, so a fold of zero thickness does not count. The entire footprint must lie in the union of kept overlaps expanded by ±ε along both planar axes. This allows rounding at an edge without extending any triangle's plane. It also covers any part of the footprint within ε of a kept overlap, so a blade no wider than 2ε whose finely divided edge touches along its length counts as seated in both modes. A small foot under a wider pad leaves part of the footprint unsupported. This check does not establish the pad's intended outline or dimensions.
+- `coverage: "patch"` needs a kept overlap between two faces that are flat over their parts, or full coverage under the footprint rule. A flat patch of any positive area suffices. If there are kept overlaps but none between two such faces and coverage is incomplete, the row gives `no_evidence`. A finely divided tip can have contact within the allowance without establishing a seat. In the city, the check proves the two bases share a face of some size and says nothing about the rest of the foundation.
+
+Neither mode imposes symmetry or a minimum contact percentage. Invalid solids, unresolved orientation or an undecided coverage test give `no_evidence` with a reason. For an irrational expansion the grader proves coverage with a lower bound or a miss with an upper bound. The grader also reports missing evidence if it exhausts its limits of 1,000,000 polygon tests per check or 4,096 pending fragments per subtraction sequence.
 
 For sections, `plane` names the constant axis and `at` gives its coordinate for a single section. Fill each shell's section separately and take their union, even for nested shells. Volume still adds each shell's absolute volume separately. Take the planar boundary of the union, ignoring isolated tangencies and internal triangulation. Count closed contours once. From the unbounded exterior, even nesting depth selects `outer` outlines and odd depth selects `inner` holes.
 

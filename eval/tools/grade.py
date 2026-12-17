@@ -12,6 +12,7 @@ from collections import Counter
 from fractions import Fraction as Q
 from itertools import combinations
 from pathlib import Path
+from typing import NamedTuple
 
 if __name__ == "__main__":
     sys.dont_write_bytecode = True
@@ -20,6 +21,7 @@ from distance import gap2, hausdorff2
 from geometry import Undefined, bounds, clip, norm2, require, sqrt_bounds, sub
 from glb import Delivery, parse
 from obj import read_inputs, validate_input
+from seating import SEAT_MODES, seated
 from sections import occupied, radial
 from topology import Part
 from widest import closest, lowest, widest
@@ -28,6 +30,7 @@ VERSION = "1.0"
 COMMON = ("name", "kind", "parts", "units", "required")
 PER_METER = {"mm": 1000, "cm": 100}
 OPERATORS = {"lt": operator.lt, "gt": operator.gt, "ge": operator.ge}
+SEAT_FIELDS = {"plane", "at", "coverage"}
 FIELDS = {
     "extent": ({"axis", "stat"}, {"region", "against", "compare", "section"}),
     "shells": (set(), set()),
@@ -45,6 +48,10 @@ FIELDS = {
 
 def number(value):
     return type(value) in (int, Q)
+
+
+def plane_contact(c):
+    return c["kind"] == "contacts" and not SEAT_FIELDS.isdisjoint(c)
 
 
 def validate_region(box):
@@ -99,6 +106,10 @@ def validate(c, revision):
         need = need | {"plane", "at"}
     if against == "input":
         need = need | {"obj", "sha256"}
+    seat = plane_contact(c)
+    if seat:
+        need = SEAT_FIELDS
+        require(c.get("coverage") in tuple(SEAT_MODES), "invalid seat coverage")
     fields = set(COMMON) | {"source"} | need
     if "target" in c:
         fields |= {"target", "tolerance"}
@@ -114,7 +125,7 @@ def validate(c, revision):
     if against == "input":
         require(len(parts) == 1, "input comparison needs one part")
         validate_input(c)
-    elif kind in ("clearance", "occupied") or against == "mirror":
+    elif seat or kind in ("clearance", "occupied") or against == "mirror":
         require(len(parts) == 2, "expected two parts")
     elif kind not in ("contacts", "extent", "surface_error"):
         require(len(parts) == 1, "expected one part")
@@ -130,7 +141,7 @@ def validate(c, revision):
         if kind == "surface_error" and against != "input":
             valid.add("ratio")
     require(units in valid, "incorrect units")
-    if "compare" in c or kind == "handles" or (kind == "contours" and "region" in c):
+    if seat or "compare" in c or kind == "handles" or (kind == "contours" and "region" in c):
         require(c.get("tolerance", 0) == 0 and all(
             c[k].denominator == 1 for k in ("target", "min", "max") if c.get(k) is not None
         ), "expected integral counts and zero tolerance")
@@ -183,6 +194,20 @@ def diagonal2(parts):
     return norm2(sub(*bounds(p for part in parts for p in part.box)))
 
 
+class Allowance(NamedTuple):
+    squared: Q
+    radii: tuple[Q, Q]
+
+
+def export_allowance(parts, grid):
+    """Exact squared allowance and enclosing radii, all on the delivery grid."""
+    peak = max(max(p.stored_peak * grid for p in parts),
+               max(abs(x) for part in parts for p in part.box for x in p))
+    rounding, span2 = Q(peak, 2**22), diagonal2(parts)
+    squared = min(rounding**2, Q(span2, 100000**2))
+    return Allowance(squared, tuple(min(rounding, d/100000) for d in sqrt_bounds(span2)))
+
+
 def accepted(c, parts=None, scale=None):
     if "target" in c:
         t, e = c["target"], c["tolerance"]
@@ -190,11 +215,9 @@ def accepted(c, parts=None, scale=None):
     a, b = c["min"], c["max"]
     if parts is None or c["units"] not in PER_METER:
         return (a, b), (a, b)
-    factor = PER_METER[c["units"]]
-    peak = max(max(p.stored_peak * factor for p in parts),
-               max(abs(x)*scale for part in parts for p in part.box for x in p))
     # For cross-file checks the listed parts belong to the phase being judged.
-    low, high = (min(peak/2**22, d*scale/100000) for d in sqrt_bounds(diagonal2(parts)))
+    allowance = export_allowance(parts, PER_METER[c["units"]]/scale)
+    low, high = (r*scale for r in allowance.radii)
     return (a-low, b+low), (a-high, b+high)
 
 
@@ -322,6 +345,9 @@ def measure(c, parts, current, first, factor, limits):
         val = part.topology.boundaries
     elif kind == "volume":
         val = sum(s.volume for s in part.solids) * scale**3
+    elif plane_contact(c):
+        val = seated(parts, "xyz".index(c["plane"]), c["at"]/scale, c["coverage"],
+                     export_allowance(parts, current.grid))
     elif kind == "contacts":
         shells = [s for p in parts for s in p.solids]
         val = sum(gap2(a, b, True) == 0 for a, b in combinations(shells, 2))

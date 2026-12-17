@@ -6,7 +6,7 @@ from functools import cmp_to_key
 from itertools import chain
 
 from geometry import (bounds, box_distance, clip, cross, cut, dot, edges, mix, norm2,
-                      point_edge, point_face, require, sqrt_bounds, sub)
+                      point_edge, point_face, polygon_edges, require, sqrt_bounds, sub)
 
 
 def vector(a, b):
@@ -142,7 +142,7 @@ def slice_faces(groups, axis, at, *, embedded=False):
                 continue
             level |= 0 in heights
             poly = cut(face, lambda p: p[axis]-at if hi > 0 else at-p[axis])
-            for p, q in zip(poly, poly[1:]+poly[:1]):
+            for p, q in polygon_edges(poly):
                 if p[axis] == q[axis] == at and p != q:
                     a, b = ((r[(axis+1) % 3], r[(axis+2) % 3]) for r in (p, q))
                     if hi > 0:

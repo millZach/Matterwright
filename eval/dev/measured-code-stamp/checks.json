@@ -222,6 +222,22 @@
       "source": "Seat all three flat rectangular pads directly on the top at Z = 6, rising 2 above it."
     },
     {
+      "name": "seated footprints",
+      "kind": "contacts",
+      "parts": [
+        "Stock",
+        "Code"
+      ],
+      "plane": "z",
+      "at": 6,
+      "coverage": "footprint",
+      "target": 3,
+      "tolerance": 0,
+      "units": "count",
+      "required": true,
+      "source": "Seat all three flat rectangular pads directly on the top at Z = 6, rising 2 above it."
+    },
+    {
       "name": "left x min",
       "kind": "extent",
       "parts": [

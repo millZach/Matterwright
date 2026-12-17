@@ -51,6 +51,10 @@ def edges(face):
     return ((a, b), (b, c), (c, a))
 
 
+def polygon_edges(poly):
+    return zip(poly, poly[1:]+poly[:1])
+
+
 def line_key(a, b):
     """Canonical integer direction and moment for a < b."""
     d = sub(b, a)
@@ -170,8 +174,14 @@ class Tree:
         if len(faces) <= 5:
             self.faces = faces
         else:
-            axis = max(range(3), key=sub(self.box[1], self.box[0]).__getitem__)
-            order = sorted(faces, key=lambda f: sum(p[axis] for p in f))
+            low, high = self.box
+            axis = max(range(len(low)), key=lambda i: high[i]-low[i])
+            # Sums order triangles by their means. Clipped polygons may
+            # have different corner counts, so compare exact means there.
+            if len(low) == 2 and any(len(f) != 3 for f in faces):
+                order = sorted(faces, key=lambda f: Q(sum(p[axis] for p in f), len(f)))
+            else:
+                order = sorted(faces, key=lambda f: sum(p[axis] for p in f))
             mid = len(order)//2
             self.children = Tree(order[:mid]), Tree(order[mid:])
 

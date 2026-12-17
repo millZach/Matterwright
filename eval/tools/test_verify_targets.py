@@ -1,5 +1,6 @@
 """Mutate scratch copies so a broken check cannot certify itself."""
 
+import hashlib
 import re
 import shutil
 import tempfile
@@ -110,6 +111,50 @@ class Targets(unittest.TestCase):
         path.write_bytes(raw + b"\n")
         with self.assertRaisesRegex(ValueError, "initial supplied stock sha256"):
             verify(self.dev)
+
+    def test_seats_in_both_phases(self):
+        def remove_plane(row):
+            for key in ("plane", "at", "coverage"):
+                del row[key]
+
+        for task, name, alternate in [
+            ("measured-code-stamp", "seated footprints", "patch"),
+            ("invented-undercity", "joined foundations", "footprint"),
+        ]:
+            path = self.dev / task / "checks.json"
+            doc = parse(path.read_bytes())
+            seat = next(r for r in doc["initial"] if r["name"] == name)
+            doc["revision"]["replace"].append(seat)
+            path.write_text(encode(doc), encoding="utf-8")
+            for phase in ("initial", "replace"):
+                for field, value in (("parts", seat["parts"][::-1]), ("coverage", alternate),
+                                     ("plane", "y"), ("at", seat["at"] + Q(1,10**25)),
+                                     ("target", 2), ("required", False)):
+                    self.mutate(task, phase, name, lambda r: r.update({field:value}), field)
+                self.mutate(task, phase, name, remove_plane, "plane")
+
+    def test_seat_height_tracks_the_input(self):
+        # Translate the scratch blank and its dimensional targets by one mm.
+        folder = self.dev / "measured-code-stamp"
+        obj = folder / "blank.obj"
+        lines = obj.read_text(encoding="utf-8").splitlines()
+        for i, line in enumerate(lines):
+            if line.startswith("v "):
+                xy, z = line.rsplit(" ", 1)
+                lines[i] = f"{xy} {int(z)+1}"
+        raw = ("\n".join(lines) + "\n").encode()
+        obj.write_bytes(raw)
+        path = folder / "checks.json"
+        doc = parse(path.read_bytes())
+        for row in doc["initial"]:
+            if row["name"] == "supplied stock":
+                row["sha256"] = hashlib.sha256(raw).hexdigest()
+            if row.get("axis") == "z":
+                row["target"] += 1
+        path.write_text(encode(doc), encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "initial seated footprints at"):
+            verify(self.dev)
+        self.mutate(folder.name, "initial", "seated footprints", lambda r: r.update(at=7))
 
     def test_paddle_selectors_and_replacement(self):
         task = "organic-manatee"

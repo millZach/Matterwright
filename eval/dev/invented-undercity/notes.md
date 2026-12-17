@@ -1,6 +1,6 @@
 ## Capability
 
-An invented skyline has no prescribed roof pattern. Check the two surfaces for reflection, then check the gap independently. Perfect mirror images can still sit apart. Show the front and a high oblique angle.
+An invented skyline has no prescribed roof pattern. Check the two surfaces for reflection, then check the gap independently. Perfect mirror images can still sit apart. The joined foundations check proves that the bases share a face of positive area and says nothing about the rest of the foundation. Show the front and a high oblique angle.
 
 ## What the edit exposes
 
