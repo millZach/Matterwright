@@ -52,6 +52,8 @@ Use the same terms for measured objects and imaginary ones.
 | Section | Open paths and closed loops where a plane cuts a surface. |
 | Review sheet | A compact set of views that helps an agent or a person judge a particular revision. |
 | Review camera | Saved pose, projection and aspect used to hold framing across revisions. |
+| Review viewer | A page where a person turns a revision, compares it with an earlier one and leaves pins for the agent. It cannot change the model. |
+| Pin | A person's note fixed to a surface point of a named part in one revision, with the view it was made from. For example, “seat the grip on the plug” on the grip's side face. |
 | Viewport | Rectangular sample area of a panel, excluding labels, scale and axes. |
 | Visible share | Fraction of viewport pixels that hit a named part. |
 | Changed fraction | Fraction of matching rays whose nearest visible part or depth changes between revisions. |

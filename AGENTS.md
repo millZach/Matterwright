@@ -1,6 +1,6 @@
 # Working on Matterwright
 
-Build a standalone 3D engine for agents only. Keep a small Rust core running and start helpers on demand. Use Blender only for the optional export of an editable `.blend` file.
+Build a standalone 3D engine in which agents do all the modeling and people review the result. A person opens a revision in a light viewer, points at it and leaves notes for the agent. Keep a small Rust core running and start helpers on demand. Use Blender only for the optional export of an editable `.blend` file.
 
 A short creative brief, an imported scene or mesh and a dimensioned assembly must each be valid starting points. Preserve the ability to create unfamiliar geometry without registering an object type. References, rigs and connected parts are all optional.
 
@@ -17,6 +17,7 @@ Before a feature or fix, look for existing work in open issues, open and merged 
 - Keep Matterwright MIT-licensed. Check each dependency's license before adding it. Never copy or link GPL code, including Blender's and Sculta's. Link LGPL code dynamically or run it in a separate process.
 - Keep the core workflow independent of Blender. Test modeling, inspection, revision and rendering without Blender installed.
 - Low system RAM use during modeling and revision is a primary goal. Measure it with every core change. Run heavy work in helpers that exit so the system reclaims their memory.
+- People review and agents model ([decision](docs/adr/0025-people-review.md)). The review viewer shows revisions and collects pins. Every change to geometry goes through the agent's interface. Measure what the viewer costs in memory with each change to it.
 - For each number, say whether this project measured it, another project reported it or it is an estimate.
 - Do not tune the interface or acceptance criteria to a single demo. Test a change against unrelated subjects, including an invented one without reference images. Keep held-out briefs independent.
 - Preserve authored asymmetry, open surfaces, intentional separation and impossible motion when the brief calls for them. Report unknowns and avoid false precision.
@@ -31,7 +32,7 @@ Run focused checks locally, such as `cargo test --locked -p mw-engine -p mw-cli`
 
 CI jobs `Rust (ubuntu-latest)` and `Rust (windows-latest)` run `cargo fmt --all -- --check`, `cargo clippy --locked --workspace --all-targets -- -D warnings` and `cargo test --locked --workspace`. `Licenses` runs `cargo deny check licenses`.
 
-The optional visual study lives at Git tag `prototype/visual-feedback`. The [overview](README.md) explains how to open it. It illustrates an inspection decision with synthetic inputs. It cannot validate the production design.
+Two optional studies live at Git tags: `prototype/visual-feedback` illustrates an inspection decision with synthetic inputs, and `prototype/review-viewer` tries three ways for a person to point at a model. The [overview](README.md) explains how to open them. Neither can validate the production design.
 
 Start with stage 1 (Spine) of the plan. Compare RAM and edit speed with headless Blender at equivalent accuracy. Test the Python library and compact command language on the same briefs. Record the brief, inputs, revision, views, measurements, expected result and remaining gaps.
 

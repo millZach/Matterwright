@@ -1,10 +1,10 @@
 # Matterwright
 
-**Matterwright is a standalone 3D engine under development for agents only.**
+**Matterwright is a standalone 3D engine under development. Agents do the modeling and people review it.**
 
-The goal is to keep system RAM use low while agents model, inspect and revise scenes. Agents will be able to build, rig, animate, light and render a scene from a text brief alone. Photographs, drawings and dimensions can guide the work. Blender will be needed only to export an editable `.blend` file.
+The goal is to keep system RAM use low while agents model, inspect and revise scenes. Agents will be able to build, rig, animate, light and render a scene from a text brief alone. Photographs, drawings and dimensions can guide the work. A person will be able to open any revision in a light viewer, point at a spot and leave a note for the agent. Blender will be needed only to export an editable `.blend` file.
 
-**Status** · The [stage 1 engine](docs/architecture.md) accepts scripts, [Python calls](crates/mw-py/README.md) and JSON recipes, saves revisions, checks geometry, makes CPU review sheets and verifies GLB exports. This project counted 30 operations with `mw ops`. In [this project's benchmark](crates/mw-bench/README.md) on one Windows laptop, modeling half-million-face meshes peaked at an estimated 19% to 28% of headless Blender's RAM, and Blender revised them about ten times faster.
+**Status** · The [stage 1 engine](docs/architecture.md) accepts scripts, [Python calls](crates/mw-py/README.md) and JSON recipes, saves revisions, checks geometry, makes CPU review sheets and verifies GLB exports. This project counted 30 operations with `mw ops`. In [this project's benchmark](crates/mw-bench/README.md) on one Windows laptop, modeling half-million-face meshes peaked at an estimated 19% to 28% of headless Blender's RAM, and Blender revised them about ten times faster. The review viewer exists only as a [study](#try-the-review-viewer-study).
 
 ## Try a script
 
@@ -16,7 +16,7 @@ cargo run -p mw-cli -- run examples/gauge.mw --stats
 
 Repeat the command to see `measurements` hits for the unchanged parts. Copy the returned revision ID into `cargo run -p mw-cli -- sheet <revision> --to gauge.png` for a four-view review. Try the [leaning bud](examples/bud.mw) or [floating echo trap](examples/echo.mw) with the same commands.
 
-[Read the plan](docs/plan.md) · [Explore the research](docs/research.md) · [Download the visual study](https://github.com/millZach/Matterwright/archive/refs/tags/prototype/visual-feedback.zip)
+[Read the plan](docs/plan.md) · [Explore the research](docs/research.md) · [Download the visual study](https://github.com/millZach/Matterwright/archive/refs/tags/prototype/visual-feedback.zip) · [Download the review viewer study](https://github.com/millZach/Matterwright/archive/refs/tags/prototype/review-viewer.zip)
 
 ## The idea
 
@@ -40,7 +40,7 @@ An agent gives the engine a script, recipe or mesh file. After an edit, the core
 
 ## Why standalone
 
-Agents can work from scripts without a human modeling interface. To keep memory use low, the core loads geometry on demand and shares unchanged geometry across revisions.
+Agents work from scripts, so the engine needs no modeling interface for people. A person reviews instead: a [light viewer](docs/adr/0025-people-review.md) shows a revision and collects notes pinned to its surface. To keep memory use low, the core loads geometry on demand and shares unchanged geometry across revisions.
 
 Blender’s renderer, Cycles, is licensed under Apache-2.0 and builds without Blender. When the render helper exits, the system will reclaim the memory used by its copy of the scene.
 
@@ -60,6 +60,14 @@ Download the [prototype archive](https://github.com/millZach/Matterwright/archiv
 Try **Mixed errors** and change the arm bend. Then choose **No reference** and align the joint. The study shows why a camera shift, a pose mismatch and a physical gap need different corrections.
 
 The example uses synthetic geometry and known landmarks. It illustrates a feedback technique. It is excluded from the evaluation of general modeling ability.
+
+## Try the review viewer study
+
+Download the [prototype archive](https://github.com/millZach/Matterwright/archive/refs/tags/prototype/review-viewer.zip), extract it and open `review-viewer.prototype.html`. No dependencies or network access are needed to run it.
+
+Turn the plug gauge, tap the grip and type a note. The panel shows what an agent would receive: the revision, the part, the point on its surface, your view and a picture. Step to version 2 to see the pin stay in place on the corrected model. The bar at the bottom switches between pins, drawing on a frozen view and a side-by-side round.
+
+The page is throwaway code. No agent is connected, the replies in the third variant are scripted and nothing is saved. Its three models came from the engine. The [verdict](https://github.com/millZach/Matterwright/issues/40) was to start the real viewer from pins with a before and after switch. This project measured the page adding about 60 MiB to an already open Edge browser on one Windows laptop.
 
 ## First milestone
 
