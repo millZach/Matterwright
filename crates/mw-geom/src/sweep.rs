@@ -2,7 +2,7 @@ use crate::{
     Mesh, MeshBuilder, Point,
     builder::check_size,
     math::{cross, dot, length, rotate, sub, unit},
-    polygon::profile,
+    polygon::{profile, projection, turn},
     primitives::positive,
 };
 use mw_core::Params;
@@ -12,12 +12,31 @@ pub(crate) fn extrude(mut p: Params, _: &[Arc<Mesh>]) -> Result<Mesh, String> {
     let mut points = p.take_points("profile")?;
     profile(&mut points, false, true)?;
     let h = positive(&mut p, "height")?;
-    let mut out = MeshBuilder::default();
-    check_size(2 * points.len(), 6 * points.len())?;
-    out.positions.extend_from_slice(&points);
-    out.positions
-        .extend(points.iter().map(|&[x, y, _]| [x, y, h]));
-    connect(out, points.len(), false)
+    extrude_profile(points, h)
+}
+
+fn extrude_profile(points: Vec<Point>, h: f64) -> Result<Mesh, String> {
+    let width = points.len();
+    check_size(2 * width, 6 * width)?;
+    let mut out = MeshBuilder {
+        positions: points,
+        ..MeshBuilder::default()
+    };
+    out.positions.reserve_exact(width);
+    for i in 0..width {
+        let [x, y, _] = out.positions[i];
+        out.positions.push([x, y, h]);
+    }
+    connect(out, width, false)
+}
+
+#[test]
+fn extrusion_reuses_the_owned_ring_with_room_for_both_layers() {
+    let mut points = Vec::with_capacity(6);
+    points.extend([[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]]);
+    let allocation = points.as_ptr();
+    let mesh = extrude_profile(points, 1.).unwrap();
+    assert_eq!(mesh.positions().as_ptr(), allocation);
 }
 
 // Each ring is counterclockwise when viewed from ahead on the path.
@@ -158,9 +177,24 @@ pub(crate) fn sweep(mut p: Params, _: &[Arc<Mesh>]) -> Result<Mesh, String> {
         let fraction = f.distance / total;
         let scale = 1. - fraction + end_scale * fraction;
         let y = cross(f.tangent, f.x);
+        let start = out.positions.len();
         out.positions.extend(points.iter().map(|&[u, v, _]| {
             std::array::from_fn(|i| origin[i] + scale * (u * f.x[i] + v * y[i]))
         }));
+        let ring = &out.positions[start..];
+        if !ring.iter().flatten().all(|x| x.is_finite()) {
+            return Err("sweep section coordinates must be finite".into());
+        }
+        // Adding a large origin can erase one dimension even when all the
+        // samples stay distinct. The section must still span its plane.
+        let project = projection(f.tangent);
+        let (a, b) = (project(ring[0]), project(ring[1]));
+        if ring.windows(2).any(|w| w[0] == w[1])
+            || ring.first() == ring.last()
+            || ring[2..].iter().all(|&p| turn(a, b, project(p)) == 0.)
+        {
+            return Err("sweep section collapses at this path position and scale".into());
+        }
     }
     connect(out, points.len(), closed)
 }

@@ -1,4 +1,4 @@
-use crate::{Mesh, Point};
+use crate::{Mesh, Point, exact};
 
 /// Vertex indices in input winding order and the zero-based source polygon ID.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -9,16 +9,23 @@ pub struct Triangle {
 
 type Flat = [f64; 2];
 
-fn turn(a: Flat, b: Flat, c: Flat) -> f64 {
-    (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+pub(crate) fn projection(normal: Point) -> impl Fn(Point) -> Flat {
+    let normal = normal.map(f64::abs);
+    let axis = (0..3)
+        .max_by(|&i, &j| normal[i].total_cmp(&normal[j]))
+        .unwrap();
+    move |p| [p[(axis + 1) % 3], p[(axis + 2) % 3]]
 }
 
-// A point on a proposed diagonal must block either orientation of that
-// diagonal. Near cancellation, rounding can put it outside both candidate ears.
-fn on_or_inside(a: Flat, b: Flat, p: Flat, sign: f64) -> bool {
-    let x = (b[0] - a[0]) * (p[1] - a[1]);
-    let y = (b[1] - a[1]) * (p[0] - a[0]);
-    sign * (x - y) >= -8. * f64::EPSILON * (x.abs() + y.abs())
+pub(crate) fn turn(a: Flat, b: Flat, c: Flat) -> f64 {
+    let x = (b[0] - a[0]) * (c[1] - a[1]);
+    let y = (b[1] - a[1]) * (c[0] - a[0]);
+    let det = x - y;
+    if det.abs() > 8. * f64::EPSILON * (x.abs() + y.abs()).max(f64::MIN_POSITIVE) {
+        det.signum()
+    } else {
+        exact::turn(a, b, c)
+    }
 }
 
 fn intersects(a: Flat, b: Flat, c: Flat, d: Flat) -> bool {
@@ -60,14 +67,17 @@ fn validate(points: &[Flat], closed: bool) -> Result<(), String> {
 }
 
 fn winding(points: &[Flat]) -> Result<f64, String> {
-    let area: f64 = points[1..]
-        .windows(2)
-        .map(|w| turn(points[0], w[0], w[1]))
-        .sum();
-    if !area.is_finite() || area == 0. {
-        return Err("expected finite nonzero polygon area".into());
+    // A validated simple ring is convex at its lexicographic maximum.
+    // One robust turn avoids summing potentially unrepresentable areas.
+    let n = points.len();
+    let i = (0..n)
+        .max_by(|&i, &j| points[i].partial_cmp(&points[j]).unwrap())
+        .unwrap();
+    let sign = turn(points[(i + n - 1) % n], points[i], points[(i + 1) % n]);
+    if sign == 0. {
+        return Err("expected nonzero polygon area".into());
     }
-    Ok(area.signum())
+    Ok(sign)
 }
 
 // Normalize closed contours to counterclockwise, retaining the starting point.
@@ -137,14 +147,8 @@ impl Mesh {
             emit([a, b, c]);
             return Ok(());
         }
-        let normal = self.face_area_vector(face).map(f64::abs);
-        let axis = (0..3)
-            .max_by(|&i, &j| normal[i].total_cmp(&normal[j]))
-            .unwrap();
-        let project = |i: u32| {
-            let p = self.positions()[i as usize];
-            [p[(axis + 1) % 3], p[(axis + 2) % 3]]
-        };
+        let flatten = projection(self.face_area_vector(face).0);
+        let project = |i: u32| flatten(self.positions()[i as usize]);
         // Quads dominate control meshes. Keep their common path allocation-free.
         if let &[a, b, c, d] = face {
             let points = [a, b, c, d].map(project);
@@ -180,9 +184,9 @@ impl Mesh {
                     p != a
                         && p != b
                         && p != c
-                        && on_or_inside(points[a], points[b], points[p], sign)
-                        && on_or_inside(points[b], points[c], points[p], sign)
-                        && on_or_inside(points[c], points[a], points[p], sign)
+                        && sign * turn(points[a], points[b], points[p]) >= 0.
+                        && sign * turn(points[b], points[c], points[p]) >= 0.
+                        && sign * turn(points[c], points[a], points[p]) >= 0.
                 }) {
                     continue;
                 }

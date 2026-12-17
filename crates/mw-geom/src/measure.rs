@@ -1,6 +1,6 @@
 use crate::{
-    Mesh, Point,
-    math::{area_vector, cross, dot, length, sub},
+    Mesh, Point, exact,
+    math::{area_sum, cross, dot, length, scale_by, sub},
 };
 use serde::Serialize;
 
@@ -65,18 +65,17 @@ impl Shell<'_> {
         let p = |index: u32| std::array::from_fn(|i| positions[index as usize][i] * scale[i]);
         let origin = p(self.faces[0][0]);
         let mut sum = 0.;
+        let mut magnitude = 0.;
         for face in &self.faces {
-            sum += dot(sub(p(face[0]), origin), area_vector(face, p));
+            let offset = sub(p(face[0]), origin);
+            let (area, products) = area_sum(face, p);
+            sum += dot(offset, area);
+            magnitude += dot(offset.map(f64::abs), products);
         }
-        let mut volume = sum.abs() / 3.;
-        // The combined power of two need not itself fit in a float.
-        let mut exponent = exponents.iter().sum::<i32>();
-        while exponent != 0 {
-            let step = exponent.clamp(-LIMIT, LIMIT);
-            volume *= 2_f64.powi(step);
-            exponent -= step;
+        if sum.abs() <= f64::EPSILON.sqrt() * magnitude || !sum.is_normal() {
+            return exact::volume(&self.faces, positions);
         }
-        volume
+        scale_by(sum.abs() / 3., exponents.iter().sum())
     }
 }
 
@@ -190,7 +189,8 @@ impl Mesh {
     pub fn measure(&self) -> Measurements {
         let mut area = 0.;
         for face in self.faces() {
-            area += length(self.face_area_vector(face));
+            let (vector, exponent) = self.face_area_vector(face);
+            area += scale_by(length(vector), exponent);
         }
         Measurements {
             bounds: self.bounds(),

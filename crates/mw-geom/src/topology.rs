@@ -1,6 +1,6 @@
 use crate::{
     Mesh, Point,
-    math::{area_vector, unit},
+    math::{area_vector, scale_by, unit},
 };
 use std::collections::BTreeMap;
 
@@ -52,14 +52,14 @@ impl Mesh {
         }
     }
 
-    pub(crate) fn face_area_vector(&self, face: &[u32]) -> Point {
+    pub(crate) fn face_area_vector(&self, face: &[u32]) -> (Point, i32) {
         area_vector(face, |i| self.positions()[i as usize])
     }
 
     /// Unit polygon normals in face order. Zero indicates an undefined normal.
     pub fn face_normals(&self) -> Vec<Point> {
         self.faces()
-            .map(|f| unit(self.face_area_vector(f)).unwrap_or_default())
+            .map(|f| unit(self.face_area_vector(f).0).unwrap_or_default())
             .collect()
     }
 
@@ -67,12 +67,25 @@ impl Mesh {
     /// Ignores crease tags. Unused vertices and cancelling normals return zero.
     pub fn vertex_normals(&self) -> Vec<Point> {
         let mut normals = vec![[0.; 3]; self.vertex_count()];
+        let mut exponents = vec![0; self.vertex_count()];
         for face in self.faces() {
-            let v = self.face_area_vector(face);
+            let (v, exponent) = self.face_area_vector(face);
+            if v == [0.; 3] {
+                continue;
+            }
             for &i in face {
-                for (sum, x) in normals[i as usize].iter_mut().zip(v) {
-                    *sum += x;
+                let normal = &mut normals[i as usize];
+                let power = &mut exponents[i as usize];
+                if *normal == [0.; 3] {
+                    *normal = v;
+                    *power = exponent;
+                    continue;
                 }
+                let common = exponent.max(*power);
+                for (sum, x) in normal.iter_mut().zip(v) {
+                    *sum = scale_by(*sum, *power - common) + scale_by(x, exponent - common);
+                }
+                *power = common;
             }
         }
         for n in &mut normals {

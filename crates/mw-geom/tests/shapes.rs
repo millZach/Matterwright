@@ -556,3 +556,216 @@ fn mirror_seam_is_independent_of_a_large_offset_along_the_plane() {
     assert_eq!(sheet.vertex_count(), 4);
     assert_eq!(sheet.face_groups()["surface"], [0]);
 }
+
+#[test]
+fn normals_preserve_direction_and_area_weights_at_extreme_scales() {
+    let triangle = Mesh::from_faces(
+        vec![[0.; 3], [1., 1e160, 1e160], [0., 1e160, 1e160]],
+        &[vec![0, 1, 2]],
+    )
+    .unwrap();
+    let k = std::f64::consts::FRAC_1_SQRT_2;
+    for n in triangle
+        .face_normals()
+        .into_iter()
+        .chain(triangle.vertex_normals())
+    {
+        close_point(n, [0., -k, k]);
+    }
+    close(triangle.measure().surface_area, k * 1e160);
+    for r in [1e-200, 1e200] {
+        let folded = Mesh::from_faces(
+            vec![[0.; 3], [r, 0., 0.], [0., r, 0.], [0., 0., 2. * r]],
+            &[vec![0, 1, 2], vec![1, 0, 3]],
+        )
+        .unwrap();
+        let d = 5_f64.sqrt();
+        close_point(folded.vertex_normals()[0], [0., 2. / d, 1. / d]);
+    }
+}
+
+#[test]
+fn weld_keeps_nonzero_faces_even_when_products_round_to_zero_or_cancel() {
+    let tube = evaluate(json!({
+        "a":{"op":"cylinder","params":{"segments":4,"bottom_radius":1e-200,"top_radius":1e-200,"height":1e200}},
+        "out":{"op":"weld","inputs":["a"],"params":{"distance":1e-210}}
+    })).unwrap();
+    assert_eq!(tube.face_count(), 6);
+    ends(&tube, [0., 0., -1.], [0., 0., 1.]);
+    close(tube.measure().volume.unwrap() / 1e-200, 2.);
+    let n = 1 << 27;
+    let face = evaluate(json!({
+        "a":{"op":"mesh","params":{"vertices":[[0,0,0],[n,n-1,0],[n+1,n,0]],"faces":[[0,1,2]]}},
+        "out":{"op":"weld","inputs":["a"],"params":{"distance":0.125}}
+    }))
+    .unwrap();
+    assert_eq!(face.measure().surface_area, 0.5);
+}
+
+#[test]
+fn mirror_uses_local_seams_near_the_origin_and_on_distant_shells() {
+    let prism = evaluate(json!({
+        "a":{"op":"revolve","params":{
+            "profile":[[0,0,0],[1,0,0],[1,0,1],[0,0,1]],"angle":180,"segments":6
+        }},
+        "b":{"op":"rotate","inputs":["a"],"params":{"angle":90}},
+        "c":{"op":"translate","inputs":["b"],"params":{"offset":[0,-1,0]}},
+        "out":{"op":"mirror","inputs":["c"],"params":{"keep_original":true}}
+    }))
+    .unwrap();
+    assert_eq!(prism.vertex_count(), 26);
+    close(solid(&prism), 3.);
+
+    let pair = evaluate(json!({
+        "a":{"op":"box","params":{"size":[1,3,8]}},
+        "b":{"op":"translate","inputs":["a"],"params":{"offset":[0.5,0,0]}},
+        "c":{"op":"translate","inputs":["b"],"params":{"offset":[0,0,1e16]}},
+        "d":{"op":"join","inputs":["b","c"]},
+        "out":{"op":"mirror","inputs":["d"],"params":{"keep_original":true}}
+    }))
+    .unwrap();
+    assert_eq!((pair.vertex_count(), pair.face_count()), (24, 20));
+    assert_eq!(pair.measure().volume, Some(96.));
+}
+
+#[test]
+fn weld_threshold_is_strict_in_three_dimensions() {
+    for scale in [1., 2_f64.powi(600), 2_f64.powi(-600)] {
+        let vertices = [
+            [0.; 3],
+            [12. * scale, 3. * scale, 4. * scale],
+            [0., 0., 30. * scale],
+        ];
+        let run = |distance: f64| {
+            evaluate(json!({
+                "a":{"op":"mesh","params":{"vertices":vertices,"faces":[[0,1,2]]}},
+                "out":{"op":"weld","inputs":["a"],"params":{"distance":distance}}
+            }))
+            .unwrap()
+        };
+        let d = 13. * scale;
+        assert_eq!(run(d).face_count(), 1);
+        assert_eq!(run(d.next_up()).vertex_count(), 2);
+    }
+}
+
+#[test]
+fn small_turns_and_near_diagonals_survive_clipping_and_extrusion() {
+    let n = 134217728.;
+    let d = 2_f64.powi(-48);
+    for (points, area) in [
+        (
+            [[0., 0.], [n + 1., n], [n, n - 1.], [n, n - 2.], [0., -1.]],
+            n + 0.5,
+        ),
+        (
+            [
+                [0., 0.],
+                [2., 2.],
+                [2., 2. + 2. * d],
+                [1., 1. + d],
+                [0., 2. * d],
+            ],
+            3. * d,
+        ),
+    ] {
+        let profile = points.map(|[x, y]| [x, y, 0.]);
+        let face = Mesh::from_faces(profile.to_vec(), &[vec![0, 1, 2, 3, 4]]).unwrap();
+        assert_eq!(face.triangulate().unwrap().len(), 3);
+        assert_eq!(face.measure().surface_area, area);
+        let extrusion = make("extrude", json!({"profile":profile}));
+        assert_eq!(extrusion.triangulate().unwrap().len(), 16);
+        assert_eq!(extrusion.measure().volume, Some(area));
+    }
+}
+
+#[test]
+fn dominant_projection_and_winding_survive_extreme_scales() {
+    let cylinder = make(
+        "cylinder",
+        json!({"segments":4,"bottom_radius":1e-200,"top_radius":1e-200,"height":1e200}),
+    );
+    assert_eq!(cylinder.triangulate().unwrap().len(), 12);
+    let square = make("grid", json!({"width":1e154,"depth":1e154}));
+    assert_eq!(square.triangulate().unwrap().len(), 2);
+    close(square.measure().surface_area, 1e308);
+}
+
+#[test]
+fn reject_unrepresentable_primitive_samples() {
+    for (op, params, reason) in [
+        (
+            "sweep",
+            json!({"profile":[[0,0,0],[1,0,0],[0,1,0]],"path":[[1e16,0,0],[1e16,0,8]]}),
+            "section",
+        ),
+        (
+            "sweep",
+            json!({"profile":[[0,0,0],[1,1,0],[0,2,0]],"path":[[1e16,0,0],[1e16,0,8]]}),
+            "section",
+        ),
+        (
+            "torus",
+            json!({"major_radius":1e16,"minor_radius":1,"major_segments":4,"minor_segments":4}),
+            "minor_radius",
+        ),
+        (
+            "grid",
+            json!({"width":f64::from_bits(1),"depth":1e308}),
+            "width",
+        ),
+        (
+            "revolve",
+            json!({"profile":[[0,0,0],[1e100,0,0],[1e100,0,2],[0,0,2]],"closed":true,"angle":1e-322,"segments":4}),
+            "angle",
+        ),
+    ] {
+        let error = evaluate(json!({"out":{"op":op,"params":params}})).unwrap_err();
+        assert!(error.contains(reason), "{error}");
+    }
+    let prism = make(
+        "sweep",
+        json!({
+            "profile":[[0,0,0],[2,1,0],[0,2,0]],"path":[[1e16,0,0],[1e16,0,8]]
+        }),
+    );
+    assert_eq!(prism.measure().volume, Some(16.));
+}
+
+#[test]
+fn thin_torus_matches_its_exact_polygonal_volume() {
+    let r = 2_f64.powi(53);
+    let torus = make(
+        "torus",
+        json!({"major_radius":r,"minor_radius":2,"major_segments":4,"minor_segments":4}),
+    );
+    assert_eq!(torus.measure().volume, Some(4. * 8. * r));
+}
+
+#[test]
+fn mirror_and_repeat_keep_representable_large_coordinates() {
+    let vertices = [
+        [1e308, 0., 0.],
+        [1e308, 2., 0.],
+        [1e308, 0., 3.],
+        [1e308, f64::from_bits(1), 0.],
+    ];
+    let run = |op: &str, params: Value| {
+        evaluate(json!({
+            "a":{"op":"mesh","params":{"vertices":vertices,"faces":[[0,1,2]]}},
+            "out":{"op":op,"inputs":["a"],"params":params}
+        }))
+    };
+    let reflected = run("mirror", json!({})).unwrap();
+    assert_eq!(reflected.positions(), vertices.map(|[x, y, z]| [-x, y, z]));
+    let repeated = run("repeat", json!({"axis":[1,0,0],"angle":180})).unwrap();
+    assert_eq!(
+        &repeated.positions()[vertices.len()..],
+        vertices.map(|[x, y, z]| [x, -y, -z])
+    );
+    assert!(
+        run("repeat", json!({"offset":[1e308,0,0]}))
+            .unwrap_err()
+            .contains("finite")
+    );
+}

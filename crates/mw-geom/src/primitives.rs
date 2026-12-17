@@ -27,17 +27,31 @@ pub(crate) fn grid(mut p: Params, _: &[Arc<Mesh>]) -> Result<Mesh, String> {
     let vertices = (nx + 1).saturating_mul(ny + 1);
     let indices = (nx * ny).saturating_mul(4);
     check_size(vertices, indices)?;
+    for (name, length, divisions) in [("width", width, nx), ("depth", depth, ny)] {
+        if length * 0.5 == 0. || length < divisions as f64 * f64::from_bits(1) {
+            return Err(format!(
+                "{name} is too small to represent centered grid divisions"
+            ));
+        }
+    }
     out.positions.reserve_exact(vertices);
     out.indices.reserve_exact(indices);
     out.offsets.reserve_exact(nx * ny);
     let stride = (nx + 1) as u32;
     for j in 0..=ny {
         for i in 0..=nx {
-            out.positions.push([
+            let vertex = [
                 width * (i as f64 / nx as f64 - 0.5),
                 depth * (j as f64 / ny as f64 - 0.5),
                 0.,
-            ]);
+            ];
+            if j == 0 && i > 0 && vertex[0] == out.positions[i - 1][0] {
+                return Err("width is too small to represent grid divisions".into());
+            }
+            if i == 0 && j > 0 && vertex[1] == out.positions[(j - 1) * (nx + 1)][1] {
+                return Err("depth is too small to represent grid divisions".into());
+            }
+            out.positions.push(vertex);
             if i < nx && j < ny {
                 let a = (out.positions.len() - 1) as u32;
                 out.face(&[a, a + 1, a + 1 + stride, a + stride]);
@@ -48,43 +62,131 @@ pub(crate) fn grid(mut p: Params, _: &[Arc<Mesh>]) -> Result<Mesh, String> {
     out.finish()
 }
 
+// Count the stored corners, including only caps that will actually be emitted.
+// Generated meridians can do this before allocating any samples.
+struct SpinSize {
+    rings: usize,
+    poles: usize,
+    corners_per_step: usize,
+    cap_corners: usize,
+}
+
+impl SpinSize {
+    fn profile(points: &[Point], closed: bool, cap_corners: usize) -> Self {
+        let poles = points.iter().filter(|p| p[0] == 0.).count();
+        let bands = points.len() - usize::from(!closed);
+        let mut corners_per_step = 0;
+        for j in 0..bands {
+            let k = (j + 1) % points.len();
+            corners_per_step += match (points[j][0] == 0., points[k][0] == 0.) {
+                (true, true) => 0,
+                (false, false) => 4,
+                _ => 3,
+            };
+        }
+        Self {
+            rings: points.len() - poles,
+            poles,
+            corners_per_step,
+            cap_corners,
+        }
+    }
+
+    fn sphere(bands: usize) -> Self {
+        Self {
+            rings: bands - 1,
+            poles: 2,
+            corners_per_step: 4 * bands - 2,
+            cap_corners: 0,
+        }
+    }
+
+    fn torus(rings: usize) -> Self {
+        Self {
+            rings,
+            poles: 0,
+            corners_per_step: 4 * rings,
+            cap_corners: 0,
+        }
+    }
+
+    fn check(&self, n: usize, full: bool) -> Result<(), String> {
+        let steps = n + usize::from(!full);
+        check_size(
+            steps.saturating_mul(self.rings).saturating_add(self.poles),
+            n.saturating_mul(self.corners_per_step)
+                .saturating_add(self.cap_corners),
+        )
+    }
+}
+
+#[test]
+fn full_turn_capacity_excludes_end_caps() {
+    // Boundary tests use counts only, without allocating the meridians.
+    let m = 306_783_379;
+    assert!(SpinSize::torus(m).check(3, true).is_ok());
+    assert!(SpinSize::sphere(m).check(3, true).is_ok());
+    let last = u32::MAX as usize / 12;
+    assert!(SpinSize::torus(last + 1).check(3, true).is_err());
+    assert!(
+        SpinSize::sphere(2)
+            .check(u32::MAX as usize / 6, true)
+            .is_ok()
+    );
+    assert!(SpinSize::sphere(last + 2).check(3, true).is_err());
+}
+
 // Each meridian point owns a ring of vertices or a single pole. An edge between
 // poles sweeps no area. Otherwise increasing azimuth followed by profile order
 // gives the outward normal for a counterclockwise XZ contour.
-fn spin(points: &[Point], closed: bool, angle: f64, n: usize) -> Result<MeshBuilder, String> {
+fn spin(
+    size: SpinSize,
+    points: impl IntoIterator<Item = Point>,
+    closed: bool,
+    angle: f64,
+    n: usize,
+) -> Result<MeshBuilder, String> {
     let full = angle == 360.;
+    size.check(n, full)?;
     let steps = n + usize::from(!full);
-    let bands = points.len() - usize::from(!closed);
-    check_size(
-        steps * points.len(),
-        (bands * n)
-            .saturating_mul(4)
-            .saturating_add(2 * points.len()),
-    )?;
+    let count = size.rings + size.poles;
+    let bands = count - usize::from(!closed);
     let mut out = MeshBuilder::default();
-    let mut starts = Vec::with_capacity(points.len());
-    for &[r, _, z] in points {
-        starts.push(out.positions.len() as u32);
+    let mut starts = Vec::with_capacity(count + 1);
+    let mut poles = 0;
+    for [r, _, z] in points {
+        let start = out.positions.len();
+        starts.push(start as u32);
         if r == 0. {
+            poles += 1;
+            if poles > size.poles {
+                return Err("radius is too small to represent distinct rings".into());
+            }
             out.positions.push([0., 0., z]);
         } else {
             for i in 0..steps {
                 let (s, c) = sin_cos(angle * i as f64 / n as f64);
-                out.positions.push([r * c, r * s, z]);
+                let vertex = [r * c, r * s, z];
+                if i > 0
+                    && (vertex == out.positions[start + i - 1] || vertex == out.positions[start])
+                {
+                    return Err(
+                        "angle or radius too small to represent distinct angular samples".into(),
+                    );
+                }
+                out.positions.push(vertex);
             }
         }
     }
-    let at = |j: usize, i: usize| {
-        starts[j]
-            + if points[j][0] == 0. {
-                0
-            } else {
-                (i % steps) as u32
-            }
-    };
+    starts.push(out.positions.len() as u32);
+    let pole = |j: usize| starts[j + 1] - starts[j] == 1;
+    let at = |j: usize, i: usize| starts[j] + if pole(j) { 0 } else { (i % steps) as u32 };
     for j in 0..bands {
-        let k = (j + 1) % points.len();
-        if points[j][0] == 0. && points[k][0] == 0. {
+        let k = (j + 1) % count;
+        if out.positions[at(j, 0) as usize] == out.positions[at(k, 0) as usize] {
+            return Err("radius is too small to represent distinct profile samples".into());
+        }
+        if pole(j) && pole(k) {
             continue;
         }
         for i in 0..n {
@@ -102,8 +204,8 @@ fn spin(points: &[Point], closed: bool, angle: f64, n: usize) -> Result<MeshBuil
         return Err("profile cannot lie entirely on the axis".into());
     }
     if closed && !full {
-        out.cap((0..points.len()).map(|j| at(j, 0)));
-        out.cap((0..points.len()).rev().map(|j| at(j, n)));
+        out.cap((0..count).map(|j| at(j, 0)));
+        out.cap((0..count).rev().map(|j| at(j, n)));
     }
     Ok(out)
 }
@@ -120,8 +222,10 @@ pub(crate) fn cylinder(mut p: Params, _: &[Arc<Mesh>]) -> Result<Mesh, String> {
     if bottom < 0. || top < 0. || (bottom == 0. && top == 0.) {
         return Err("radii must be nonnegative with at least one positive radius".into());
     }
-    check_size(2 * n, 6 * n)?;
-    let mut out = spin(&[[bottom, 0., -half], [top, 0., half]], false, 360., n)?;
+    let points = [[bottom, 0., -half], [top, 0., half]];
+    let rings = usize::from(bottom > 0.) + usize::from(top > 0.);
+    let size = SpinSize::profile(&points, false, if caps { rings * n } else { 0 });
+    let mut out = spin(size, points, false, 360., n)?;
     out.region("side", 0);
     let start = out.face_count();
     if caps && bottom > 0. {
@@ -141,14 +245,11 @@ pub(crate) fn sphere(mut p: Params, _: &[Arc<Mesh>]) -> Result<Mesh, String> {
     let r = positive(&mut p, "radius")?;
     let n = count(&mut p, "segments", 3)?;
     let rings = count(&mut p, "rings", 2)?;
-    check_size(n * (rings - 1) + 2, (n * rings).saturating_mul(4))?;
-    let points: Vec<_> = (0..=rings)
-        .map(|j| {
-            let (s, c) = sin_cos(180. * j as f64 / rings as f64);
-            [r * s, 0., -r * c]
-        })
-        .collect();
-    let mut out = spin(&points, false, 360., n)?;
+    let points = (0..=rings).map(|j| {
+        let (s, c) = sin_cos(180. * j as f64 / rings as f64);
+        [r * s, 0., -r * c]
+    });
+    let mut out = spin(SpinSize::sphere(rings), points, false, 360., n)?;
     let n = n as u32;
     let north = out.face_count() - n;
     out.groups.insert("south".into(), (0..n).collect());
@@ -163,16 +264,16 @@ pub(crate) fn torus(mut p: Params, _: &[Arc<Mesh>]) -> Result<Mesh, String> {
     if major <= minor {
         return Err("major_radius must exceed minor_radius".into());
     }
+    if major + minor == major || major - minor == major {
+        return Err("minor_radius is too small to represent at this major_radius".into());
+    }
     let n = count(&mut p, "major_segments", 3)?;
     let m = count(&mut p, "minor_segments", 3)?;
-    check_size(n * m, (n * m).saturating_mul(4))?;
-    let points: Vec<_> = (0..m)
-        .map(|j| {
-            let (s, c) = sin_cos(360. * j as f64 / m as f64);
-            [major + minor * c, 0., minor * s]
-        })
-        .collect();
-    let mut out = spin(&points, true, 360., n)?;
+    let points = (0..m).map(|j| {
+        let (s, c) = sin_cos(360. * j as f64 / m as f64);
+        [major + minor * c, 0., minor * s]
+    });
+    let mut out = spin(SpinSize::torus(m), points, true, 360., n)?;
     out.region("surface", 0);
     out.finish()
 }
@@ -185,8 +286,9 @@ pub(crate) fn revolve(mut p: Params, _: &[Arc<Mesh>]) -> Result<Mesh, String> {
         return Err("angle must not exceed 360 degrees".into());
     }
     let n = count(&mut p, "segments", 3)?;
-    let mut out = spin(&points, closed, angle, n)?;
     let caps = u32::from(closed && angle != 360.);
+    let size = SpinSize::profile(&points, closed, 2 * caps as usize * points.len());
+    let mut out = spin(size, points, closed, angle, n)?;
     let side = out.face_count() - 2 * caps;
     out.groups.insert("side".into(), (0..side).collect());
     out.groups

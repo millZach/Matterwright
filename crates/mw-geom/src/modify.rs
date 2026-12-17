@@ -1,7 +1,7 @@
 use crate::{
-    Crease, EdgeUse, Mesh, MeshBuilder,
+    Crease, EdgeUse, Mesh, MeshBuilder, Point,
     builder::check_size,
-    math::{area_vector, dot, length, rotate, sin_cos, sub, unit},
+    math::{area_vector, closer, dot, rotate, sin_cos, sub, unit},
     primitives::{count, positive},
     topology::{edge, unite},
 };
@@ -25,6 +25,24 @@ pub(crate) fn flip(_: Params, inputs: &[Arc<Mesh>]) -> Result<Mesh, String> {
     out.finish()
 }
 
+// Reflection and rotation are linear. Leave headroom for the intermediate
+// dot products and doubled projections, then restore the original scale.
+fn transform(p: Point, apply: impl Fn(Point) -> Point) -> Point {
+    if p.iter().any(|x| x.abs() > f64::MAX / 16.) {
+        let scaled = p.map(|x| x / 16.);
+        let result = apply(scaled).map(|x| x * 16.);
+        // Another component may be subnormal. Retain any bits lost on division.
+        let remainder = sub(p, scaled.map(|x| x * 16.));
+        if remainder == [0.; 3] {
+            return result;
+        }
+        let correction = apply(remainder);
+        std::array::from_fn(|i| result[i] + correction[i])
+    } else {
+        apply(p)
+    }
+}
+
 pub(crate) fn repeat(mut params: Params, inputs: &[Arc<Mesh>]) -> Result<Mesh, String> {
     let n = count(&mut params, "count", 1)?;
     let offset = params.take_vec3("offset")?;
@@ -42,7 +60,7 @@ pub(crate) fn repeat(mut params: Params, inputs: &[Arc<Mesh>]) -> Result<Mesh, S
         out.append_with(
             mesh,
             |p| {
-                let p = rotate(p, axis, rotation);
+                let p = transform(p, |v| rotate(v, axis, rotation));
                 std::array::from_fn(|j| p[j] + step * offset[j])
             },
             false,
@@ -74,8 +92,10 @@ pub(crate) fn mirror(mut params: Params, inputs: &[Arc<Mesh>]) -> Result<Mesh, S
     let normal = unit(params.take_vec3("normal")?).ok_or("normal must have nonzero length")?;
     let mesh = &inputs[0];
     let reflect = |p| {
-        let d = dot(normal, p);
-        std::array::from_fn(|i| p[i] - 2. * (normal[i] * d))
+        transform(p, |p| {
+            let d = dot(normal, p);
+            std::array::from_fn(|i| p[i] - 2. * (normal[i] * d))
+        })
     };
     let mut out = MeshBuilder::default();
     if !params.take_boolean("keep_original")? {
@@ -85,19 +105,30 @@ pub(crate) fn mirror(mut params: Params, inputs: &[Arc<Mesh>]) -> Result<Mesh, S
     check_size(2 * mesh.vertex_count(), 2 * mesh.indices().len())?;
     out.positions.extend_from_slice(mesh.positions());
     let mut mirrored = Vec::with_capacity(mesh.vertex_count());
-    // A previous rotation can leave a small residual even on a sheet lying
-    // entirely in the plane. Bound that allowance by the part's extent so
-    // a translation along the plane cannot swallow the whole part.
-    let bounds = mesh.bounds();
-    let extent = sub(bounds.max, bounds.min).into_iter().fold(0., f64::max);
-    for (i, &p) in mesh.positions().iter().enumerate() {
+    // A previous rotation can leave a residual even at the origin. Use
+    // incident edge spans so translations and distant parts cannot set it.
+    const EPS: f64 = 4. * f64::EPSILON;
+    let mut allowance = vec![0_f64; mesh.vertex_count()];
+    for face in mesh.faces() {
+        let mut a = face[face.len() - 1] as usize;
+        for &index in face {
+            let b = index as usize;
+            let span = mesh.positions()[a]
+                .into_iter()
+                .zip(mesh.positions()[b])
+                .map(|(x, y)| (EPS * x - EPS * y).abs())
+                .fold(0., f64::max);
+            allowance[a] = allowance[a].max(span);
+            allowance[b] = allowance[b].max(span);
+            a = b;
+        }
+    }
+    for (i, (&p, local)) in mesh.positions().iter().zip(allowance).enumerate() {
         // Share each vertex with its own reflection only. Do not connect
         // disconnected inputs just because their positions coincide.
-        let scale = p.into_iter().map(f64::abs).fold(0., f64::max);
         // Allow for cancellation in the dot product on oblique planes.
-        let projection = dot(normal.map(f64::abs), p.map(f64::abs));
-        let roundoff = 4. * f64::EPSILON * scale.min(extent.max(projection));
-        if dot(normal, p).abs() <= roundoff {
+        let projection = dot(normal.map(f64::abs), p.map(|x| EPS * x.abs()));
+        if dot(normal, p).abs() <= local.max(projection) {
             mirrored.push(i as u32);
         } else {
             mirrored.push(out.positions.len() as u32);
@@ -210,7 +241,7 @@ pub(crate) fn weld(mut params: Params, inputs: &[Arc<Mesh>]) -> Result<Mesh, Str
                     while cursor != u32::MAX {
                         let j = cursor as usize;
                         let q = mesh.positions()[j];
-                        if length(sub(p, q)) < distance {
+                        if closer(p, q, distance) {
                             unite(&mut parent, i, j);
                             duplicate |= p == q;
                         }
@@ -249,7 +280,7 @@ pub(crate) fn weld(mut params: Params, inputs: &[Arc<Mesh>]) -> Result<Mesh, Str
                 .iter()
                 .enumerate()
                 .any(|(i, v)| corners[..i].contains(v))
-            && area_vector(&corners, |i| out.positions[i as usize]) != [0.; 3]
+            && area_vector(&corners, |i| out.positions[i as usize]).0 != [0.; 3]
         {
             out.face(&corners);
         }

@@ -1,6 +1,7 @@
 //! Polygon meshes, measurements and modeling operations.
 mod binary;
 mod builder;
+mod exact;
 mod math;
 mod measure;
 mod mesh;

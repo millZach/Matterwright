@@ -53,6 +53,7 @@ fn points(name: &'static str) -> Parameter {
 
 fn primitive(
     name: &'static str,
+    version: u32,
     description: &'static str,
     params: Vec<Parameter>,
     evaluate: Evaluate<Mesh>,
@@ -62,7 +63,7 @@ fn primitive(
         description,
         params,
         evaluate,
-        version: 1,
+        version,
         inputs: &[],
         repeat_last: false,
         output: "mesh",
@@ -71,13 +72,14 @@ fn primitive(
 
 fn modifier(
     name: &'static str,
+    version: u32,
     description: &'static str,
     params: Vec<Parameter>,
     evaluate: Evaluate<Mesh>,
 ) -> Operation<Mesh> {
     Operation {
         inputs: &["mesh"],
-        ..primitive(name, description, params, evaluate)
+        ..primitive(name, version, description, params, evaluate)
     }
 }
 
@@ -158,6 +160,7 @@ pub fn register(registry: &mut Registry<Mesh>) -> Result<(), String> {
     let height = || number("height", "scene", 1.);
     registry.register(primitive(
         "cylinder",
+        2,
         "Center a cylinder, frustum or cone on Z.",
         vec![
             number("bottom_radius", "scene", 1.),
@@ -170,6 +173,7 @@ pub fn register(registry: &mut Registry<Mesh>) -> Result<(), String> {
     ))?;
     registry.register(primitive(
         "sphere",
+        2,
         "Make a sphere with quad bands and triangular poles.",
         vec![
             number("radius", "scene", 1.),
@@ -180,6 +184,7 @@ pub fn register(registry: &mut Registry<Mesh>) -> Result<(), String> {
     ))?;
     registry.register(primitive(
         "torus",
+        2,
         "Turn a circular section about Z.",
         vec![
             number("major_radius", "scene", 1.),
@@ -191,6 +196,7 @@ pub fn register(registry: &mut Registry<Mesh>) -> Result<(), String> {
     ))?;
     registry.register(primitive(
         "grid",
+        2,
         "Make a centered XY sheet facing +Z.",
         vec![
             number("width", "scene", 1.),
@@ -202,12 +208,14 @@ pub fn register(registry: &mut Registry<Mesh>) -> Result<(), String> {
     ))?;
     registry.register(primitive(
         "extrude",
+        2,
         "Push a closed XY profile along +Z and cap both ends.",
         vec![points("profile"), height()],
         sweep::extrude,
     ))?;
     registry.register(primitive(
         "revolve",
+        2,
         "Turn an XZ profile (x >= 0) about Z. Close the profile for end caps on partial turns.",
         vec![
             points("profile"),
@@ -219,6 +227,7 @@ pub fn register(registry: &mut Registry<Mesh>) -> Result<(), String> {
     ))?;
     registry.register(primitive(
         "sweep",
+        2,
         "Carry a closed XY profile along an open or closed XYZ path.",
         vec![
             points("profile"),
@@ -232,25 +241,25 @@ pub fn register(registry: &mut Registry<Mesh>) -> Result<(), String> {
         repeat_last: true,
         ..modifier(
             "join",
+            1,
             "Append meshes in order without welding or cutting.",
             vec![],
             modify::join,
         )
     })?;
-    registry.register(Operation {
-        version: 2,
-        ..modifier(
-            "mirror",
-            "Reflect across an origin plane. Keeping the original welds the seam.",
-            vec![
-                vector("normal", "", [1., 0., 0.]),
-                switch("keep_original", false),
-            ],
-            modify::mirror,
-        )
-    })?;
+    registry.register(modifier(
+        "mirror",
+        3,
+        "Reflect across an origin plane. Keeping the original welds the seam.",
+        vec![
+            vector("normal", "", [1., 0., 0.]),
+            switch("keep_original", false),
+        ],
+        modify::mirror,
+    ))?;
     registry.register(modifier(
         "repeat",
+        2,
         "Step copies by rotation and offset, counting the original.",
         vec![
             integer("count", 2),
@@ -262,18 +271,21 @@ pub fn register(registry: &mut Registry<Mesh>) -> Result<(), String> {
     ))?;
     registry.register(modifier(
         "weld",
+        2,
         "Merge vertices closer than the given distance and drop collapsed faces.",
         vec![number("distance", "scene", 1e-6)],
         modify::weld,
     ))?;
     registry.register(modifier(
         "flip",
+        1,
         "Reverse every polygon's winding.",
         vec![],
         modify::flip,
     ))?;
     registry.register(modifier(
         "triangulate",
+        2,
         "Split simple polygons into triangles with the same winding.",
         vec![],
         modify::triangulate,
