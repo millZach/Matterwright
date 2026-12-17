@@ -17,6 +17,7 @@ are project choices unless identified as measurements.
 | [mw-subdiv](../crates/mw-subdiv/README.md) | Catmull-Clark refinement and limit placement with OpenSubdiv |
 | [mw-inspect](../crates/mw-inspect/README.md) | Surface queries, inspection, named checks and geometric comparisons |
 | [mw-preview](../crates/mw-preview/README.md) | CPU review and comparison sheets, camera framing and visibility evidence |
+| [mw-view](../crates/mw-view/README.md) | Browser viewer, review server and persistent pins and answers |
 | [mw-io](../crates/mw-io/README.md) | Import GLB, OBJ, STL and PLY meshes, export and verify GLB bytes |
 | [mw-py](../crates/mw-py/README.md) | Python recipe builder, revision methods and a PyO3 bridge to the engine |
 | [mw-bench](../crates/mw-bench/README.md) | Compare modeling memory and edit time against headless Blender at matching geometry |
@@ -71,6 +72,20 @@ Reopening a revision reads part IDs with `show`. Call `describe()` for measureme
 Inspection and file methods return the engine's result dictionaries.
 PyO3 releases the interpreter lock during each request. Pass `helper` to use the same process isolation
 as `mw serve`. Run `python -m matterwright reference` for Python calls and the shared protocol notes.
+
+## Reviewing a revision
+
+Run `mw review <revision>` and give the person the returned private URL. Read `mw pins <revision>`
+for checked notes. After an edit run `mw review <new> --before <old>` and send the new link.
+Use `mw pins <new> --wait 60` to wait up to a minute for a change, including a person's answer
+about an earlier pin. Waiting does not hold a mesh. Use `mw review --stop` to end all links
+for this project. Keep the project folder and its tokens private.
+
+Both requests use a one-shot process even in the Python and Rust hosts, via the configured
+helper or `mw` on PATH. The review process writes and reopens a GLB per revision and
+starts or reuses a [separate HTTP server](adr/0026-review-viewer.md). The browser sends
+scene coordinates. A `pins` process queries the stored geometry with `RayScene::closest_point`.
+Distances refer to the named part in the requested revision, even where another part is closer.
 
 ## From script to geometry
 
@@ -133,7 +148,7 @@ With the same parent, changing only script layout or a JSON call's `location` pr
 Older revisions keep their original IDs on disk. Saving an older recipe that contained locations gives it a new ID.
 
 The project defaults to `.matterwright/` in the current directory. Use `--project <folder>` to select another store.
-Files use 64 hexadecimal digits as names. Writers flush a temporary sibling and rename it into place.
+Identity-addressed files use 64 hexadecimal digits as names. Writers flush a temporary sibling and rename it into place.
 
 | Directory | Contents |
 | --- | --- |
@@ -142,6 +157,7 @@ Files use 64 hexadecimal digits as names. Writers flush a temporary sibling and 
 | `literals/` | Large arrays keyed by typed value digest |
 | `recipes/` | Normalized recipes without source locations, keyed by JSON digest |
 | `revisions/` | Records of recipe, parts, inputs, settings and parent, keyed by JSON digest |
+| `review/` | Mutable notes, answers and PNGs, generated GLBs and descriptions, server state and locks. Keep these separate from revision identity. |
 
 Runs save independent revisions by default. Use `mw run <file> --parent <revision>` to record an edit.
 Load records with `session.store().revision(id)`. `Scene::parts()` and `Revision::parts` map part names to node IDs. `Revision::diff` returns the sorted names of added, removed and changed parts.

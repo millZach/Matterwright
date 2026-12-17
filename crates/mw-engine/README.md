@@ -3,7 +3,8 @@
 Use `registry()?` for the complete operation catalog. Open `Engine::open(project, options)?`
 once per store and pass each `Request` to `engine.handle(request)`. Construct an `Action`
 and call `.into()` for a request without an ID, or deserialize [the wire types](src/protocol.rs).
-Use `Options::default()` to work in process. With `helper: Some(executable)` only
+Use `Options::default()` to work in process except for `review` and `pins`, which use
+`mw` on PATH. With `helper: Some(executable)` only
 `reference` and `show` stay local. Each other request starts `executable request --project <folder>`
 and waits for its response and exit. Use a trusted local helper and trusted paths.
 Requests run in order with no timeout. There is no implicit current revision.
@@ -19,7 +20,7 @@ including explicit null, even if request fields are wrong. Invalid JSON gets an 
 Match these failures by line order. In Rust, use `RawJson::get()` for the ID, result or error text.
 Failures include `message` and available script or node context. `mw request` and
 `mw serve` return the full envelope. Named commands print the result or diagnose on stderr.
-`mw reference` prints `result.text` directly. This project counted 10,806 characters in that
+`mw reference` prints `result.text` directly. This project counted 11,320 characters in that
 output, including the final newline, with the current registry.
 Revision references accept a full ID or a unique prefix of at least eight hex digits.
 The revision ID depends on the normalized recipe including node labels, named part IDs,
@@ -39,6 +40,8 @@ The following fields, limits and defaults are interface choices. A question mark
 | `describe` | `revision`, `parts?`, `pair_budget?` | [Descriptions](../mw-inspect/README.md). Without a budget, self-intersection is `not checked`. |
 | `check` | `revision`, [`checks`](../mw-inspect/README.md#checks), `before?` | Ordered findings. With `before` the earlier names have a reserved `before:` prefix. A failed check is a finding in a successful request. |
 | `sheet` | `revision`, `path`, [`options?`](../mw-preview/README.md), `before?` | PNG file record and description. Supply `before` for shared comparison views. |
+| `review` | `revision`, `before?`, `address?` or just `stop: true` | Private `url`, server `pid`, revision, before and units. Stop returns `stopped`. |
+| `pins` | `revision`, `wait_seconds?` | Revision, units, [checked pins and answers](../mw-view/README.md), each oldest first. |
 | `compare` | `revision`, `before`, `region?`, `samples?` | Added and removed names, identical IDs and changed surfaces. Defaults to 1,024 samples per direction. Use [group or box regions](../mw-inspect/src/compare.rs). |
 | `export` | `revision`, `path`, `meters_per_unit?`, `smooth_angle_degrees?` | GLB file record, export and disk verification reports using the same [scale and normal settings](../mw-io/README.md). |
 | `import` | `path`, `format?`, `units?` | Revision, script, units, up axis, file record and importer report including losses. Format defaults to the extension. |

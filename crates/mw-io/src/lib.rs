@@ -8,7 +8,7 @@ mod ply;
 mod stl;
 mod verify;
 
-pub use export::{Export, ExportOptions, Part, export_glb};
+pub use export::{Export, ExportOptions, Part, export_glb, meters_per_unit};
 pub use import::{Format, Import, ImportReport, ImportedPart, PartSummary, import};
 pub use verify::{ExportReport, PartCheck, verify_glb};
 

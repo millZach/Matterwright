@@ -45,6 +45,12 @@ fn execute(registry: Registry<Mesh>, mut args: impl Iterator<Item = OsString>) -
 }
 
 fn command(args: Vec<OsString>) -> Result<()> {
+    if let [cmd, root, address] = args.as_slice()
+        && cmd == "review-server"
+    {
+        let address = address.to_str().ok_or(USAGE)?.parse()?;
+        return mw_view::serve(Path::new(root), address).map_err(Into::into);
+    }
     let mut args = args.into_iter();
     let command = args.next().ok_or(USAGE)?;
     let name = command.to_str().ok_or(USAGE)?;
@@ -63,7 +69,10 @@ fn command(args: Vec<OsString>) -> Result<()> {
             ("run", Some("--stats")) => stats = true,
             ("run" | "describe", Some("--part")) => parts.push(word(args.next())?),
             ("run", Some("--parent")) => parent = Some(word(args.next())?),
-            ("check" | "sheet" | "compare", Some("--before")) => {
+            ("review", Some("--stop")) => fields["stop"] = true.into(),
+            ("review", Some("--address")) => fields["address"] = word(args.next())?.into(),
+            ("pins", Some("--wait")) => fields["wait_seconds"] = number(args.next())?,
+            ("check" | "sheet" | "compare" | "review", Some("--before")) => {
                 fields["before"] = word(args.next())?.into()
             }
             ("sheet" | "export", Some("--to")) => fields["path"] = word(args.next())?.into(),
@@ -105,7 +114,10 @@ fn command(args: Vec<OsString>) -> Result<()> {
             }
             // A host reading one reply per request gets one even when the project cannot open.
             return match Engine::open(project, Options::default()) {
-                Ok(mut engine) => respond(&bytes, |request| engine.handle(request)),
+                Ok(engine) => {
+                    let mut engine = engine.one_shot(env::current_exe()?);
+                    respond(&bytes, |request| engine.handle(request))
+                }
                 Err(e) => respond(&bytes, |request| Response::new(request.id, Err(e.into()))),
             };
         }
@@ -137,7 +149,8 @@ fn command(args: Vec<OsString>) -> Result<()> {
             fields["revision"] = revision.to_str().ok_or(USAGE)?.into();
             fields["checks"] = read_json(Path::new(checks))?;
         }
-        ("describe" | "show" | "sheet" | "compare" | "export", [revision]) => {
+        ("review", []) if fields["stop"] == true => {}
+        ("describe" | "show" | "sheet" | "compare" | "export" | "pins" | "review", [revision]) => {
             fields["revision"] = revision.to_str().ok_or(USAGE)?.into();
         }
         _ => return Err(USAGE.into()),
@@ -148,7 +161,9 @@ fn command(args: Vec<OsString>) -> Result<()> {
     let request = serde_json::from_value(fields).map_err(|e| format!("{e}\n{USAGE}"))?;
     print_result(
         name,
-        Engine::open(project, Options::default())?.handle(request),
+        Engine::open(project, Options::default())?
+            .one_shot(env::current_exe()?)
+            .handle(request),
     )
 }
 

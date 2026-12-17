@@ -4,6 +4,7 @@ mod helper;
 mod inspect;
 mod protocol;
 mod reference;
+mod review;
 pub use reference::USAGE;
 
 use mw_core::{Id, Recipe, Registry, Scene, Session};
@@ -18,6 +19,8 @@ use std::{
 };
 
 type Outcome = Result<Json, Failure>;
+/// Evaluated parts by name, in name order.
+type Meshes = Vec<(String, Arc<Mesh>)>;
 
 pub fn registry() -> Result<Registry<Mesh>, String> {
     let mut registry = Registry::default();
@@ -36,17 +39,34 @@ pub struct Options {
 pub struct Engine {
     session: Session<Mesh>,
     options: Options,
+    one_shot: Option<PathBuf>,
 }
 
 impl Engine {
     pub fn open(project: impl AsRef<Path>, options: Options) -> Result<Self, String> {
         let session = Session::open(project, registry()?, Session::<Mesh>::DEFAULT_BUDGET)
             .map_err(|e| e.to_string())?;
-        Ok(Self { session, options })
+        Ok(Self {
+            session,
+            options,
+            one_shot: None,
+        })
+    }
+
+    /// Only the single-request CLI process should retain review geometry.
+    pub fn one_shot(mut self, executable: PathBuf) -> Self {
+        self.one_shot = Some(executable);
+        self
     }
 
     pub fn handle(&mut self, request: Request) -> Response {
-        if let Some(helper) = &self.options.helper
+        let review = matches!(request.action, Action::Review { .. } | Action::Pins { .. });
+        let helper = self
+            .options
+            .helper
+            .as_deref()
+            .or_else(|| (review && self.one_shot.is_none()).then_some(Path::new("mw")));
+        if let Some(helper) = helper
             && !matches!(request.action, Action::Reference {} | Action::Show { .. })
         {
             return match helper::send(helper, self.session.store().root(), &request) {
@@ -115,6 +135,16 @@ impl Engine {
                 before,
                 options,
             } => self.sheet(&revision, &path, before.as_deref(), &options),
+            Action::Review {
+                revision,
+                before,
+                address,
+                stop,
+            } => self.review(revision.as_deref(), before.as_deref(), address, stop),
+            Action::Pins {
+                revision,
+                wait_seconds,
+            } => self.pins(&revision, wait_seconds.unwrap_or_default()),
             Action::Compare {
                 revision,
                 before,
@@ -233,7 +263,7 @@ impl Engine {
         Ok((id, self.session.reopen(id)?))
     }
 
-    fn meshes(&mut self, scene: &Scene) -> mw_core::Result<Vec<(String, Arc<Mesh>)>> {
+    fn meshes(&mut self, scene: &Scene) -> mw_core::Result<Meshes> {
         scene
             .outputs()
             .keys()

@@ -85,6 +85,7 @@ result = mw.import_file({_args(import_file)})  {help_text["import"]}
 Open the import result with mw.revision(result["revision"], project=...).
 On a reopened revision, rev.parts maps names to IDs and rev.describe() gives measurements.
 Set helper to the mw executable to run geometry requests in fresh processes.
+Review and pins require helper or mw on PATH.
 Revision methods and import_file return result dictionaries. On failure mw.Error has message and details.
 Use dictionaries and lists for checks, regions and options (JSON true/false/null become True/False/None).
 ? means optional.

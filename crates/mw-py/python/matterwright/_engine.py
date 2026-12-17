@@ -70,6 +70,16 @@ class Revision:
     def show(self) -> Record:
         return self._send("show")
 
+    def review(
+        self, before: "Revision | str | None" = None, address: str | None = None, stop: bool = False
+    ) -> Record:
+        if stop:
+            return request(self._engine, "review", stop=True, before=revision_id(before), address=address)
+        return self._send("review", before=revision_id(before), address=address)
+
+    def pins(self, wait_seconds: float | None = None) -> Record:
+        return self._send("pins", wait_seconds=wait_seconds)
+
     def describe(self, parts: list[str] | None = None, pair_budget: int | None = None) -> Record:
         return self._send("describe", parts=parts, pair_budget=pair_budget)
 

@@ -22,6 +22,7 @@ mw-lang = { path = "../mw-lang" }
 mw-inspect = { path = "../mw-inspect" }
 mw-preview = { path = "../mw-preview" }
 mw-io = { path = "../mw-io" }
+mw-view = { path = "../mw-view" }
 blake3.workspace = true
 serde.workspace = true
 serde_json = { workspace = true, features = ["raw_value"] }

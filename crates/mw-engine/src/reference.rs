@@ -10,6 +10,8 @@ usage: mw ops [--json]
        mw describe <revision> [--part <name>]... [--pair-budget <pairs>]
        mw check <revision> <checks.json> [--before <revision>]
        mw sheet <revision> --to <png> [--options <options.json>] [--before <revision>]
+       mw review <revision> [--before <revision>] [--address <ip:port>] | mw review --stop
+       mw pins <revision> [--wait <seconds>]
        mw compare <revision> --before <revision> [--region <region.json>] [--samples <count>]
        mw export <revision> --to <glb> [--meters-per-unit <scale>] [--smooth-angle <degrees>]
        mw import <file> [--format <glb|obj|stl|ply>] [--units <label>]
@@ -45,6 +47,8 @@ parts is an array of names. stats is a boolean. pair_budget caps the number of t
 Use positive integer samples (compare defaults to 1024 per direction).
 GLB export accepts m, mm, cm, km, in or ft. A positive meters_per_unit overrides any label.
 Normals are flat unless smooth_angle_degrees is supplied (0 to 180 inclusive).
+review address is ip:port (default 127.0.0.1 and a free port). stop takes no other field.
+pins wait_seconds is 0 or more and returns early when a note or answer arrives.
 
 Checks
 Supply an array of objects with name, part, measure, target, units and required.
