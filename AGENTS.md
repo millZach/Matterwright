@@ -25,9 +25,9 @@ Before a feature or fix, look for existing work in open issues, open and merged 
 
 ## How to verify work today
 
-Read the [architecture](docs/architecture.md). Try `cargo run -p mw-cli -- ops` and run `cargo run -p mw-cli -- run examples/box.recipe.json --stats` twice. The second run should hit disk without recomputing geometry.
+Read the [architecture](docs/architecture.md). Run `cargo run -p mw-cli -- reference` for the text an agent works from, then run `cargo run -p mw-cli -- run examples/gauge.mw --stats` twice. The second run should hit disk without recomputing geometry. Pass the returned revision to `cargo run -p mw-cli -- sheet <revision> --to target/gauge.png` and look at the sheet.
 
-Run focused checks locally, such as `cargo test -p mw-cli --test process`. Check staged changes with `git diff --cached --check`. Follow changed links in the rendered documentation and verify the remote revision after pushing.
+Run focused checks locally, such as `cargo test --locked -p mw-engine -p mw-cli`. Check staged changes with `git diff --cached --check`. Follow changed links in the rendered documentation and verify the remote revision after pushing.
 
 CI jobs `Rust (ubuntu-latest)` and `Rust (windows-latest)` run `cargo fmt --all -- --check`, `cargo clippy --locked --workspace --all-targets -- -D warnings` and `cargo test --locked --workspace`. `Licenses` runs `cargo deny check licenses`.
 

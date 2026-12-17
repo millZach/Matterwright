@@ -119,6 +119,25 @@ fn two_parts_have_exact_colors_shares_and_legend() {
 }
 
 #[test]
+fn comparison_colors_follow_the_sorted_union_of_names() {
+    let cube = shape("box", json!({}));
+    let left = cube.transform(|[x, y, z]| [x - 1., y, z]).unwrap();
+    let right = cube.transform(|[x, y, z]| [x + 1., y, z]).unwrap();
+    let mut o = top(Pass::Parts);
+    o.size = [648, 330];
+    let sheet = compare(&[("west", &left)], &[("east", &right)], &o).unwrap();
+    let desc = &sheet.description;
+    assert_eq!(desc.parts, ["east", "west"]);
+    for (panel, id) in [(0, 1), (1, 0)] {
+        let key = &desc.legend[id];
+        assert_eq!(key.name, desc.parts[id]);
+        let hit = sheet.samples[panel].iter().position(|s| s.hit()).unwrap();
+        assert_eq!(sheet.samples[panel][hit].part as usize, id);
+        assert_eq!(pixels(&sheet, panel)[hit], key.color);
+    }
+}
+
+#[test]
 fn boundaries_crease_tags_wire_and_back_faces_are_distinct() {
     let grid = shape("grid", json!({"x_divisions":2,"width":2.}));
     let cube = shape("box", json!({}));
@@ -358,11 +377,12 @@ fn comparison_uses_names_and_only_visible_depth_or_identity_changes() {
     assert_eq!(same.description.panels[2].changed_fraction, Some(0.));
     let second = [("fixed", &fixed), ("movable", &moved)];
     let diff = compare(&first, &second, &o).unwrap();
+    assert_eq!(diff.description.parts, ["fixed", "movable"]);
     let mask = &diff.samples[2];
     assert_eq!(diff.description.panels[2].changed_fraction, Some(0.125));
     let colors = pixels(&diff, 2);
     for (k, s) in mask.iter().enumerate() {
-        let moved = diff.samples[0][k].part == 0 || diff.samples[1][k].part == 0;
+        let moved = diff.samples[0][k].part == 1 || diff.samples[1][k].part == 1;
         assert_eq!(s.hit(), moved);
         assert_eq!(colors[k] != colors[0], moved);
     }

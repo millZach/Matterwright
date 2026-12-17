@@ -1,0 +1,9 @@
+# A folded flower bud leaning away from its stem.
+units cm
+base=box size=[4,3,3]
+neck=extrude_faces base group="z_max" distance=2
+tip=move_faces neck group="z_max" factors=[0.3,0.5,1] offset=[1.4,-0.5,0.6]
+petals=subdivide tip levels=3
+stem=cylinder bottom_radius=0.16 top_radius=0.26 height=3 | translate offset=[0,0,-2.5]
+part petals=petals
+part stem=stem
