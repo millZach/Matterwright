@@ -5,3 +5,9 @@ allow = [
     "Unicode-3.0", "Unicode-DFS-2016", "MPL-2.0",
 ]
 unused-allowed-license = "allow"
+exceptions = [
+    # OpenSubdiv's Tomorrow Open Source Technology License, see ADR 0014.
+    { crate = "opensubdiv-core-sys@0.1.0", allow = ["Pixar"] },
+    # Bundled libc++ files for wasm32 only, see ADR 0013.
+    { crate = "manifold3d-sys@4.0.1", allow = ["Apache-2.0 WITH LLVM-exception"] },
+]

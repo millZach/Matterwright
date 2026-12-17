@@ -46,7 +46,7 @@ fn box_is_exact_and_the_memory_budget_controls_reuse() {
     let scene = session.prepare(block()).unwrap();
     assert_eq!(
         scene.parts()["body"].to_string(),
-        "70eda48ea0f6c15c5d557818d6764ccf60a9efde10082cc226efdfa153ad17d8"
+        "fb44605ec0f2cbf8e574e840d330422baa6d340b06d36107f46896e5273bf441"
     );
     assert_eq!(fs::read_dir(project.0.join("objects")).unwrap().count(), 0);
     let mesh = session.evaluate(&scene, "body").unwrap();

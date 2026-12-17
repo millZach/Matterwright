@@ -1,0 +1,3 @@
+units mm
+raised=box size=[2,4,6] | translate offset=[0,0,3]
+part body=raised

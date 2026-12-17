@@ -1,0 +1,10 @@
+units cm
+foot=box size=[8,5,1]
+post=box size=[1,1,16] | translate offset=[0,0,8]
+arm=box size=[14,1,1] | rotate angle=15 | translate offset=[2,0,16]
+fin=box size=[2,0.5,5]
+left=translate fin offset=[-3,-1,12]
+right=rotate fin angle=-30 | translate offset=[7,1,11]
+tip=translate fin offset=[2,0,10]
+mobile=collect foot post arm left right tip serial=7 locked=true label="Wind harp"
+part harp=mobile
