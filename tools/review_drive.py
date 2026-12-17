@@ -19,7 +19,9 @@ EDITS = {
     "bud": ("[1.4,-0.5,0.6]", "[1.9,-0.5,0.6]", "Lean the tip farther out."),
     "echo": ("[0,0,3]", "[0,0,2.5]", "Bring the bead closer to the membrane."),
 }
-SIGNAL = """plate=box size=[8,5,0.5] | translate offset=[0,0,-2.75]
+SIGNAL = """blank=box size=[8,5,0.5] | translate offset=[0,0,-2.75]
+slot=box size=[1.6,2.5,1] | translate offset=[2,0.5,-2.75]
+plate=difference blank slot
 shield=box size=[7,0.4,5] | translate offset=[0,-1.5,0]
 signal=box size=[1.4,1.2,1.5] | translate offset=[-1,1.5,-0.25]
 part base=plate
@@ -108,7 +110,8 @@ def visibility(page, *hidden):
     assert marks.count() == len(hidden)
     for i, expected in enumerate(hidden):
         mark = marks.nth(i)
-        assert mark.get_attribute("data-hidden") == str(expected).lower()
+        actual = mark.get_attribute("data-hidden")
+        assert actual == str(expected).lower(), (i+1, "hidden", actual, "expected", expected)
         opacity = mark.evaluate("m => +getComputedStyle(m).opacity")
         assert 0 < opacity < .7 if expected else opacity == 1
 
@@ -135,13 +138,18 @@ def wheel(page, near=False):
         print(f"wheel at near limit · drift {drift:.2f} CSS px")
 
 
-def phone(browser, review, shot, errors, signal=False):
+def open_phone(browser, review, errors):
     page = browser.new_page(viewport={"width": 390, "height": 844}, has_touch=True,
                             is_mobile=True, device_scale_factor=2)
     watch(page, errors)
     page.goto(review["url"])
     page.wait_for_selector("body[data-ready]")
     page.locator("#toggle").tap()
+    return page
+
+
+def phone(browser, review, shot, errors, signal=False):
+    page = open_phone(browser, review, errors)
     if signal:
         page.locator("#before").tap()
         visibility(page, True, False)
@@ -265,7 +273,31 @@ def ten_pins(page, working, command, revision, out, large):
     time_turn(page)
 
 
+def grown_views(page, shot, touch=False):
+    suffix = "-phone" if touch else ""
+    assert page.locator("#after").get_attribute("aria-pressed") == "true"
+    visibility(page, True, False)
+    page.screenshot(path=shot("grown-hidden" + suffix), scale="css")
+    note = page.locator("article p").first
+    if touch:
+        note.tap()
+        page.wait_for_timeout(300)
+    else:
+        note.click()
+        page.mouse.move(50, 100)
+    visibility(page, False, True)
+    page.screenshot(path=shot("grown-visible" + suffix), scale="css")
+
+
 def signal_check(browser, page, run, base, store, shot, errors):
+    def compare(source):
+        changed = store.parent / "changed.mw"
+        changed.write_text(source)
+        after = run("run", changed, "--parent", base["revision"])
+        both = run("review", after["revision"], "--before", base["revision"])
+        visit(page, both)
+        return both
+
     # From the right the signal is exposed. From the front the shield covers
     # it. From the left the opposite face of the signal itself is in the way.
     turn(page, -105)
@@ -295,11 +327,31 @@ def signal_check(browser, page, run, base, store, shot, errors):
     page.locator(".recall").first.press("Enter")
     assert math.dist(side, marker(page)) < 1
 
-    changed = store.parent / "base.mw"
-    changed.write_text(SIGNAL.split("part shield")[0])
-    after = run("run", changed, "--parent", base["revision"])
-    both = run("review", after["revision"], "--before", base["revision"])
-    visit(page, both)
+    # The signal's +X face grows from -0.3 to +0.2, past the old spot.
+    grown = SIGNAL.replace("[1.4,1.2,1.5]", "[2.4,1.9,2.3]")
+    both = compare(grown)
+    grown_views(page, shot)
+    assert math.dist(side, marker(page)) < 1
+    turn(page, 335)
+    visibility(page, True, True)
+    mobile = open_phone(browser, both, errors)
+    mobile.wait_for_timeout(300)  # Let the Notes button's tap highlight fade.
+    grown_views(mobile, shot, touch=True)
+    mobile.close()
+    print("grown signal · hidden behind shield, visible from saved side, hidden from opposite side")
+
+    compare(grown.replace("part signal=", "part replacement="))
+    page.locator("article p").first.click()
+    visibility(page, True, True)
+    print("renamed part over the old spot · hidden")
+
+    compare(SIGNAL.replace("[-1,1.5,-0.25]", "[-2.8,0,-0.25]"))
+    visibility(page, True, False)
+    turn(page, -105)
+    visibility(page, False, True)
+    print("moved signal · old spot hidden behind shield, visible in open air")
+
+    both = compare(SIGNAL.split("part shield")[0])
     visibility(page, False, False)
     front = marker(page)
     page.locator("#before").click()
@@ -317,6 +369,26 @@ def signal_check(browser, page, run, base, store, shot, errors):
     wheel(page, near=True)
     phone(browser, both, shot("phone"), errors, signal=True)
     print("shield, opposite face, exposed air, mouse and touch recall passed")
+
+    # Pin the far inner wall of the slot. Lower the eye until the near wall
+    # blocks it, while the pinned face still points toward the viewer.
+    visit(page, run("review", base["revision"]))
+    page.locator("article p").first.click()
+    page.mouse.click(478, 586)
+    submit(page, "Round the inside of this slot.")
+    wall = run("pins", base["revision"])["pins"][-1]
+    verify(store, base, wall)
+    assert wall["part"] == "base" and wall["normal"] == [1, 0, 0]
+    assert math.isclose(wall["point"][0], 1.2, abs_tol=1e-6)
+    visibility(page, False, True, False)
+    turn(page, 0, -55)
+    visibility(page, False, True, True)
+    compare(grown)
+    page.locator("article p").last.click()
+    visibility(page, False, True, False)
+    turn(page, 0, -55)
+    visibility(page, False, True, True)
+    print("inner wall · hidden through near wall on original and unchanged base")
 
 
 def drive(args, browser, page, script, store, measure=False, errors=None):
@@ -393,8 +465,11 @@ def drive(args, browser, page, script, store, measure=False, errors=None):
         visit(page, both)
         page.locator("#before").click()
         assert page.locator("#revision").text_content() == base["revision"][:8]
+        expected = (False, True) if script.stem == "echo" else (False,)
+        visibility(page, *expected)
         page.screenshot(path=shot("before"))
         page.locator("#after").click()
+        visibility(page, *expected)
         turn(page, 125, -60)
         moved = marker(page)
         assert math.dist(original, moved) > 5
@@ -412,15 +487,21 @@ def drive(args, browser, page, script, store, measure=False, errors=None):
         page.locator("#reset").click()
         pin(page)
         submit(page, "Check this spot on the new version.")
-        verify(store, after, run("pins", after["revision"])["pins"][0])
+        new_pin, = run("pins", after["revision"])["pins"]
+        verify(store, after, new_pin)
+        if script.stem == "gauge":
+            page.locator("article img").last.evaluate("img => img.decode()")
+            (store / new_pin["picture"]).unlink()
         turn(page, 125, -60)
         moved = marker(page)
         page.locator(".remove").last.click()
         page.get_by_text("Note removed", exact=True).wait_for()
         assert marker(page) == moved
         assert not run("pins", after["revision"])["pins"]
+        assert page.locator("article").count() == len(expected)
         print("wheel, text recall, Fixed, Still wrong and Remove passed")
         if script.stem == "gauge":
+            print("Remove with picture already gone · note left the page and store without reload")
             # Core rejects recipes without outputs. Exercise the page guard independently.
             page.route("**/scene", lambda route: route.fulfill(json={"after": {"parts": []}}), times=1)
             page.reload()

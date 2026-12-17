@@ -239,10 +239,11 @@ function misses(boxes,b,o,d,far) {
   return false;
 }
 
-function cast(parts,eye,direction) {
+function cast(parts,eye,direction,skipPart) {
   const d=toGlb(direction);
   let hit=null, best=Infinity;
   for (const {name,metersPerUnit,origin,vertices:v,indices:ix,bounds} of parts) {
+    if (name===skipPart) continue;
     const o=toGlb(times(minus(eye,origin),metersPerUnit));
     let index=-1, nearest=best*metersPerUnit;
     for (let start=0,b=0;start<ix.length;start+=BLOCK,b+=6) {
@@ -263,15 +264,33 @@ function cast(parts,eye,direction) {
   return hit;
 }
 
-function covered(parts,eye,pin) {
+// An older pin may now lie inside its part or in air. Check contact once per
+// pin and revision. Only the named part matters here, even if another part
+// now blocks the original view. Pin numbers survive a refresh of the notes.
+function onSurface(model,pin) {
+  if (model.revision===pin.revision) return true;
+  const contact=model.contact??=new Map();
+  if (!contact.has(pin.number)) {
+    const part=model.meshes.find(p=>p.name===pin.part);
+    const eye=pin.camera.eye, ray=minus(pin.point,eye);
+    const hit=part && cast([part],eye,unit(ray));
+    contact.set(pin.number,!!hit && norm(minus(pin.point,hit.point))<=norm(ray)*1e-9);
+  }
+  return contact.get(pin.number);
+}
+
+function covered(model,eye,pin) {
   const ray=minus(pin.point,eye);
-  const hit=cast(parts,eye,unit(ray));
+  // Open sheets can be pinned from either side. Keep the original side even
+  // when the spot no longer touches the part, and test all other parts.
+  const away=dot(ray,pin.normal)*dot(minus(pin.point,pin.camera.eye),pin.normal)<0;
+  const attached=onSurface(model,pin);
+  if (!attached && away) return true;
+  const hit=cast(model.meshes,eye,unit(ray),attached?undefined:pin.part);
   if (!hit) return false;
   const gap=minus(pin.point,hit.point);
-  // Ignore roundoff when the ray ends on the picked triangle. An open sheet
-  // can be pinned from either side, so compare with the side originally seen.
   if (norm(gap)>norm(ray)*1e-9) return dot(gap,ray)>0;
-  return hit.part===pin.part && dot(ray,pin.normal)*dot(minus(pin.point,pin.camera.eye),pin.normal)<0;
+  return hit.part===pin.part && away;
 }
 
 // Screen offsets are in units of depth. A fixed pointer needs the same pan
@@ -449,7 +468,7 @@ function draw() {
     mark.className=pin===draft?"marker draft":"marker";
     if (pin!==draft) {
       mark.pin=pin;
-      mark.dataset.hidden=covered(current.meshes,shown.eye,pin);
+      mark.dataset.hidden=covered(current,shown.eye,pin);
     }
     mark.textContent=pin.number??"+";
     mark.style.left=pos[0]+"px"; mark.style.top=pos[1]+"px";

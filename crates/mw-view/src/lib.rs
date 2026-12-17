@@ -229,7 +229,10 @@ impl Records {
         self.pins.retain(|p| p.number != number);
         self.answers.retain(|a| a.pin != number);
         self.save(root)?;
-        fs::remove_file(root.join(picture(number)))
+        match fs::remove_file(root.join(picture(number))) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+            result => result,
+        }
     }
 
     fn visible(mut self, pair: Pair) -> Self {
