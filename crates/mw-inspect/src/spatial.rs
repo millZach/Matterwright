@@ -197,20 +197,30 @@ impl<'a> Surface<'a> {
         );
         result
     }
-    pub fn crossings(&self, ray: &Ray, distances: &mut Vec<f64>) {
+    pub fn crossings(&self, ray: &Ray, closed: &[bool], distances: &mut Vec<(f64, bool)>) -> bool {
         let mut limit = f64::MAX;
         distances.clear();
         self.tree.visit(
             &mut limit,
             |b| ray.entry(b),
             |t, _| {
-                if let Some(d) = ray.intersection(self.points(t)) {
-                    distances.push(d);
+                if closed[t.face as usize]
+                    && let Some(d) = ray.intersection(self.points(t))
+                {
+                    distances.push((d, dot(normal(self.points(t)), ray.direction) > 0.));
                 }
             },
         );
-        distances.sort_unstable_by(f64::total_cmp);
-        distances.dedup_by(|a, b| (*a - *b).abs() <= 32. * f64::EPSILON * a.abs().max(b.abs()));
+        distances.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
+        // Same-facing hits can share a triangulation edge. Opposite-facing
+        // hits at the same depth can be a graze, so retry on another line.
+        let mut ambiguous = false;
+        distances.dedup_by(|a, b| {
+            let same = (a.0 - b.0).abs() <= 32. * f64::EPSILON * a.0.abs().max(b.0.abs());
+            ambiguous |= same && a.1 != b.1;
+            same
+        });
+        !ambiguous && distances.len().is_multiple_of(2)
     }
 }
 
@@ -274,7 +284,10 @@ impl<'a> RayScene<'a> {
     }
 
     pub fn cast_ray(&self, origin: Point, direction: Point) -> Result<Option<Hit<'a>>, String> {
-        let ray = Ray::new(query_point(origin)?, unit(direction)?);
+        // Project using the original direction, but measure in scene units.
+        let normalized = unit(direction)?;
+        let mut ray = Ray::new(query_point(origin)?, direction);
+        ray.direction = normalized;
         let mut result = None;
         let mut limit = f64::MAX;
         self.parts.visit(

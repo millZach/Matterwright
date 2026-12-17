@@ -39,8 +39,9 @@ pub fn extent(mesh: &Mesh, group: Option<&str>, direction: Point) -> Result<Exte
     let mut min = f64::INFINITY;
     let mut max = f64::NEG_INFINITY;
     let mut points = [[0.; 3]; 2];
+    let mut origin = None;
     let mut visit = |p| {
-        let x = finite(dot(p, axis))?;
+        let x = finite(dot(sub(p, *origin.get_or_insert(p)), axis))?;
         if x < min {
             min = x;
             points[0] = p;
@@ -66,8 +67,8 @@ pub fn extent(mesh: &Mesh, group: Option<&str>, direction: Point) -> Result<Exte
         return Err("empty face group has no extent".into());
     }
     Ok(Extent {
-        min,
-        max,
+        min: finite(dot(points[0], axis))?,
+        max: finite(dot(points[1], axis))?,
         length: finite(max - min)?,
         points,
     })
@@ -83,7 +84,10 @@ pub fn directional_distance(
 ) -> Result<f64, String> {
     let a = extent(a, group_a, direction)?;
     let b = extent(b, group_b, direction)?;
-    finite((a.min - b.max).max(b.min - a.max).max(0.))
+    let axis = unit(direction)?;
+    let ab = finite(dot(sub(b.points[0], a.points[1]), axis))?;
+    let ba = finite(dot(sub(a.points[0], b.points[1]), axis))?;
+    Ok(ab.max(ba).max(0.))
 }
 
 fn average_normal(mesh: &Mesh, group: &str) -> Result<Point, String> {

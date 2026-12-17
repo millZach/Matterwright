@@ -143,22 +143,7 @@ pub fn section(mesh: &Mesh, plane: Plane) -> Result<Section, String> {
         b
     });
     let perimeter = finite(loops.iter().map(|path| path.perimeter).sum())?;
-    // Even-odd fill subtracts holes without requiring a particular winding.
-    let area = if loops.iter().all(|path| path.closed) {
-        let mut sum = 0.;
-        for (i, path) in loops.iter().enumerate() {
-            let depth = loops
-                .iter()
-                .enumerate()
-                .filter(|(j, other)| *j != i && inside(path.points[0], &other.points, axes))
-                .count();
-            let sign = if depth.is_multiple_of(2) { 1. } else { -1. };
-            sum += sign * path.area.unwrap();
-        }
-        Some(finite(sum)?)
-    } else {
-        None
-    };
+    let area = filled_area(&loops, axes).map(finite).transpose()?;
     Ok(Section {
         plane,
         axes,
@@ -169,17 +154,64 @@ pub fn section(mesh: &Mesh, plane: Plane) -> Result<Section, String> {
     })
 }
 
-fn inside(p: Point, points: &[Point], axes: [Point; 2]) -> bool {
-    let mut odd = false;
-    for (&a, &b) in points.iter().zip(points.iter().cycle().skip(1)) {
-        let [x, y] = axes.map(|axis| dot(sub(a, p), axis));
-        let [u, v] = axes.map(|axis| dot(sub(b, p), axis));
-        if (y > 0.) != (v > 0.) && x + (u - x) * (y / (y - v)) > 0. {
-            odd = !odd;
+// Between successive vertex heights each contour edge is linear. Pair
+// crossings by parity and integrate the trapezoids. A point contact at a
+// slab boundary has zero width, and coincident edges cancel in pairs.
+fn filled_area(loops: &[Contour], axes: [Point; 2]) -> Option<f64> {
+    let Some(first) = loops.first() else {
+        return Some(0.);
+    };
+    let project = |p| axes.map(|axis| dot(sub(p, first.points[0]), axis));
+    let mut edges = Vec::new();
+    let mut levels = Vec::new();
+    for path in loops {
+        if !path.closed {
+            return None;
+        }
+        for (&a, &b) in path.points.iter().zip(path.points.iter().cycle().skip(1)) {
+            let (a, b) = (project(a), project(b));
+            levels.push(a[1]);
+            if a[1] != b[1] {
+                edges.push(if a[1] < b[1] { (a, b) } else { (b, a) });
+            }
         }
     }
-    odd
+    levels.sort_unstable_by(f64::total_cmp);
+    levels.dedup();
+    edges.sort_unstable_by(|(a, _), (b, _)| a[1].total_cmp(&b[1]));
+    let mut pending = edges.into_iter().peekable();
+    let mut active = Vec::new();
+    let mut spans = Vec::new();
+    let mut area = 0.;
+    for level in levels.windows(2) {
+        let (lo, hi) = (level[0], level[1]);
+        while let Some(edge) = pending.next_if(|(a, _)| a[1] == lo) {
+            active.push(edge);
+        }
+        active.retain(|(_, b)| b[1] > lo);
+        spans.clear();
+        for &(a, b) in &active {
+            let x = |y| {
+                if y == b[1] {
+                    b[0]
+                } else {
+                    a[0] + (b[0] - a[0]) * ((y - a[1]) / (b[1] - a[1]))
+                }
+            };
+            spans.push([x(lo), x(hi)]);
+        }
+        spans.sort_unstable_by(|a, b| a[0].total_cmp(&b[0]).then(a[1].total_cmp(&b[1])));
+        // A crossing inside this slab would require another split.
+        if spans.windows(2).any(|w| w[0][1] > w[1][1]) || !spans.len().is_multiple_of(2) {
+            return None;
+        }
+        for [a, b] in spans.as_chunks::<2>().0 {
+            area += ((b[0] - a[0]) + (b[1] - a[1])) * 0.5 * (hi - lo);
+        }
+    }
+    Some(area)
 }
+
 fn contour(
     points: Vec<Point>,
     closed: bool,

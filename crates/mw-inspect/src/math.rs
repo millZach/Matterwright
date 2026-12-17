@@ -122,15 +122,16 @@ impl Ray {
             .max_by(|&i, &j| direction[i].abs().total_cmp(&direction[j].abs()))
             .unwrap();
         let (x, y) = ((z + 1) % 3, (z + 2) % 3);
+        // Scale by a power of two (the dominant component's exponent).
+        // Dividing by the component itself rounds the slopes independently
+        // and can move a hit off an inclusive edge.
+        let exponent = direction[z].to_bits() & f64::INFINITY.to_bits();
+        let scale = f64::from_bits(exponent).max(f64::MIN_POSITIVE);
         Self {
             origin,
             direction,
             axes: [x, y, z],
-            shear: [
-                direction[x] / direction[z],
-                direction[y] / direction[z],
-                1. / direction[z],
-            ],
+            shear: direction.map(|v| v / scale),
         }
     }
     pub fn intersection(&self, t: Tri) -> Option<f64> {
@@ -138,8 +139,8 @@ impl Ray {
         let [a, b, c] = t.map(|p| {
             let q = sub(p, self.origin);
             [
-                q[x] - self.shear[0] * q[z],
-                q[y] - self.shear[1] * q[z],
+                q[x] * self.shear[z] - self.shear[x] * q[z],
+                q[y] * self.shear[z] - self.shear[y] * q[z],
                 q[z],
             ]
         });
@@ -152,7 +153,7 @@ impl Ray {
         if sum == 0. {
             return None;
         }
-        let d = ((u * a[2] + v * b[2] + w * c[2]) / sum) * self.shear[2];
+        let d = ((u * a[2] + v * b[2] + w * c[2]) / sum) / self.direction[z];
         (d >= 0. && d.is_finite()).then_some(d)
     }
     pub fn point(&self, d: f64) -> Point {

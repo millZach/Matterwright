@@ -303,12 +303,13 @@ fn evaluate(
             } else {
                 0.
             };
-            let r = relate(mesh, get(other)?, tolerance)?;
+            let other = get(other)?;
+            let r = relate(mesh, other, tolerance)?;
             match check.measure {
                 ContactArea { .. } if r.contact_samples[0] > 0 => {
                     Evidence::sampled(r.contact_area[0], r.contact_samples[0])
                 }
-                ContactArea { .. } => exact(0.),
+                ContactArea { .. } => exact(r.contact_area[0]),
                 Clearance { .. } if r.overlap_samples > 0 => {
                     let value = if let Contact::Overlapping { estimated_depth } = r.contact {
                         -estimated_depth
@@ -316,6 +317,18 @@ fn evaluate(
                         r.distance
                     };
                     Evidence::sampled(value, r.overlap_samples)
+                }
+                Clearance { .. } => {
+                    // With overlapping bounds, surface distance alone cannot
+                    // establish clearance when there is no solid evidence.
+                    let bounds = |m: &Mesh| {
+                        crate::math::bounds(m.indices().iter().map(|&i| m.positions()[i as usize]))
+                            .unwrap()
+                    };
+                    if crate::relation::bounds_depth(&bounds(mesh), &bounds(other)) > 0. {
+                        return Err("no solid clearance evidence within shared bounds".into());
+                    }
+                    exact(r.distance)
                 }
                 _ => exact(r.distance),
             }
@@ -329,9 +342,18 @@ fn evaluate(
             )
             .at(t.points.unwrap())
         }
-        SectionArea { plane } => exact(section(mesh, *plane)?.area.ok_or_else(|| {
-            Unavailable::Inapplicable("open section has no enclosed area".into())
-        })?),
+        SectionArea { plane } => {
+            let cut = section(mesh, *plane)?;
+            if cut.loops.iter().any(|path| !path.closed) {
+                return Err(Unavailable::Inapplicable(
+                    "open section has no enclosed area".into(),
+                ));
+            }
+            exact(
+                cut.area
+                    .ok_or("crossing section contours have ambiguous area")?,
+            )
+        }
         SectionPerimeter { plane } => exact(section(mesh, *plane)?.perimeter),
         SymmetryMaximum { plane, samples } | SymmetryRms { plane, samples } => {
             let s = symmetry(mesh, *plane, *samples)?;

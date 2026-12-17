@@ -78,11 +78,22 @@ pub fn describe(mesh: &Mesh, pair_budget: Option<usize>) -> Result<Description, 
                 non_manifold_edges.push(uses_by_face);
             }
         }
-        if let [a, b] = uses
-            && a.face != b.face
-            && a.from == b.from
-        {
-            winding_conflicts.push(finding());
+        // Edge uses are sorted by face. Check both directions independently,
+        // including on non-manifold edges, without counting a face twice.
+        let mut repeated = [false; 2];
+        let mut first = [None; 2];
+        for u in uses {
+            let k = usize::from(u.from == edge[0]);
+            repeated[k] |= *first[k].get_or_insert(u.face) != u.face;
+        }
+        if repeated.contains(&true) {
+            let mut faces: Vec<_> = uses
+                .iter()
+                .filter(|u| repeated[usize::from(u.from == edge[0])])
+                .map(|u| u.face)
+                .collect();
+            faces.dedup();
+            winding_conflicts.push(EdgeFinding { edge, faces });
         }
     }
     let p = |i: u32| mesh.positions()[i as usize];
@@ -195,7 +206,7 @@ pub(crate) fn intersection_test(mesh: &Mesh, budget: Option<usize>) -> Intersect
     for (i, a) in triangles.iter().enumerate() {
         let t = points(a);
         for b in &triangles[..i] {
-            if a.face != b.face && improper_intersection(t, points(b), a.indices, b.indices) {
+            if improper_intersection(t, points(b), a.indices, b.indices) {
                 return Checked {
                     first_pair: Some([b.face, a.face]),
                 };

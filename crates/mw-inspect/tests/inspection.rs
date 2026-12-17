@@ -109,7 +109,10 @@ fn ambiguous_topology_and_unused_points_remain_visible() {
     .unwrap();
     let d = describe(&mesh, Some(10)).unwrap();
     assert_eq!(d.non_manifold_edges[0].edge, [0, 1]);
-    assert_eq!(d.winding_conflicts[0].edge, [1, 2]);
+    assert_eq!(d.winding_conflicts.len(), 2);
+    assert_eq!(d.winding_conflicts[0].edge, [0, 1]);
+    assert_eq!(d.winding_conflicts[0].faces, [0, 1]);
+    assert_eq!(d.winding_conflicts[1].edge, [1, 2]);
     assert_eq!(d.zero_area_faces, [2]);
     assert_eq!(d.unused_vertices, [5]);
     assert_eq!(d.coincident_vertices, [vec![0, 5]]);
@@ -474,5 +477,285 @@ fn scene_rays_return_the_original_polygon_and_part_from_multiple_threads() {
             .cast_ray([0.; 3], [0.; 3])
             .unwrap_err()
             .contains("nonzero")
+    );
+}
+
+#[test]
+fn crossing_within_one_face_is_not_an_internal_joint() {
+    let bow = Mesh::from_faces(
+        vec![[0.; 3], [3., 2., 0.], [0., 2., 0.], [2., 0., 0.]],
+        &[vec![0, 1, 2, 3]],
+    )
+    .unwrap();
+    assert!(matches!(
+        describe(&bow, Some(1)).unwrap().self_intersection,
+        IntersectionTest::Checked {
+            first_pair: Some([0, 0])
+        }
+    ));
+}
+
+fn joined(a: &Mesh, b: &Mesh) -> Mesh {
+    let mut builder = MeshBuilder::default();
+    builder.append(a).unwrap();
+    builder.append(b).unwrap();
+    builder.finish().unwrap()
+}
+
+#[test]
+fn two_tangencies_do_not_bound_an_occupied_interval() {
+    let base = cube();
+    let prism = |cx, cy| {
+        base.transform(|[x, y, z]| [cx + (x - y) * 0.5, cy + (x + y) * 0.5, z])
+            .unwrap()
+    };
+    let pair = joined(&prism(-4., 1.), &prism(4., -1.));
+    let middle = base.transform(|[x, y, z]| [x, 1.5 * y + 0.5, z]).unwrap();
+    for (a, b) in [(&pair, &middle), (&middle, &pair)] {
+        let r = relate(a, b, 0.).unwrap();
+        assert_eq!(r.distance, 2.);
+        assert_eq!(r.contact, Contact::Separate { gap: 2. });
+    }
+}
+
+#[test]
+fn an_open_component_does_not_erase_a_closed_interior() {
+    let inner = cube();
+    let outer = inner.transform(|p| p.map(|x| 2. * x)).unwrap();
+    let sheet = Mesh::from_faces(
+        vec![[5., 0., 1.], [6., 0., 1.], [5., 1., 1.]],
+        &[vec![0, 1, 2]],
+    )
+    .unwrap();
+    let combined = joined(&outer, &sheet);
+    for x in [0., 2.] {
+        let b = shift(&inner, [x, 0., 0.]);
+        let r = relate(&combined, &b, 0.).unwrap();
+        assert_eq!(
+            r.contact,
+            Contact::Overlapping {
+                estimated_depth: 3. - x
+            }
+        );
+        assert!(r.overlap_samples > 0);
+    }
+    assert_eq!(relate(&combined, &sheet, 0.).unwrap().distance, 0.);
+    let mut indices = outer.indices().to_vec();
+    indices[..4].reverse();
+    let inconsistent = Mesh::new(
+        outer.positions().to_vec(),
+        indices,
+        outer.face_offsets().to_vec(),
+        Default::default(),
+        vec![],
+    )
+    .unwrap();
+    let checks = [Check {
+        name: "gap".into(),
+        part: "outer".into(),
+        measure: Measure::Clearance {
+            other: "inner".into(),
+        },
+        target: Target::Range { min: 1., max: 1. },
+        units: "m".into(),
+        required: true,
+    }];
+    for (mesh, status) in [
+        (&combined, Status::Fail),
+        (&inconsistent, Status::NoEvidence),
+    ] {
+        let result = &run_checks([("outer", mesh), ("inner", inner.as_ref())], "m", &checks)[0];
+        assert_eq!(result.status, status);
+    }
+}
+
+#[test]
+fn contact_area_counts_partial_and_duplicate_coverage() {
+    let a = cube();
+    for (size, y, area) in [(1., 1., 2.), (0.5, 0., 1.)] {
+        let b = a
+            .transform(|[i, j, k]| [1. + size * (1. + i), y + size * j, size * k])
+            .unwrap();
+        assert_eq!(relate(&a, &b, 0.).unwrap().contact_area, [area; 2]);
+        assert_eq!(
+            relate(&a, &joined(&b, &b), 0.).unwrap().contact_area[0],
+            area
+        );
+    }
+    let tri =
+        Mesh::from_faces(vec![[0.; 3], [1., 0., 5.], [0., 1., 1.]], &[vec![0, 1, 2]]).unwrap();
+    let checks = [Check {
+        name: "contact".into(),
+        part: "a".into(),
+        measure: Measure::ContactArea {
+            other: "b".into(),
+            tolerance: 0.,
+        },
+        target: Target::Around {
+            value: 27f64.sqrt() / 2.,
+            tolerance: 1e-12,
+        },
+        units: "m^2".into(),
+        required: true,
+    }];
+    let result = &run_checks([("a", &tri), ("b", &tri)], "m", &checks)[0];
+    assert_eq!(result.status, Status::Pass);
+    assert_eq!(result.evidence.as_ref().unwrap().accuracy, Accuracy::Exact);
+
+    let flat = Mesh::from_faces(vec![[0.; 3], X, [0., 1., 0.]], &[vec![0, 1, 2]]).unwrap();
+    let tilted = flat.transform(|[x, y, _]| [x, y, x * 1e-16]).unwrap();
+    assert_eq!(relate(&flat, &tilted, 0.).unwrap().contact_area, [0.; 2]);
+
+    let b = shift(&a, [2., 1., 0.]);
+    let mut checks = checks;
+    checks[0].measure = Measure::ContactArea {
+        other: "b".into(),
+        tolerance: 0.1,
+    };
+    let result = &run_checks([("a", a.as_ref()), ("b", &b)], "m", &checks)[0];
+    let estimate = result.evidence.as_ref().unwrap();
+    assert_eq!(estimate.accuracy, Accuracy::Sampled);
+    assert!(estimate.samples.unwrap() > 0 && estimate.value > 2.);
+}
+
+#[test]
+fn preview_includes_the_boundary_but_excludes_a_near_miss() {
+    let square = Mesh::from_faces(
+        vec![[0.; 3], X, [1., 1., 0.], [0., 1., 0.]],
+        &[vec![0, 1, 2, 3]],
+    )
+    .unwrap();
+    let back = square
+        .transform(|[x, y, _]| [8. * x - 4., 8. * y - 4., -1.])
+        .unwrap();
+    let scene = RayScene::build([("square", &square), ("back", &back)]).unwrap();
+    let cast = |x| {
+        scene
+            .cast_ray([x, 3.5, 1.], [-3., -3., -1.])
+            .unwrap()
+            .unwrap()
+    };
+    assert_eq!(cast(3.).part, "square");
+    close(cast(3.).distance, 19f64.sqrt());
+    assert_eq!(cast(3. - 1e-12).part, "back");
+}
+
+#[test]
+fn section_touching_at_first_vertex_keeps_both_areas() {
+    let a = cube();
+    let rotated = a.transform(|[x, y, z]| [-x, -y, z]).unwrap();
+    let b = shift(&a, [2., 2., 0.]);
+    for first in [a.as_ref(), &rotated] {
+        let mesh = joined(first, &b);
+        assert_eq!(section(&mesh, plane(Z)).unwrap().area, Some(8.));
+    }
+    let duplicated = section(&joined(&a, &a), plane(Z)).unwrap();
+    assert_eq!(duplicated.area, Some(0.));
+    let crossing = section(&joined(&a, &shift(&a, [1., 1., 0.])), plane(Z)).unwrap();
+    assert_eq!(crossing.area, Some(6.));
+    let slanted = a
+        .transform(|[x, y, z]| [0.7 * (x + y), 0.7 * (y - x), z])
+        .unwrap();
+    let ambiguous = joined(&a, &slanted);
+    let checks = [Check {
+        name: "area".into(),
+        part: "cut".into(),
+        measure: Measure::SectionArea { plane: plane(Z) },
+        target: Target::Range { min: 0., max: 8. },
+        units: "m^2".into(),
+        required: true,
+    }];
+    assert_eq!(
+        run_checks([("cut", &ambiguous)], "m", &checks)[0].status,
+        Status::NoEvidence
+    );
+}
+
+#[test]
+fn outside_edits_cannot_move_a_clipped_polygons_internal_diagonal() {
+    let a = Mesh::new(
+        vec![[-2., -2., 0.], [2., -2., 0.], [2., 2., 0.], [-2., 2., 0.]],
+        vec![0, 1, 2, 3],
+        vec![0, 4],
+        [("plate".into(), vec![0])].into(),
+        vec![],
+    )
+    .unwrap();
+    let region = Region::Box {
+        min: [-1.; 3],
+        max: [1.; 3],
+    };
+    let edit = |edge| {
+        a.transform(|[x, y, z]| [if x > 0. { edge } else { x }, y, z])
+            .unwrap()
+    };
+    let c = compare(&a, &edit(4.), Some(&region), 100).unwrap();
+    assert!(c.unchanged);
+    assert!(c.changed_groups.is_empty());
+    let c = compare(&a, &edit(0.5), Some(&region), 1).unwrap();
+    assert!(!c.unchanged);
+    assert_eq!(c.changed_groups, ["plate"]);
+}
+
+#[test]
+fn clipped_concave_face_has_two_disconnected_patches() {
+    let u = Mesh::from_faces(
+        vec![
+            [-3., -2., 0.],
+            [3., -2., 0.],
+            [3., 2., 0.],
+            [1., 2., 0.],
+            [1., -1., 0.],
+            [-1., -1., 0.],
+            [-1., 2., 0.],
+            [-3., 2., 0.],
+        ],
+        &[(0..8).collect()],
+    )
+    .unwrap();
+    let region = Region::Box {
+        min: [-2., 0., -1.],
+        max: [2., 1., 1.],
+    };
+    let wider = u
+        .transform(|[x, y, z]| [if x == 3. { 5. } else { x }, y, z])
+        .unwrap();
+    assert!(compare(&u, &wider, Some(&region), 0).unwrap().unchanged);
+    let c = compare(&u, &shift(&u, [0., 0., 0.5]), Some(&region), 24).unwrap();
+    close(c.forward.unwrap().maximum, 0.5);
+    close(c.reverse.unwrap().maximum, 0.5);
+}
+
+#[test]
+fn group_selection_retains_nested_group_membership() {
+    let a = Mesh::new(
+        vec![[0.; 3], X, [0., 1., 0.], [1., 1., 0.]],
+        vec![0, 1, 2, 1, 3, 2],
+        vec![0, 3, 6],
+        [("panel".into(), vec![0, 1]), ("tip".into(), vec![1])].into(),
+        vec![],
+    )
+    .unwrap();
+    let b = a.transform(|[x, y, _]| [x, y, x * y]).unwrap();
+    for name in ["panel", "tip"] {
+        let c = compare(&a, &b, Some(&Region::Group { name: name.into() }), 6).unwrap();
+        assert_eq!(c.changed_groups, ["panel", "tip"]);
+    }
+}
+
+#[test]
+fn small_projections_are_independent_of_large_translation() {
+    let a = Mesh::from_faces(
+        vec![[0., 1e9, 0.], [1., 1e9, 0.], [1., 1e9, 1.], [0., 1e9, 1.]],
+        &[vec![0, 1, 2, 3]],
+    )
+    .unwrap();
+    let b = shift(&a, [2., 0., 0.]);
+    let direction = [1e-6, 1., 0.];
+    let expected = 1e-6 / (1. + 1e-12_f64).sqrt();
+    close(extent(&a, None, direction).unwrap().length, expected);
+    close(
+        directional_distance(&a, None, &b, None, direction).unwrap(),
+        expected,
     );
 }
