@@ -70,10 +70,10 @@ See the [recess recipe](../../examples/recess.recipe.json) and [face editing dec
 
 ## Cold runs
 
-This project measured debug `mw run` processes on one Windows laptop. Times include measurement and storage, excluding compilation. Operation times from `--stats` include publication.
+This project measured debug `mw run` processes on one Windows laptop, the last row in three runs at `b843862`. Times include measurement and storage, excluding compilation. Operation times from `--stats` include publication.
 
 | Input and operation | Peak working set | Total | Operation time |
 | --- | ---: | ---: | ---: |
 | Unit grid with 512 × 512 divisions (262,144 quads) | 29.6 MiB | 1.58 s | Grid 127 ms |
 | Rotate a 256 × 256 grid onto the mirror plane and mirror with the original | 16.3 MiB | 0.77 s | Mirror 388 ms |
-| Grid of 512 × 512 unit quads, select the central 256 × 256 by bounds and extrude by 8 | 39.0 MiB | 2.19 s | Select 105 ms, extrude faces 622 ms |
+| Grid of 512 × 512 unit quads, select the central 256 × 256 by bounds and extrude by 8 | 39.0 MiB | 2.09 to 2.15 s | Select 136 to 140 ms, extrude faces 564 to 583 ms |
