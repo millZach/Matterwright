@@ -43,7 +43,8 @@ The following fields, limits and defaults are interface choices. A question mark
 | `export` | `revision`, `path`, `meters_per_unit?`, `smooth_angle_degrees?` | GLB file record, export and disk verification reports using the same [scale and normal settings](../mw-io/README.md). |
 | `import` | `path`, `format?`, `units?` | Revision, script, units, up axis, file record and importer report including losses. Format defaults to the extension. |
 
-`run` reuses [measurements](../../docs/adr/0024-stored-measurements.md) by node ID when the mesh file exists.
+`run` reuses [measurements](../../docs/adr/0024-stored-measurements.md) by node ID when the
+mesh and record are regular files and the record passes the digest and format checks.
 With `stats`, each such part has one `measurements` visit and no mesh load. It contributes to
 `cache_hits` alongside `memory` and `disk` mesh hits. Only `computed` visits count as computations.
 A `failed` visit increments neither counter.

@@ -119,15 +119,120 @@ fn missing_mesh_is_restored_even_in_a_warm_session() {
     let id = first["parts"]["pin"]["id"].as_str().unwrap();
     let mesh = project.0.join("objects").join(id);
     let original = fs::read(&mesh).unwrap();
-    for (mut host, source) in [(engine, "memory"), (project.engine(None), "computed")] {
+    let mut fresh = project.engine(None);
+    for (host, source) in [(&mut engine, "memory"), (&mut fresh, "computed")] {
         fs::remove_file(&mesh).unwrap();
-        let restored = success(&mut host, run.clone());
+        fs::remove_dir(mesh.parent().unwrap()).unwrap();
+        let restored = success(host, run.clone());
         assert_eq!(restored["parts"], first["parts"]);
         assert_eq!(restored["stats"]["operations"][0]["source"], source);
         assert_eq!(fs::read(&mesh).unwrap(), original);
-        let warm = success(&mut host, run.clone());
+        let warm = success(host, run.clone());
         assert_eq!(warm["stats"]["operations"][0]["source"], "measurements");
     }
+
+    // A directory blocking the required mesh file must still fail the run.
+    fs::remove_file(&mesh).unwrap();
+    fs::create_dir(&mesh).unwrap();
+    assert!(!send(&mut engine, run).ok);
+}
+
+#[test]
+fn measurement_format_v1_matches_the_stored_box_record() {
+    let digest =
+        blake3::Hash::from_hex("d6e31bb066e670f08c65a9ccc364ca7e94da48e44bedecd724847138ebb6bfbc")
+            .unwrap();
+    let json = br#"{"bounds":{"max":[1.0,2.0,4.0],"min":[-1.0,-2.0,-4.0]},"face_count":6,"surface_area":112.0,"vertex_count":8,"volume":64.0}"#;
+    let record = [digest.as_bytes().as_slice(), json].concat();
+    let project = Project::new("box-record");
+    let run = json!({"request":"run","script":"a=box size=[2,4,8]\npart box=a","stats":true});
+    let first = success(&mut project.engine(None), run.clone());
+    let id = first["parts"]["box"]["id"].as_str().unwrap();
+    let path = project.0.join("measurements").join(id);
+    assert_eq!(
+        fs::read(&path).unwrap(),
+        record,
+        "Change the measurement format tag if the results or stored form changed"
+    );
+    fs::write(&path, record).unwrap();
+    let warm = success(&mut project.engine(None), run);
+    assert_eq!(warm["stats"]["operations"][0]["source"], "measurements");
+    assert_eq!(warm["parts"], first["parts"]);
+}
+
+fn check_cube_record_repair(name: &str, damage: impl FnOnce(&str, &[u8]) -> Vec<u8>) {
+    let project = Project::new(name);
+    let run = json!({"request":"run","script":"a=box\npart cube=a","stats":true});
+    let first = success(&mut project.engine(None), run.clone());
+    let id = first["parts"]["cube"]["id"].as_str().unwrap();
+    let path = project.0.join("measurements").join(id);
+    let original = fs::read(&path).unwrap();
+    let damaged = damage(id, &original);
+    assert_ne!(damaged, original);
+    fs::write(&path, damaged).unwrap();
+    let repaired = success(&mut project.engine(None), run.clone());
+    assert_eq!(repaired["stats"]["operations"][0]["source"], "disk");
+    assert_eq!(repaired["parts"], first["parts"]);
+    assert_eq!(fs::read(&path).unwrap(), original);
+    let warm = success(&mut project.engine(None), run);
+    assert_eq!(warm["stats"]["operations"][0]["source"], "measurements");
+}
+
+fn check_invalid_volume(name: &str, replacement: &str) {
+    check_cube_record_repair(name, |id, original| {
+        let digest = |json: &[u8]| {
+            blake3::Hasher::new()
+                .update(b"mw measurements v1")
+                .update(blake3::Hash::from_hex(id).unwrap().as_bytes())
+                .update(json)
+                .finalize()
+        };
+        let (stored, json) = original.split_at(blake3::OUT_LEN);
+        assert_eq!(digest(json).as_bytes(), stored);
+        let bad = std::str::from_utf8(json)
+            .unwrap()
+            .replace(r#""volume":1.0"#, replacement);
+        [digest(bad.as_bytes()).as_bytes().as_slice(), bad.as_bytes()].concat()
+    });
+}
+
+#[test]
+fn a_valid_digest_does_not_excuse_an_object_in_place_of_a_number() {
+    check_invalid_volume(
+        "object-volume",
+        r#""volume":{"$serde_json::private::RawValue":"99.0"}"#,
+    );
+}
+
+#[test]
+fn a_valid_digest_does_not_excuse_duplicate_keys() {
+    check_invalid_volume("duplicate-volume", r#""volume":1.0,"volume":99.0"#);
+}
+
+#[test]
+fn measurement_digest_detects_a_changed_digit() {
+    check_cube_record_repair("changed-digit", |_, original| {
+        let mut damaged = original.to_vec();
+        let json = &mut damaged[blake3::OUT_LEN..];
+        let digit = json.iter_mut().find(|b| **b == b'6').unwrap();
+        *digit = b'7';
+        assert_eq!(
+            serde_json::from_slice::<Value>(json).unwrap()["face_count"],
+            7
+        );
+        damaged
+    });
+}
+
+#[test]
+fn measurement_digest_rejects_a_record_from_another_node() {
+    check_cube_record_repair("wrong-node", |_, _| {
+        let donor = Project::new("donor");
+        let run = json!({"request":"run","script":"a=grid\npart sheet=a"});
+        let other = success(&mut donor.engine(None), run);
+        let id = other["parts"]["sheet"]["id"].as_str().unwrap();
+        fs::read(donor.0.join("measurements").join(id)).unwrap()
+    });
 }
 
 #[test]

@@ -42,11 +42,12 @@ impl Store {
     }
 
     pub(crate) fn measurements(&self, id: Id) -> Option<serde_json::Value> {
-        if !self.root.join("objects").join(id.to_string()).is_file() {
+        let path = self.root.join("measurements").join(id.to_string());
+        if !self.root.join("objects").join(id.to_string()).is_file() || !path.is_file() {
             return None;
         }
         // Even a corrupt record should cost less to read than a mesh.
-        let file = File::open(self.root.join("measurements").join(id.to_string())).ok()?;
+        let file = File::open(path).ok()?;
         let mut bytes = Vec::new();
         file.take(1024).read_to_end(&mut bytes).ok()?;
         if bytes.len() == 1024 {
@@ -56,7 +57,9 @@ impl Store {
         if digest != measurement_digest(id, json).as_bytes() {
             return None;
         }
-        serde_json::from_slice(json).ok()
+        // Decoding can collapse duplicate keys or turn a raw JSON wrapper into a number.
+        let value = serde_json::from_slice(json).ok()?;
+        (serde_json::to_vec(&value).ok()? == json).then_some(value)
     }
 
     /// Keep the artifact durable even if the optional measurement cache is unwritable.
@@ -105,10 +108,12 @@ impl Store {
         id: Id,
         encode: impl FnOnce(&mut dyn Write) -> io::Result<()>,
     ) -> io::Result<()> {
-        let path = self.root.join(dir).join(id.to_string());
+        let dir = self.root.join(dir);
+        let path = dir.join(id.to_string());
         if path.is_file() {
             return Ok(());
         }
+        fs::create_dir_all(dir)?;
         match Self::publish(&path, encode) {
             Err(_) if path.is_file() => Ok(()),
             result => result,
