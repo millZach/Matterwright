@@ -4,6 +4,7 @@ import argparse
 import hashlib
 import json
 import math
+import operator
 import os
 import sys
 import tempfile
@@ -18,19 +19,22 @@ if __name__ == "__main__":
 from distance import gap2, hausdorff2
 from geometry import Undefined, bounds, clip, norm2, require, sqrt_bounds, sub
 from glb import Delivery, parse
-from sections import occupied, radial, section
+from sections import occupied, radial
+from topology import Part
 
 VERSION = "1.0"
 COMMON = ("name", "kind", "parts", "units", "required")
 PER_METER = {"mm": 1000, "cm": 100}
+OPERATORS = {"lt": operator.lt, "gt": operator.gt, "ge": operator.ge}
 FIELDS = {
-    "extent": ({"axis", "stat"}, {"region", "against"}),
+    "extent": ({"axis", "stat"}, {"region", "against", "compare"}),
     "shells": (set(), set()),
+    "handles": (set(), set()),
     "boundaries": (set(), set()),
     "volume": (set(), set()),
     "clearance": (set(), {"stat"}),
     "contacts": (set(), set()),
-    "contours": ({"plane", "at", "select"}, set()),
+    "contours": ({"plane", "at", "select"}, {"region"}),
     "radial_error": ({"plane", "radius", "select"}, set()),
     "occupied": ({"plane", "at"}, set()),
     "surface_error": ({"against"}, {"region"}),
@@ -39,6 +43,30 @@ FIELDS = {
 
 def number(value):
     return type(value) in (int, Q)
+
+
+def validate_region(box):
+    require(isinstance(box, dict), "invalid region")
+    for key, pair in box.items():
+        require(key in ("x", "y", "z") and isinstance(pair, list) and len(pair) == 2
+                and all(x is None or number(x) for x in pair)
+                and (None in pair or pair[0] <= pair[1]), "invalid region interval")
+
+
+def validate_compare(c):
+    rhs = c["compare"]
+    require("against" not in c and isinstance(rhs, dict), "invalid extent comparison")
+    require(rhs.get("op") in tuple(OPERATORS), "invalid compare operator")
+    if "each" in rhs:
+        require(rhs["each"] == "shell", "invalid compare grouping")
+    if "value" in rhs:
+        require(rhs.keys() <= {"op", "value", "each"} and number(rhs["value"])
+                and len(c["parts"]) == 1, "compare value needs one part and a number")
+    else:
+        require(rhs.keys() <= {"op", "stat", "region", "each"}
+                and rhs.get("stat") in ("min", "max", "span") and len(c["parts"]) <= 2,
+                "compare statistic needs one or two parts and a statistic")
+        validate_region(rhs.get("region", {}))
 
 
 def validate(c, revision):
@@ -58,8 +86,8 @@ def validate(c, revision):
                 "expected numeric target and nonnegative tolerance")
     else:
         fields |= {"min", "max"}
-        require(number(c["min"]) and number(c["max"]) and c["min"] <= c["max"],
-                "invalid inclusive range")
+        require(number(c["min"]) and ((kind == "handles" and c["max"] is None)
+                or (number(c["max"]) and c["min"] <= c["max"])), "invalid inclusive range")
     require(fields <= c.keys() <= fields | optional, f"invalid fields for {kind}")
     require(isinstance(parts, list) and parts and all(isinstance(p, str) and p for p in parts)
             and (against == "mirror" or len(parts) == len(set(parts))), "invalid parts")
@@ -72,11 +100,17 @@ def validate(c, revision):
     valid = {"count"}
     if kind == "volume":
         valid = {"mm3", "cm3"}
-    if kind in ("extent", "surface_error", "radial_error", "clearance"):
+    if "compare" in c:
+        validate_compare(c)
+    elif kind in ("extent", "surface_error", "radial_error", "clearance"):
         valid = {"mm", "cm"}
         if kind == "surface_error":
             valid.add("ratio")
     require(units in valid, "incorrect units")
+    if "compare" in c or kind == "handles" or (kind == "contours" and "region" in c):
+        require(c.get("tolerance", 0) == 0 and all(
+            c[k].denominator == 1 for k in ("target", "min", "max") if c.get(k) is not None
+        ), "expected integral counts and zero tolerance")
     for k in ("axis", "plane"):
         if k in c:
             require(c[k] in ("x", "y", "z"), "invalid axis")
@@ -89,10 +123,7 @@ def validate(c, revision):
         require(number(c["at"]), "invalid section offset")
     if "radius" in c:
         require(number(c["radius"]) and c["radius"] >= 0, "invalid radius")
-    for key, pair in c.get("region", {}).items():
-        require(key in ("x", "y", "z") and isinstance(pair, list) and len(pair) == 2
-                and all(x is None or number(x) for x in pair)
-                and (None in pair or pair[0] <= pair[1]), "invalid region interval")
+    validate_region(c.get("region", {}))
 
 
 def read_checks(path):
@@ -153,13 +184,49 @@ def extent(c, parts, scale):
     if selection:
         points = (p[i] for part in parts for f in clip(part.faces, selection) for p in f)
         low = high = next(points, None)
-        require(low is not None, "empty extent selection")
+        if low is None:
+            return None
         for x in points:
             low, high = min(low, x), max(high, x)
     else:
         low = min(p.box[0][i] for p in parts)
         high = max(p.box[1][i] for p in parts)
     return scale * {"min": low, "max": high, "span": high-low}[c["stat"]]
+
+
+def compare_extents(c, parts, scale, factor):
+    rhs = c["compare"]
+    if "value" in rhs:
+        right = rhs["value"]
+    else:
+        right = extent(dict(rhs, axis=c["axis"]), [parts[-1]], scale)
+        require(right is not None, "empty right extent selection")
+    left = parts[0]
+    if "each" in rhs:
+        selections = (Part(shell, left.stored_peak) for shell in left.topology.shells)
+    else:
+        selections = [left]
+    op = OPERATORS[rhs["op"]]
+    values = [extent(c, [part], scale) for part in selections]
+    count = sum(x is not None and op(x, right) for x in values)
+    # Keep recurring fractions exact and shell evidence independent of face order.
+    values.sort(key=lambda x: (x is None, x))
+    evidence = dict(left=[None if x is None else str(x) for x in values],
+                    op=rhs["op"], right=str(right),
+                    units=next(unit for unit, n in PER_METER.items() if n == factor))
+    return count, evidence
+
+
+def in_region(loop, axis, at, box):
+    # The section stores the other two coordinates in cyclic order. Each
+    # endpoint starts a segment and closed intervals contain the segment too.
+    for (u, v), _ in loop:
+        coords = (at, u, v)
+        for i, (lo, hi) in box.items():
+            x = coords[(i-axis) % 3]
+            if (lo is not None and x < lo) or (hi is not None and x > hi):
+                return False
+    return True
 
 
 class EmptyMismatch(Undefined):
@@ -212,10 +279,15 @@ def measure(c, parts, current, first, factor, limits):
         original = [first.part(name, "first") for name in c["parts"]]
     if kind == "extent":
         val = extent(c, parts, scale)
+        require(val is not None, "empty extent selection")
         if c.get("against") == "initial":
-            val = abs(val - extent(c, original, Q(factor, first.grid)))
+            previous = extent(c, original, Q(factor, first.grid))
+            require(previous is not None, "empty extent selection")
+            val = abs(val - previous)
     elif kind == "shells":
         val = len(part.topology.shells)
+    elif kind == "handles":
+        val = part.topology.handles
     elif kind == "boundaries":
         val = part.topology.boundaries
     elif kind == "volume":
@@ -235,9 +307,12 @@ def measure(c, parts, current, first, factor, limits):
             lo, hi = radial(part.solids, axis, c["select"], c["radius"]/scale)
             return lo*scale, hi*scale
         at = c["at"]/scale
-        contours = section(part.solids, axis, at)
+        contours = part.section(axis, at)
         if kind == "occupied":
-            val = occupied(contours, section(parts[1].solids, axis, at)["outer"])
+            val = occupied(contours, parts[1].section(axis, at)["outer"])
+        elif "region" in c:
+            box = region(c, scale)
+            val = sum(in_region(loop, axis, at, box) for loop in contours[c["select"]])
         else:
             val = len(contours[c["select"]])
     return val, val
@@ -266,17 +341,24 @@ def result(c, current, first, default):
         delivery = "revised" if reference is not None and reference is not current else None
         parts = [current.part(name, delivery) for name in c["parts"]]
         factor = PER_METER.get(c["units"].removesuffix("3"), default)
-        limits, outer = accepted(c, parts, Q(factor, current.grid))
+        scale = Q(factor, current.grid)
+        limits, outer = accepted(c, parts, scale)
         # A normalized integer accessor can also give a recurring allowance.
-        reported = decimal_interval(limits[0])[0], decimal_interval(limits[1])[1]
+        reported = (decimal_interval(limits[0])[0],
+                    None if limits[1] is None else decimal_interval(limits[1])[1])
         row["accepted"] = reported
-        low, high = measure(c, parts, current, reference, factor, limits)
-        within = limits[0] <= low and high <= limits[1]
+        if "compare" in c:
+            low, row["operands"] = compare_extents(c, parts, scale, factor)
+            high = low
+        else:
+            low, high = measure(c, parts, current, reference, factor, limits)
+        within = limits[0] <= low and (limits[1] is None or high <= limits[1])
         low, high = decimal_interval(low)[0], decimal_interval(high)[1]
         row.update(value=(low+high)/2, uncertainty=(high-low)/2)
         if within:
             row["status"] = "pass"
-        elif high < min(outer[0], reported[0]) or low > max(outer[1], reported[1]):
+        elif high < min(outer[0], reported[0]) or (
+                outer[1] is not None and low > max(outer[1], reported[1])):
             row["status"] = "fail"
         else:
             row["reason"] = "measurement interval straddles an acceptance limit"

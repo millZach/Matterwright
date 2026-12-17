@@ -23,7 +23,7 @@ Report first delivery and revision separately by task, group and language, inclu
 
 ## Grading files
 
-Run `python eval/tools/verify_targets.py` from the repository root to check the target arithmetic, supplied mesh and correspondence between the grading files and the task text.
+Run `python eval/tools/verify_targets.py` from the repository root. It checks recorded arithmetic, stated tolerances and verbatim source sentences. It also checks the regions it can derive from a brief: the stamp's pads and clipped edge, the choir's treads, the molar's two sides and the city's tower lines. A reviewer still checks every other region and whether each sentence supports the measurement, its thresholds and its interpretation in context.
 
 ### Grading a delivery
 
@@ -42,7 +42,7 @@ Omit `--revision` to grade just the initial delivery. A phase is `accepted` if e
 - `no_evidence` means missing or ambiguous input, undefined geometry or unresolved uncertainty.
 
 When a value equals a limit, the grader decides the result if it can make the comparison exactly from the stored coordinates. Otherwise it may report `no_evidence`.
-When a comparison spans two deliveries, the reason for a missing part identifies the first or revised delivery.
+When a comparison spans two deliveries, the reason for a missing part, an ambiguous part or a part without triangles identifies the first or revised delivery.
 
 Exit code 0 means a report was produced, even for unreadable or rejected deliveries.
 An unreadable first file only blocks revision checks using `against: initial` or `ratio`.
@@ -91,25 +91,41 @@ Only the following kinds are used. Fields in the middle column supplement the co
 | Kind | Fields | Measurement |
 | --- | --- | --- |
 | `extent` | `axis`, `stat`, optional `region` and `against` | Minimum coordinate (`min`), maximum (`max`) or their difference (`span`) across selected surfaces along `x`, `y` or `z`. With `against: initial`, report the absolute difference between that statistic in the revision and the first GLB, using the same parts and region in both. An empty selection is undefined. |
+| `extent` with `compare` | `axis`, `stat`, optional `region`, `compare` | Count nonempty selections whose extent satisfies the comparison in this delivery. |
 | `shells` | None | Number of edge-connected triangle components within the named part. |
+| `handles` | One part | Sum of `1 − (V − E + F) / 2` over the part's shells, in `count`. |
 | `boundaries` | None | Number of simple loops of free edges across that part's shells. Zero means closed. |
 | `volume` | None | Sum of enclosed volumes of the part's separate solid shells. Use the absolute signed tetrahedral sum per consistently oriented closed shell. |
 | `clearance` | Optional `stat` | For each solid shell of the second part, measure its minimum Euclidean distance to the first solid, including face interiors and edges. Contact, overlap or containment gives zero. Report the smallest gap (`min`, default) or the largest (`max`) to test seating of every shell. |
 | `contacts` | None | Number of unordered pairs of distinct solid shells with zero clearance, including pairs within one listed part. |
-| `contours` | `plane`, `at`, `select` | Count section loops of the selected type. |
+| `contours` | `plane`, `at`, `select`, optional `region` | Count section loops of the selected type whose entire boundary lies in the region. |
 | `radial_error` | `plane`, `select`, `radius` | Worst absolute difference between the prescribed radius and distance to the coordinate axis normal to the section, over the full axial span defined below. |
 | `occupied` | `plane`, `at` | Count holes in the first part's section that each wholly contain exactly one outer contour of the second part. The entire contour must lie strictly inside the hole's loop and strictly outside every island of the first part within it. |
 | `surface_error` | `against`, optional `region`, plus `plane` and `at` for reflection | Symmetric surface distance as defined below. |
 
+For `extent` with `compare`, use `count` and omit `against`. The first part supplies the left statistic in the stated region. Set `compare.op` to `lt`, `gt` or `ge` for <, > or ≥. Compare stored values exactly, without a margin.
+
+- With one part, supply either a finite `compare.value` in the assignment's length unit or a `compare.stat` on the same axis. With two distinct parts, use `compare.stat` on the second part. Only a statistic can take a `compare.region`. Omitting it selects the whole right surface.
+- The result is zero or one unless `compare.each` is `shell`. In that case, split the first part into edge-connected shells before clipping and count those satisfying the comparison against the same right operand. Open surfaces are allowed.
+- An empty left selection contributes zero. An empty right selection is undefined even if the left is empty. The report gives both `operands` as exact rational strings, with the left values sorted and `null` for empty selections.
+
 For topology, join coincident positions within each part across primitive and normal seams. Treat an edge split at an intervening vertex as the same chain on both sides. Do not join nearby distinct surfaces. A free edge belongs to exactly one triangle. The boundary count is undefined only if an edge belongs to more than two triangles or more than two free edges meet at a vertex.
 
 Two closed shells that meet only at a point remain separate, keep their volumes, count as one contact and have zero boundaries. This holds even when the point lies on an edge, whether or not the edge is split there.
+
+For `handles`, every shell must be closed and orientable with exactly two triangles per edge. Otherwise the result is missing evidence. Count one vertex V per connected fan at a position, each split edge E once and each triangle F once. A point of self-contact leaves the count unchanged. This measures the stored surface without testing crossings or passage direction. A ring has one handle, a sphere has none and a blind pocket adds none.
+
+Only a `handles` range may use `"max": null` to require at least the integer `min` with no upper limit.
+
+A `handles` check, an `extent` check with `compare` and a `contours` check with a `region` need whole-number limits and zero tolerance. A check file that gives them anything else is malformed.
 
 For solid measurements, infer consistent winding within each shell. Report missing evidence if no consistent orientation exists.
 
 Measure `volume`, `contours`, `occupied`, `clearance` and `contacts` on the stored shells without first testing for self-crossings. A crossing makes a measurement undefined only if it prevents that measurement, for example when crossing contours have no clear nesting depth in the requested section.
 
 For sections, `plane` names the constant axis and `at` gives its coordinate for a single section. Fill each shell's section separately and take their union, even for nested shells. Volume still adds each shell's absolute volume separately. Take the planar boundary of the union, ignoring isolated tangencies and internal triangulation. Count closed contours once. From the unbounded exterior, even nesting depth selects `outer` outlines and odd depth selects `inner` holes.
+
+For `contours` with a `region`, classify the full union section first. Then keep only complete loops inside the closed intervals, including the plane coordinate. A tangent loop can count. A loop straddling a divider counts on neither side. No qualifying loops gives zero. An undefined section remains undefined.
 
 For `radial_error`, take the supremum over every section strictly between the part's measured minimum and maximum along `plane`. Include all points on the selected contours, including chord interiors and one-sided limits at both ends. An empty selection at any interior section makes the measurement undefined. A finite set of sampled sections alone cannot establish a pass.
 

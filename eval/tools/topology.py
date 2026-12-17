@@ -6,6 +6,7 @@ from fractions import Fraction as Q
 from functools import cached_property
 
 from geometry import Tree, bounds, cross, dot, edges, line_key, require, sub
+from sections import section
 
 
 def components(graph):
@@ -77,7 +78,11 @@ class Topology:
         boundary = defaultdict(list)
         fans = defaultdict(list)
         valid_edges = True
+        # Count the edges of the split chains. A triangle remains one face
+        # even when an extra vertex divides one of its edges.
+        euler = len(faces)
         for a, b, uses in chains(faces):
+            euler -= 1
             if len(uses) == 1:
                 boundary[a].append(b)
                 boundary[b].append(a)
@@ -128,9 +133,20 @@ class Topology:
                 graph[i].append(j)
                 graph[j].append(i)
             groups = [shell[group[0]] for group in components(graph)]
+            # Separate fans at a point each contribute a vertex, even within one shell.
+            euler += len(groups)
             # A vertex shared only between shells still permits a solid per shell.
             if len(set(groups)) < len(groups):
                 self.solid_incidence = False
+        self._handles = None
+        if valid_edges and not boundary and self.orientable:
+            self._handles = len(self.shells) - euler // 2
+
+    @property
+    def handles(self):
+        require(self._handles is not None,
+                "expected closed orientable shells with two triangles per edge")
+        return self._handles
 
     @property
     def boundaries(self):
@@ -163,6 +179,12 @@ class Part:
         self.faces = faces
         self.stored_peak = stored_peak
         self.box = bounds(p for face in faces for p in face)
+        self._sections = {}
+
+    def section(self, axis, at):
+        if (axis, at) not in self._sections:
+            self._sections[axis, at] = section(self.solids, axis, at)
+        return self._sections[axis, at]
 
     @cached_property
     def topology(self):

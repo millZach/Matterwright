@@ -56,8 +56,8 @@
       ],
       "axis": "z",
       "stat": "min",
-      "target": 0,
-      "tolerance": 0.05,
+      "min": 0,
+      "max": 0,
       "units": "mm",
       "required": true,
       "source": "The upper skyline and its foundation form one closed solid called Waking, rising from a flat base at Z = 0."
@@ -124,6 +124,68 @@
       "units": "mm",
       "required": true,
       "source": "For dawn the tip of the central tower reaches Z = 70 and is the highest point."
+    },
+    {
+      "name": "dream street",
+      "kind": "extent",
+      "parts": [
+        "Dream"
+      ],
+      "axis": "z",
+      "stat": "max",
+      "min": 0,
+      "max": 0,
+      "units": "mm",
+      "required": true,
+      "source": "Dream is a second closed solid, an exact upside-down reflection of Waking across Z = 0."
+    },
+    {
+      "name": "west peak outside tower",
+      "kind": "extent",
+      "parts": [
+        "Waking"
+      ],
+      "axis": "z",
+      "stat": "max",
+      "region": {
+        "x": [
+          null,
+          -10
+        ]
+      },
+      "compare": {
+        "op": "ge",
+        "stat": "max"
+      },
+      "target": 0,
+      "tolerance": 0,
+      "units": "count",
+      "required": true,
+      "source": "Keep the tower strictly between X = -10 and X = 10 and leave the rest of both cities beyond and along those lines unchanged between times."
+    },
+    {
+      "name": "east peak outside tower",
+      "kind": "extent",
+      "parts": [
+        "Waking"
+      ],
+      "axis": "z",
+      "stat": "max",
+      "region": {
+        "x": [
+          10,
+          null
+        ]
+      },
+      "compare": {
+        "op": "ge",
+        "stat": "max"
+      },
+      "target": 0,
+      "tolerance": 0,
+      "units": "count",
+      "required": true,
+      "source": "Keep the tower strictly between X = -10 and X = 10 and leave the rest of both cities beyond and along those lines unchanged between times."
     }
   ],
   "revision": {

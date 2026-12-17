@@ -1,6 +1,6 @@
 ## Capability
 
-Test a smooth fork with two unequal branches on one skin. Show the tooth from the front and from above at a slant to expose the valleys.
+Test a smooth fork with two unequal branches on one skin. Show the tooth from the front and from above at a slant to expose the valleys. Include the section at Z = -6 mm so the two root outlines can be judged.
 
 ## What the edit exposes
 

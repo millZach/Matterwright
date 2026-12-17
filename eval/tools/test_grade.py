@@ -134,7 +134,7 @@ def checks(items, preserve=(), replace=()):
                                              preserve=preserve), intentional=["keep"])
 
 
-class Cases(unittest.TestCase):
+class GradeCase(unittest.TestCase):
     def setUp(self):
         scratch = tempfile.TemporaryDirectory()
         self.addCleanup(scratch.cleanup)
@@ -158,6 +158,8 @@ class Cases(unittest.TestCase):
         self.assertEqual([r["status"] for r in rows], statuses or ["pass"]*len(items), rows)
         return rows
 
+
+class Cases(GradeCase):
     def test_exact_closed_shells(self):
         a = join(box(), box((.25,)*3, (.75,)*3))
         self.assert_rows(scene(A=a), [check("volume", 1125000000), check("boundaries", 0),
@@ -194,9 +196,11 @@ class Cases(unittest.TestCase):
         p = [(i, i*i, i**3) for i in range(6)]
         f = [(0,1,2), (0,1,3), (0,2,4), (0,3,5), (0,4,5),
              (1,2,5), (1,3,4), (1,4,5), (2,3,4), (2,3,5)]
-        rows = self.assert_rows(scene(A=(p, f)), [check("boundaries", 0), check("volume", 0)],
-                                ["pass", "no_evidence"])
+        rows = self.assert_rows(scene(A=(p, f)),
+                                [check("boundaries", 0), check("volume", 0), check("handles", 0)],
+                                ["pass", "no_evidence", "no_evidence"])
         self.assertIn("orientable", rows[1]["reason"])
+        self.assertIn("orientable", rows[2]["reason"])
 
     def test_self_crossing_shell(self):
         # Push one top corner through the opposite wall. Only the upper cut crosses itself.
@@ -240,7 +244,7 @@ class Cases(unittest.TestCase):
         w = Writer()
         w.add("A", (p, f), index=None)
         self.assert_rows(w.binary(), [check("boundaries", 0), check("shells", 1),
-                                       check("volume", 1000000000)])
+                                       check("volume", 1000000000), check("handles", 0)])
         sheet = ([(0,0,0), (1,0,0), (1,1,0)], [(0,1,2)])
         near = ([(x,y,1e-10) for x,y,z in sheet[0]], sheet[1])
         self.assert_rows(scene(A=join(sheet, near)), [check("shells", 2), check("boundaries", 2)])
@@ -654,17 +658,24 @@ class Cases(unittest.TestCase):
         row = self.assert_rows(shifted, [right], ["fail"])[0]
         self.assertIn("only one clipped surface is empty", row["reason"])
 
-    def test_missing_part_names_delivery(self):
+    def test_part_errors_name_delivery(self):
         items = [check("extent", 0, against="initial", axis="x", stat="min"),
                  check("surface_error", 0, against="initial"),
                  check("surface_error", 0, "A", "B", name="ratio", units="ratio",
                        against="mirror", plane="x", at=0)]
-        complete, missing = scene(A=box(), B=box()), scene(B=box())
-        for first, revised, which in [(missing, complete, "first"), (complete, missing, "revised")]:
-            rows = self.run_grade(checks([], items), first, revised)["revision"]["results"]
-            for row in rows:
-                self.assertEqual(row["status"], "no_evidence")
-                self.assertEqual(row["reason"], f"missing part A in the {which} delivery")
+        complete = scene(A=box(), B=box())
+        w = Writer()
+        w.add("B", box())
+        w.node("A")
+        empty = w.binary()
+        w.node("A")
+        for bad, reason in [(scene(B=box()), "missing part A"), (empty, "no triangles for A"),
+                            (w.binary(), "ambiguous part A")]:
+            for first, revised, which in [(bad, complete, "first"), (complete, bad, "revised")]:
+                rows = self.run_grade(checks([], items), first, revised)["revision"]["results"]
+                for row in rows:
+                    self.assertEqual(row["status"], "no_evidence")
+                    self.assertEqual(row["reason"], f"{reason} in the {which} delivery")
 
     def test_order_independence(self):
         data = checks([check("shells", 1), check("boundaries", 0),
