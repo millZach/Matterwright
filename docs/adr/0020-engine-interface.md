@@ -5,22 +5,27 @@
 A command, a persistent agent and a future Python host need the same operations, diagnostics
 and revision semantics. Put the full registry and one Serde request interface in
 [mw-engine](../../crates/mw-engine/README.md). Generate the request index from the dispatch
-enum. Named commands unwrap the result for shell use. A failed check remains a finding,
+enum and share command usage with the CLI. Named commands unwrap the result for shell use,
+with `mw reference` printing the text directly. A failed check remains a finding,
 so a host can distinguish missing evidence from an engine error.
 
 Name each saved revision explicitly. An edit records its parent and leaves the earlier
 revision available. A second client can branch from the same source without relying on
 the order of requests or on a helper remembering the previous call.
+Combining revisions with `before` requires matching unit labels because geometry IDs omit them.
+Treat scene parts as a named set and list them by name in every ordered engine output so declaration order cannot change colors or GLB node order, while retaining file order in the import report.
 
 Send exchange files and review sheets by path. This avoids copying model or image buffers
 through JSON and lets the engine verify exactly what it will deliver. Write a temporary
 sibling, close it, reopen GLBs for verification and publish by rename. Return the path,
-byte length and BLAKE3 digest. The host and helper need a shared filesystem.
+byte length and BLAKE3 digest. Keep destinations outside the project folder to protect stored
+revisions and geometry from replacement. The host and helper need a shared filesystem.
 
 A small recipe can expand into a large mesh. Inspection, preview and export allocate
 their own buffers, and a native abort could end the host. In `mw serve` keep only
 `reference` and `show` local. For every other request, start one `mw request` against
-the same store, collect its response and let it exit before handling the next line.
+the same store, drain both output pipes while writing the request and wait for exit before
+handling the next line. Pass IDs and results as raw JSON to preserve exact numbers and user keys.
 A process failure becomes a diagnostic. One-shot commands already exit after one request.
 
 This project [measured release builds at `a39d206`](../../crates/mw-engine/README.md#process-measurements)

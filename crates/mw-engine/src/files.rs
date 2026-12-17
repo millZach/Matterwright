@@ -48,10 +48,16 @@ pub(crate) fn publish<T>(
     result
 }
 
-fn save_glb(path: &Path, export: Export, parts: &[Part<'_>], settings: &Settings) -> Outcome {
+fn save_glb(
+    path: &Path,
+    export: Export,
+    parts: &[Part<'_>],
+    settings: &Settings,
+    options: ExportOptions,
+) -> Outcome {
     let (file, verified) = publish(path, export.bytes, |temp| {
         let bytes = fs::read(temp).map_err(|e| format!("reopening {}: {e}", path.display()))?;
-        let report = mw_io::verify_glb(&bytes, parts, settings, ExportOptions::default())?;
+        let report = mw_io::verify_glb(&bytes, parts, settings, options)?;
         if !report.matches {
             let different: Vec<_> = report
                 .parts
@@ -73,8 +79,41 @@ fn save_glb(path: &Path, export: Export, parts: &[Part<'_>], settings: &Settings
 }
 
 impl Engine {
-    pub(crate) fn export(&mut self, revision: &str, path: &Path) -> Outcome {
+    pub(crate) fn check_destination(&self, path: &Path) -> Result<(), String> {
+        // The file may be new. Resolve the directory that will receive the rename.
+        let parent = path
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or(Path::new("."));
+        let parent = parent.canonicalize().map_err(|e| {
+            format!(
+                "{}: {e}. Choose an existing directory outside the project folder.",
+                path.display()
+            )
+        })?;
+        let root = self.session.store().root(); // Canonical since Store::open.
+        if parent.starts_with(root)
+            || (cfg!(windows)
+                && parent
+                    .ancestors()
+                    .any(|p| p.as_os_str().eq_ignore_ascii_case(root.as_os_str())))
+        {
+            return Err(format!(
+                "output '{}' must be outside the project folder",
+                path.display()
+            ));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn export(
+        &mut self,
+        revision: &str,
+        path: &Path,
+        options: ExportOptions,
+    ) -> Outcome {
         let (id, scene) = self.scene(revision)?;
+        self.check_destination(path)?;
         let meshes = self.meshes(&scene)?;
         let nodes = scene.parts();
         let parts: Vec<_> = meshes
@@ -85,8 +124,8 @@ impl Engine {
                 mesh,
             })
             .collect();
-        let export = mw_io::export_glb(&parts, scene.settings(), id, ExportOptions::default())?;
-        let mut result = save_glb(path, export, &parts, scene.settings())?;
+        let export = mw_io::export_glb(&parts, scene.settings(), id, options)?;
+        let mut result = save_glb(path, export, &parts, scene.settings(), options)?;
         result["revision"] = json!(id);
         Ok(result)
     }
@@ -171,7 +210,14 @@ mod tests {
             name: "expected",
             ..part
         };
-        let error = save_glb(&path, export, &[expected], &settings).unwrap_err();
+        let error = save_glb(
+            &path,
+            export,
+            &[expected],
+            &settings,
+            ExportOptions::default(),
+        )
+        .unwrap_err();
         assert!(error.message.contains("expected") && error.message.contains("actual"));
         assert_eq!(error.details["export"]["matches"], true);
         assert_eq!(error.details["verification"]["matches"], false);

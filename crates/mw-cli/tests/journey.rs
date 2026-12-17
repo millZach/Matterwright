@@ -50,6 +50,57 @@ fn server_recovers_and_preserves_diagnostics_and_ids() {
 }
 
 #[test]
+fn reference_command_prints_the_request_text_verbatim() {
+    let mut p = Project::new("reference", true);
+    let output = p.output(&["reference"]);
+    assert!(output.status.success());
+    let response = p
+        .server
+        .as_mut()
+        .unwrap()
+        .send(r#"{"request":"reference"}"#);
+    let text = response["result"]["text"].as_str().unwrap();
+    assert!(text.contains("\nCommands\n") && text.contains("\nJSON requests\n"));
+    assert_eq!(output.stdout, text.as_bytes());
+}
+
+#[test]
+fn ids_and_user_keys_survive_both_json_hosts() {
+    let mut p = Project::new("raw", true);
+    for id in [
+        "123456789012345678901",
+        "123456789012345678902",
+        r#"{"$serde_json::private::RawValue":"1"}"#,
+        r#"[null, 1.2500, "\u0061"]"#,
+        "null",
+    ] {
+        for (action, ok) in [
+            (
+                r#""request":"run","script":"a=box\npart \"$serde_json::private::RawValue\"=a""#,
+                true,
+            ),
+            (r#""request":"run","script":"a=boz""#, false),
+            (r#""request":"unknown""#, false),
+        ] {
+            let request = format!(r#"{{{action},"id":{id}}}"#);
+            p.write("request.json", &request);
+            let once = p.output(&["request", "request.json"]);
+            assert!(once.status.success(), "{once:?}");
+            let line = p.server.as_mut().unwrap().exchange(&request);
+            assert_eq!(line.as_bytes(), once.stdout);
+            let response: mw_engine::Response = serde_json::from_str(&line).unwrap();
+            assert_eq!(response.id.unwrap().get(), id);
+            assert_eq!(response.ok, ok, "{line}");
+            if ok {
+                assert!(line.contains(r#""$serde_json::private::RawValue":{"id":"#));
+            }
+        }
+    }
+    let response = p.server.as_mut().unwrap().send(r#"{"request":"run"}"#);
+    assert!(response.get("id").is_none());
+}
+
+#[test]
 fn usage_and_legacy_recipes() {
     let p = Project::new("legacy", false);
     for args in [&[][..], &["unknown"], &["show", "--typo"]] {
@@ -88,6 +139,113 @@ fn usage_and_legacy_recipes() {
         assert!(result["revision"].is_string());
         assert!(result.get("ok").is_none() && result.get("stats").is_none());
     }
+    for name in ["-f.json", ".json"] {
+        p.write(
+            name,
+            r#"{"nodes":{"a":{"op":"box"}},"outputs":{"cube":"a"}}"#,
+        );
+        let output = p.output(&["run", name, "--stats", "--project", "store"]);
+        assert!(output.status.success(), "{output:?}");
+        let run: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(run["parts"]["cube"]["measurements"]["vertex_count"], 8);
+        assert!(run["stats"].is_object());
+        assert!(!p.output(&["run", name, "--typo"]).status.success());
+    }
+}
+
+#[test]
+fn destinations_cannot_replace_project_files() {
+    let mut p = Project::new("destinations", false);
+    p.write("cube.mw", "a=box\npart cube=a");
+    let run = p.step(&["run", "cube.mw", "--project", "store"], Value::Null);
+    let id = run["revision"].as_str().unwrap();
+    let record = format!("store/revisions/{id}");
+    let original = fs::read(p.dir.join(&record)).unwrap();
+    let mut paths = vec![record.as_str(), "store/objects/../new.png"];
+    if cfg!(windows) {
+        paths.push("StOrE/new.glb");
+    }
+    for path in paths {
+        for command in ["sheet", "export"] {
+            let output = p.output(&[command, id, "--to", path, "--project", "store"]);
+            assert!(!output.status.success());
+            assert!(String::from_utf8_lossy(&output.stderr).contains("outside the project folder"));
+        }
+    }
+    assert_eq!(fs::read(p.dir.join(record)).unwrap(), original);
+    p.write("model.glb", "old");
+    p.step(
+        &[
+            "export",
+            id,
+            "--to",
+            "store/../model.glb",
+            "--project",
+            "store",
+        ],
+        Value::Null,
+    );
+    assert!(
+        fs::read(p.dir.join("model.glb"))
+            .unwrap()
+            .starts_with(b"glTF")
+    );
+}
+
+#[test]
+fn export_options_apply_to_custom_units_and_disk_verification() {
+    let mut p = Project::new("scale", true);
+    let script = "units spans\na=box\npart cube=a";
+    p.write("cube.mw", script);
+    let run = p.step(
+        &["run", "cube.mw"],
+        json!({"request":"run","script":script}),
+    );
+    let id = run["revision"].as_str().unwrap();
+    let args = ["export", id, "--to", "custom.glb"];
+    let error = p.output(&args);
+    assert!(String::from_utf8_lossy(&error.stderr).contains("meters_per_unit"));
+    let mut args = args.to_vec();
+    args.extend(["--meters-per-unit", "0.25"]);
+    let flat = p.step(
+        &args,
+        json!({"request":"export","revision":id,"path":"custom.glb","meters_per_unit":0.25}),
+    );
+    args.extend(["--smooth-angle", "120"]);
+    let smooth = p.step(&args, json!({"request":"export","revision":id,"path":"custom.glb","meters_per_unit":0.25,"smooth_angle_degrees":120}));
+    assert_ne!(smooth["file"]["digest"], flat["file"]["digest"]);
+    assert_eq!(smooth["export"], smooth["verification"]);
+    assert_eq!(smooth["verification"]["meters_per_unit"], 0.25);
+    assert_eq!(smooth["verification"]["matches"], true);
+}
+
+#[test]
+fn scene_parts_follow_name_order_in_run_sheet_and_glb() {
+    let mut p = Project::new("order", false);
+    p.write("reverse.mw", "a=grid\nb=box\npart Zebra=a\npart Alpha=b");
+    let output = p.output(&["run", "reverse.mw"]);
+    assert!(output.status.success());
+    // Inspect the wire order before a JSON map can sort the keys.
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert!(text.find("\"Alpha\"").unwrap() < text.find("\"Zebra\"").unwrap());
+    let run: Value = serde_json::from_str(&text).unwrap();
+    let id = run["revision"].as_str().unwrap();
+    p.sheet(id, None, &["Alpha", "Zebra"]);
+    p.step(&["export", id, "--to", "order.glb"], Value::Null);
+    let bytes = fs::read(p.dir.join("order.glb")).unwrap();
+    let len = u32::from_le_bytes(bytes[12..16].try_into().unwrap()) as usize;
+    let gltf: Value = serde_json::from_slice(&bytes[20..20 + len]).unwrap();
+    let names: Vec<_> = gltf["scenes"][0]["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| {
+            gltf["nodes"][i.as_u64().unwrap() as usize]["name"]
+                .as_str()
+                .unwrap()
+        })
+        .collect();
+    assert_eq!(names, ["Alpha", "Zebra"]);
 }
 
 struct Server {
@@ -97,10 +255,14 @@ struct Server {
 
 impl Server {
     fn send(&mut self, line: &str) -> Value {
+        serde_json::from_str(&self.exchange(line)).unwrap()
+    }
+
+    fn exchange(&mut self, line: &str) -> String {
         writeln!(self.child.stdin.as_mut().unwrap(), "{line}").unwrap();
         let mut response = String::new();
         self.reader.read_line(&mut response).unwrap();
-        serde_json::from_str(&response).unwrap()
+        response
     }
 }
 

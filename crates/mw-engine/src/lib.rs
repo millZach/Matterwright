@@ -3,10 +3,12 @@ mod files;
 mod helper;
 mod inspect;
 mod protocol;
+mod reference;
+pub use reference::USAGE;
 
 use mw_core::{Id, Recipe, Registry, Scene, Session};
 use mw_geom::Mesh;
-pub use protocol::{Action, Failure, Request, Response};
+pub use protocol::{Action, Failure, RawJson, Request, Response};
 use serde_json::{Map, Value as Json, json};
 use std::{
     fs,
@@ -57,7 +59,7 @@ impl Engine {
     fn dispatch(&mut self, action: Action) -> Outcome {
         match action {
             Action::Reference {} => {
-                let text = mw_lang::reference(self.session.registry()) + &protocol::reference();
+                let text = reference::text(self.session.registry());
                 Ok(json!({"text":text}))
             }
             Action::Run {
@@ -118,7 +120,19 @@ impl Engine {
                 region,
                 samples,
             } => self.compare(&revision, &before, region.as_ref(), samples.unwrap_or(1024)),
-            Action::Export { revision, path } => self.export(&revision, &path),
+            Action::Export {
+                revision,
+                path,
+                meters_per_unit,
+                smooth_angle_degrees,
+            } => self.export(
+                &revision,
+                &path,
+                mw_io::ExportOptions {
+                    meters_per_unit,
+                    smooth_angle_degrees,
+                },
+            ),
             Action::Import {
                 path,
                 format,

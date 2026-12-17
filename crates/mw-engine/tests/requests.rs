@@ -27,7 +27,7 @@ fn send(engine: &mut Engine, request: Value) -> Response {
 fn success(engine: &mut Engine, request: Value) -> Value {
     let response = send(engine, request);
     assert!(response.ok, "{response:?}");
-    response.result.unwrap()
+    serde_json::from_str(response.result.unwrap().get()).unwrap()
 }
 
 fn refused(engine: &mut Engine, request: Value, reason: &str) {
@@ -35,6 +35,80 @@ fn refused(engine: &mut Engine, request: Value, reason: &str) {
     assert!(!response.ok);
     let error = response.error.unwrap();
     assert!(error.message.contains(reason), "{error:?}");
+}
+
+#[test]
+fn reference_examples_and_measurement_kinds_match_the_protocol() {
+    let project = Project::new("reference");
+    let mut engine = project.engine(None);
+    let reference = success(&mut engine, json!({"request":"reference"}));
+    let text = reference["text"].as_str().unwrap();
+    assert!(text.contains(mw_engine::USAGE));
+
+    // Serde reports the accepted wire spellings from the actual Measure enum.
+    let error = serde_json::from_str::<mw_inspect::Measure>(r#"{"kind":"?"}"#)
+        .unwrap_err()
+        .to_string();
+    let (_, kinds) = error.split_once("expected one of ").unwrap();
+    let kinds: Vec<_> = kinds.split('`').skip(1).step_by(2).collect();
+    assert!(!kinds.is_empty());
+    for kind in kinds {
+        assert!(
+            text.lines()
+                .any(|line| line.split_whitespace().next() == Some(kind)),
+            "{kind}"
+        );
+    }
+
+    // Each example occupies one line, including the inline stored-array form.
+    let mut exchange = Vec::new();
+    for line in text.lines().filter(|line| line.contains('{')) {
+        let example = &line[line.find('{').unwrap()..=line.rfind('}').unwrap()];
+        let value: Value = serde_json::from_str(example).unwrap();
+        if value.get("request").is_some() || value.get("ok").is_some() {
+            exchange.push(value);
+        } else if value.get("kind").is_some() {
+            serde_json::from_value::<mw_inspect::Region>(value).unwrap();
+        } else if value.get("size").is_some() {
+            serde_json::from_value::<mw_preview::Options>(value).unwrap();
+        } else {
+            assert!(value["literal"].is_string());
+        }
+    }
+    assert_eq!(exchange.len(), 4);
+    for ([request, expected], name) in exchange.as_chunks::<2>().0.iter().zip(["run", "check"]) {
+        assert_eq!(request["request"], name);
+        let reply = send(&mut engine, request.clone());
+        assert_eq!(&serde_json::to_value(reply).unwrap(), expected);
+    }
+}
+
+#[test]
+fn mixed_units_are_refused_even_for_identical_nodes() {
+    let project = Project::new("units");
+    let mut engine = project.engine(None);
+    let mut run = |units: &str| {
+        success(
+            &mut engine,
+            json!({"request":"run","script":format!("units {units}\nx=box\npart cube=x")}),
+        )
+    };
+    let old = run("m");
+    let new = run("mm");
+    assert_eq!(old["parts"], new["parts"]);
+    for mut request in [
+        json!({"request":"check","checks":[]}),
+        json!({"request":"compare"}),
+        json!({"request":"sheet","path":"mixed.png"}),
+    ] {
+        request["before"] = old["revision"].clone();
+        request["revision"] = new["revision"].clone();
+        let message = send(&mut engine, request).error.unwrap().message;
+        assert!(
+            message.contains("'m'") && message.contains("'mm'"),
+            "{message}"
+        );
+    }
 }
 
 #[test]
@@ -140,7 +214,7 @@ fn invalid_requests_and_missing_evidence_are_distinct() {
             "positive",
         ),
         (
-            json!({"request":"sheet","revision":id,"path":file,"options":{"threads":0}}),
+            json!({"request":"sheet","revision":id,"path":"invalid.png","options":{"threads":0}}),
             "thread cap",
         ),
         (
@@ -217,7 +291,7 @@ fn helper_failure_is_local_to_one_request() {
     ] {
         let mut engine = project.engine(Some(helper));
         let failed = send(&mut engine, run.clone());
-        assert_eq!(failed.id, Some(json!(42)));
+        assert_eq!(failed.id.unwrap().get(), "42");
         let message = failed.error.unwrap().message;
         assert!(
             message.contains(reason) && message.contains("exit") && message.contains("stderr"),

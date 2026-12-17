@@ -1,4 +1,5 @@
-use crate::{Engine, Outcome, selected};
+use crate::{Engine, Failure, Outcome, selected};
+use mw_core::{Id, Scene};
 use mw_geom::Mesh;
 use mw_inspect::{Check, Region};
 use serde_json::{Map, json};
@@ -12,6 +13,18 @@ fn borrowed(parts: &[(String, Arc<Mesh>)]) -> Vec<(&str, &Mesh)> {
 }
 
 impl Engine {
+    fn earlier_scene(&mut self, before: &str, scene: &Scene) -> Result<(Id, Scene), Failure> {
+        let (id, earlier) = self.scene(before)?;
+        let old = &earlier.settings().units;
+        let new = &scene.settings().units;
+        if old != new {
+            return Err(format!(
+                "unit labels differ between before ('{old}') and revision ('{new}'). Normalize units explicitly."
+            ).into());
+        }
+        Ok((id, earlier))
+    }
+
     pub(crate) fn describe(
         &mut self,
         revision: &str,
@@ -36,13 +49,13 @@ impl Engine {
         before: Option<&str>,
     ) -> Outcome {
         let (id, scene) = self.scene(revision)?;
+        let earlier = before.map(|s| self.earlier_scene(s, &scene)).transpose()?;
         let mut parts = self.meshes(&scene)?;
         let mut previous = None;
-        if let Some(before) = before {
+        if let Some((old, earlier)) = earlier {
             if let Some(name) = scene.outputs().keys().find(|s| s.starts_with("before:")) {
                 return Err(format!("part '{name}' conflicts with reserved before: names").into());
             }
-            let (old, earlier) = self.scene(before)?;
             previous = Some(old);
             for name in earlier.outputs().keys() {
                 parts.push((
@@ -65,8 +78,8 @@ impl Engine {
         if samples == 0 {
             return Err(String::from("samples must be positive").into());
         }
-        let (old_id, earlier) = self.scene(before)?;
         let (id, scene) = self.scene(revision)?;
+        let (old_id, earlier) = self.earlier_scene(before, &scene)?;
         let old = self.session.store().revision(old_id)?;
         let new = self.session.store().revision(id)?;
         let diff = new.diff(&old);
@@ -106,10 +119,11 @@ impl Engine {
         options: &mw_preview::Options,
     ) -> Outcome {
         let (id, scene) = self.scene(revision)?;
+        let earlier = before.map(|s| self.earlier_scene(s, &scene)).transpose()?;
+        self.check_destination(path)?;
         let parts = self.meshes(&scene)?;
         let mut previous = None;
-        let sheet = if let Some(before) = before {
-            let (old, earlier) = self.scene(before)?;
+        let sheet = if let Some((old, earlier)) = earlier {
             previous = Some(old);
             let original = self.meshes(&earlier)?;
             mw_preview::compare(&borrowed(&original), &borrowed(&parts), options)?

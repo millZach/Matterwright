@@ -1,6 +1,6 @@
 //! Matterwright command-line host.
 use mw_core::{Recipe, Registry, Session};
-use mw_engine::{Action, Engine, Options, Request, Response};
+use mw_engine::{Action, Engine, Options, Request, Response, USAGE};
 use mw_geom::Mesh;
 use serde_json::{Value as Json, json};
 use std::{
@@ -12,21 +12,6 @@ use std::{
     path::{Path, PathBuf},
     process::ExitCode,
 };
-
-const USAGE: &str = "\
-usage: mw ops [--json]
-       mw reference
-       mw run <script|recipe.json> [--parent <revision>] [--part <name>]... [--stats]
-       mw show <revision>
-       mw describe <revision> [--part <name>]... [--pair-budget <pairs>]
-       mw check <revision> <checks.json> [--before <revision>]
-       mw sheet <revision> --to <png> [--options <options.json>] [--before <revision>]
-       mw compare <revision> --before <revision> [--region <region.json>] [--samples <count>]
-       mw export <revision> --to <glb>
-       mw import <file> [--format <glb|obj|stl|ply>] [--units <label>]
-       mw request [<file>]
-       mw serve
-All except ops accept [--project <folder>].";
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
@@ -65,6 +50,9 @@ fn command(args: Vec<OsString>) -> Result<()> {
     let name = command.to_str().ok_or(USAGE)?;
     let mut project = PathBuf::from(Session::<Mesh>::DEFAULT_PROJECT);
     let mut inputs = Vec::new();
+    if name == "run" {
+        inputs.push(args.next().ok_or(USAGE)?);
+    }
     let mut fields = json!({"request":name});
     let mut parent = None;
     let mut parts = Vec::new();
@@ -79,6 +67,12 @@ fn command(args: Vec<OsString>) -> Result<()> {
                 fields["before"] = word(args.next())?.into()
             }
             ("sheet" | "export", Some("--to")) => fields["path"] = word(args.next())?.into(),
+            ("export", Some("--meters-per-unit")) => {
+                fields["meters_per_unit"] = number(args.next())?
+            }
+            ("export", Some("--smooth-angle")) => {
+                fields["smooth_angle_degrees"] = number(args.next())?
+            }
             ("sheet", Some("--options")) => {
                 fields["options"] = read_json(&PathBuf::from(args.next().ok_or(USAGE)?))?
             }
@@ -116,7 +110,7 @@ fn command(args: Vec<OsString>) -> Result<()> {
         ("run", [file]) => {
             let path = Path::new(file);
             let open = || File::open(path).map_err(|e| format!("{}: {e}", path.display()));
-            let (script, recipe) = if path.extension().is_some_and(|s| s == "json") {
+            let (script, recipe) = if file.as_encoded_bytes().ends_with(b".json") {
                 (None, Some(Recipe::read_json(BufReader::new(open()?))?))
             } else {
                 let mut text = String::new();
@@ -130,7 +124,10 @@ fn command(args: Vec<OsString>) -> Result<()> {
                 parent,
                 parts: (!parts.is_empty()).then_some(parts),
             };
-            return print_result(Engine::open(project, Options::default())?.handle(action.into()));
+            return print_result(
+                name,
+                Engine::open(project, Options::default())?.handle(action.into()),
+            );
         }
         ("import", [path]) => fields["path"] = path.to_str().ok_or(USAGE)?.into(),
         ("check", [revision, checks]) => {
@@ -146,7 +143,10 @@ fn command(args: Vec<OsString>) -> Result<()> {
         fields["parts"] = json!(parts);
     }
     let request = serde_json::from_value(fields).map_err(|e| format!("{e}\n{USAGE}"))?;
-    print_result(Engine::open(project, Options::default())?.handle(request))
+    print_result(
+        name,
+        Engine::open(project, Options::default())?.handle(request),
+    )
 }
 
 fn word(arg: Option<OsString>) -> Result<String> {
@@ -157,19 +157,32 @@ fn count(arg: Option<OsString>) -> Result<Json> {
     Ok(json!(word(arg)?.parse::<usize>().map_err(|_| USAGE)?))
 }
 
+fn number(arg: Option<OsString>) -> Result<Json> {
+    let value = word(arg)?.parse::<f64>().map_err(|_| USAGE)?;
+    Ok(serde_json::Number::from_f64(value)
+        .ok_or("expected a finite number")?
+        .into())
+}
+
 fn read_json(path: &Path) -> Result<Json> {
     let bytes = fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
     Ok(serde_json::from_slice(&bytes)?)
 }
 
-fn print_result(response: Response) -> Result<()> {
+fn print_result(name: &str, response: Response) -> Result<()> {
     if let Some(error) = response.error {
         if let Some(stats) = error.details.get("stats") {
             println!("{}", json!({"stats":stats}));
         }
         return Err(error.message.into());
     }
-    println!("{}", response.result.ok_or("missing result")?);
+    let result = response.result.ok_or("missing result")?;
+    if name == "reference" {
+        let data: Json = serde_json::from_str(result.get())?;
+        print!("{}", data["text"].as_str().ok_or("missing reference text")?);
+    } else {
+        println!("{}", result.get());
+    }
     Ok(())
 }
 

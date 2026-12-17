@@ -37,37 +37,44 @@ until EOF, flushes one reply per line in order and continues after errors. For e
 {"request":"run","script":"blank=box size=[2,4,6]\npart body=blank","id":"draft"}
 ```
 
-A reply echoes `id` if supplied. Read `result` on `ok: true` or `error.message` on `ok: false`.
+A reply echoes `id` as opaque JSON if supplied, including large integers and explicit null.
+Read `result` on `ok: true` or `error.message` on `ok: false`.
 Script errors carry line, column, found and expected text and a possible suggestion.
 Operation errors include the local label, operation, node ID when available, affected parts and source location.
 Named commands print just the result and send errors to stderr. `mw ops [--json]` lists registered operations.
+`mw reference` prints the contents of `result.text` directly, including command usage and a worked exchange.
 
 Use [the field reference](../crates/mw-engine/README.md#json-interface) or `mw reference`.
 Use a full revision ID or a unique prefix of at least eight hex digits. Each request specifies its
 own revision. Responses use full IDs. With `before`, `check` exposes earlier parts as `before:<name>`
-and `sheet` frames both revisions together. A check can pass, fail, be inapplicable or lack evidence.
+and `sheet` frames both revisions together. All requests with `before` require matching unit labels.
+A check can pass, fail, be inapplicable or lack evidence.
 Only a supplied pair budget enables self-intersection testing in `describe`. `compare` separates added,
 removed and changed names, returns unchanged node IDs and measures only changed surfaces.
 
 In `serve`, `reference` and `show` read metadata locally. Every other request runs in a fresh
-`mw request --project <folder>` process. The server waits for its reply and exit, retaining no evaluated
-mesh. A failed launch, abnormal exit or invalid reply fails that request. See the
+`mw request --project <folder>` process. The server drains stdout and stderr while writing the request,
+waits for the helper to exit and validates the envelope and ID without decoding the result maps.
+It retains no evaluated mesh. A failed launch, abnormal exit or invalid reply fails that request. See the
 [decision and measured cost](adr/0020-engine-interface.md). One-shot commands use the engine in process.
 
 ## From script to geometry
 
 1. `mw_engine::registry()` registers `mw_geom`, `mw_subdiv` and `mw_solid`. This project counted 30 operations with `mw ops --json`. The engine opens a `Session<Mesh>` on the project store.
-2. `mw run` reads `.json` as a recipe and any other file as a script. The wire request names `script` or `recipe` explicitly. `mw_lang::parse` resolves chains and checks the registry. For example, [the bud](../examples/bud.mw) moves a named face group before subdivision.
+2. `mw run` takes the file first, even when its name starts with a dash. A literal `.json` suffix selects a recipe and every other file is a script. The wire request names `script` or `recipe` explicitly. `mw_lang::parse` resolves chains and checks the registry. For example, [the bud](../examples/bud.mw) moves a named face group before subdivision.
 3. `session.prepare(recipe)` resets counters, validates the graph, binds defaults and computes identities in dependency order. Iterative traversal accepts forward references and rejects cycles. Only the preparing session can evaluate or save a scene.
 4. `session.evaluate(&scene, part)` returns an immutable `Arc<Mesh>`. It checks memory, then disk. A hit skips all inputs of that node. A miss evaluates inputs in order and publishes the result on disk before caching it. `--part` can limit evaluation to selected outputs.
 5. `session.save_revision(&scene, parent)` records the whole prepared recipe and returns the revision ID. `session.reopen(id)` prepares it again. `show` prints `scene.recipe()` as a script with pinned versions, explicit defaults and stored array references. Keep the store to resolve those references.
 
 `import` turns each input part into a `mesh` call and records the file digest as `inputs.source`.
+Scene parts form a named set and all ordered engine outputs list them by name, while the import report lists parts in file order.
 The importer maps GLB to meters and +Z up. For OBJ, STL and PLY, supply `--units` and resolve the
 unknown up axis in the script. Check the report for omitted data. Keep the original file.
 `sheet` and `export` return a path, byte count and BLAKE3 digest alongside their reports.
-Paths resolve from the host's working directory. The engine writes a temporary sibling, closes it,
-reopens GLBs for independent verification and renames only on success.
+Paths resolve from the host's working directory. Sheet and export destinations must lie outside
+the project folder. The engine writes a temporary sibling, closes it, reopens GLBs for independent
+verification and renames only on success. Export and verification use the same optional
+`meters_per_unit` (`--meters-per-unit`) and `smooth_angle_degrees` (`--smooth-angle`) settings.
 
 ## Recipe JSON
 

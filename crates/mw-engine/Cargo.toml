@@ -19,4 +19,4 @@ mw-preview = { path = "../mw-preview" }
 mw-io = { path = "../mw-io" }
 blake3.workspace = true
 serde.workspace = true
-serde_json.workspace = true
+serde_json = { workspace = true, features = ["raw_value"] }

@@ -14,10 +14,15 @@ Requests run in order with no timeout. There is no implicit current revision.
 {"request":"run","id":1,"script":"a=grid\npart sheet=a","stats":true}
 ```
 
-A response has `ok` and either `result` or `error`. An optional `id` travels both ways.
+A response has `ok` and either `result` or `error`. The optional `id` is opaque JSON, including explicit null.
+In Rust, use `RawJson::get()` for the JSON text of an ID or result.
 Failures include `message` and available script or node context. `mw request` and
 `mw serve` return the full envelope. Named commands print the result or diagnose on stderr.
+`mw reference` prints `result.text` directly. This project counted 10,610 characters in that
+output, including the final newline, with the current registry.
 Revision references accept a full ID or a unique prefix of at least eight hex digits.
+Requests with `before` require matching unit labels and never convert coordinates.
+Scene parts form a named set listed in name order in every ordered engine output, while the import report keeps file order.
 The following fields, limits and defaults are interface choices. A question mark indicates an optional field.
 
 | Request | Fields | Result |
@@ -29,10 +34,12 @@ The following fields, limits and defaults are interface choices. A question mark
 | `check` | `revision`, [`checks`](../mw-inspect/README.md#checks), `before?` | Ordered findings. With `before` the earlier names have a reserved `before:` prefix. A failed check is a finding in a successful request. |
 | `sheet` | `revision`, `path`, [`options?`](../mw-preview/README.md), `before?` | PNG file record and description. Supply `before` for shared comparison views. |
 | `compare` | `revision`, `before`, `region?`, `samples?` | Added and removed names, identical IDs and changed surfaces. Defaults to 1,024 samples per direction. Use [group or box regions](../mw-inspect/src/compare.rs). |
-| `export` | `revision`, `path` | GLB file record, export and disk verification reports. Uses [default export settings](../mw-io/README.md). |
+| `export` | `revision`, `path`, `meters_per_unit?`, `smooth_angle_degrees?` | GLB file record, export and disk verification reports using the same [scale and normal settings](../mw-io/README.md). |
 | `import` | `path`, `format?`, `units?` | Revision, script, units, up axis, file record and importer report including losses. Format defaults to the extension. |
 
 File records give `path`, `bytes` and BLAKE3 `digest`. Paths resolve from the process working directory.
+Write sheets and GLBs outside the project folder. Use `--meters-per-unit` for an explicit positive
+export scale and `--smooth-angle` for smoothing from 0 to 180 degrees. The default uses flat normals.
 Only verified GLBs replace the destination. Import records `inputs.source` and stores mesh calls.
 GLB decoding yields meters and +Z up. OBJ, STL and PLY need a unit label and report an unknown up axis.
 No additional rotation, scaling, welding or repair is applied. Keep the source for omitted data.
