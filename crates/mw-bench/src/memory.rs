@@ -163,8 +163,8 @@ pub struct Tree {
 }
 
 impl Tree {
-    // The helper may finish between polls. Bound its contribution with the
-    // smallest server sample for this request, never the server's lifetime peak.
+    // The server may grow or shrink between polls, even with an exit counter.
+    // Its smallest sample and the helper peak need not have coincided.
     pub fn estimate(&self) -> u64 {
         self.sampled_peak
             .max(self.server_min + self.exit_peak.unwrap_or(self.helper_peak))

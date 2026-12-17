@@ -1,4 +1,4 @@
-use crate::{EngineIdentity, Result, Results, Series, Trial, Workload};
+use crate::{EngineIdentity, FORMAT, Result, Results, Series, Trial, Workload};
 use std::fmt::Write;
 
 const MIB: f64 = 1_048_576.;
@@ -70,7 +70,7 @@ struct Peaks {
     name: Workload,
     server: f64,
     blender: Option<f64>,
-    lower_bound: bool,
+    incomplete: bool,
 }
 
 fn above_idle(out: &mut String, peaks: &[Peaks]) -> Result<()> {
@@ -95,10 +95,10 @@ fn above_idle(out: &mut String, peaks: &[Peaks]) -> Result<()> {
             .blender
             .zip(idle.blender)
             .map_or_else(|| "—".into(), |(peak, base)| format!("{:.2}", peak - base));
-        let limit = if p.lower_bound { " (lower bound)" } else { "" };
+        let mark = if p.incomplete { " (incomplete)" } else { "" };
         writeln!(
             out,
-            "| {:?} | {:.2}{limit} | {blender} |",
+            "| {:?} | {:.2}{mark} | {blender} |",
             p.name,
             p.server - idle.server
         )?;
@@ -107,6 +107,11 @@ fn above_idle(out: &mut String, peaks: &[Peaks]) -> Result<()> {
 }
 
 pub fn render(r: &Results) -> Result<String> {
+    let legacy = match r.format {
+        None => true,
+        Some(FORMAT) => false,
+        Some(n) => return Err(format!("unsupported benchmark format {n}").into()),
+    };
     if r.series.is_empty() || r.repeats == 0 {
         return Err("empty benchmark".into());
     }
@@ -130,16 +135,12 @@ pub fn render(r: &Results) -> Result<String> {
     );
     writeln!(
         out,
-        "Median (minimum–maximum). Start is cold to ready. Build and edit use warm processes except for **mw run**, which includes launch and exit on every call. Its start cell is OS spawn time only. Edit pools all revisions.\n\nEvery peak includes idle memory, and each modeling request in mw (a fresh helper for serve) saves a revision, reloads unchanged outputs from disk and measures selected parts, while Blender retains unchanged evaluated meshes in memory.\n"
+        "Median (minimum–maximum). Start is cold to ready. Build and edit use warm processes except for **mw run**, which includes launch and exit on every call. Its start cell is OS spawn time only. Edit pools all revisions.\n\nEvery peak includes idle memory. Modeled **mw serve** peaks are tree estimates. Each modeling request in mw (a fresh helper for serve) saves a revision, reloads unchanged outputs from disk and measures selected parts, while Blender retains unchanged evaluated meshes in memory.\n"
     )?;
-    if r.series
-        .iter()
-        .flat_map(|s| &s.samples)
-        .any(|s| s.run.is_some() && s.artifacts_match.is_none())
-    {
+    if legacy {
         writeln!(
             out,
-            "Earlier measurements lack one-shot byte checks and exit counters. Comparisons cover the server and Blender only.\n"
+            "Unversioned results count as incomplete for modeled mw peaks. Comparisons cover the server and Blender only.\n"
         )?;
     }
     writeln!(
@@ -178,7 +179,33 @@ pub fn render(r: &Results) -> Result<String> {
                 }
             }
         }
-        let lower_bound = |i: usize| !idle && cols[i].iter().any(|t| t.peak_lower_bound);
+        if !legacy {
+            for (i, sample) in series.samples.iter().enumerate() {
+                let error = |reason: &str| format!("{reason} for {name:?}, repetition {}", i + 1);
+                let serve = &sample.serve;
+                if serve.requests.len()
+                    != usize::from(serve.build_ms.is_some()) + serve.edits_ms.len()
+                {
+                    return Err(error("wrong mw serve request count").into());
+                }
+                if serve.peak_incomplete != Some(serve.server_peak_incomplete(&r.platform)) {
+                    return Err(error("inconsistent mw serve peak mark").into());
+                }
+                if let Some(run) = &sample.run {
+                    if run.peak_incomplete != Some(r.platform == "linux") {
+                        return Err(error("inconsistent mw run peak mark").into());
+                    }
+                    if sample.artifacts_match.is_none() {
+                        return Err(error("missing artifact byte comparison").into());
+                    }
+                    if serve.parts != name.parts() || run.parts != name.parts() {
+                        return Err(error("unexpected evaluated parts").into());
+                    }
+                }
+            }
+        }
+        let incomplete =
+            |i: usize| !idle && (legacy || cols[i].iter().any(|t| t.peak_incomplete == Some(true)));
         let mut row = |label: &str, get: fn(&Trial) -> Vec<f64>| -> Result<[Option<Summary>; 4]> {
             let cells = cols
                 .each_ref()
@@ -186,8 +213,8 @@ pub fn render(r: &Results) -> Result<String> {
             let mut formatted = cells.each_ref().map(format_cell);
             if label == "Peak MiB" {
                 for (i, cell) in formatted[..2].iter_mut().enumerate() {
-                    if lower_bound(i) {
-                        cell.push_str(" (lower bound)");
+                    if incomplete(i) {
+                        cell.push_str(" (incomplete)");
                     }
                 }
             }
@@ -204,7 +231,7 @@ pub fn render(r: &Results) -> Result<String> {
                 .flatten()
                 .map(|s| s.median)
                 .reduce(f64::min),
-            lower_bound: lower_bound(0),
+            incomplete: incomplete(0),
         };
         let resident = row("Waiting MiB", |t| {
             t.resident_bytes
@@ -241,10 +268,11 @@ pub fn render(r: &Results) -> Result<String> {
             "\n**{name:?}** · {} helpers · {unseen} unseen · {exit_only} with an exit counter but no concurrent sample.",
             requests.count()
         )?;
-        let mismatch = series
-            .samples
-            .iter()
-            .any(|s| s.artifacts_match == Some(false));
+        let mismatch = !legacy
+            && series
+                .samples
+                .iter()
+                .any(|s| s.artifacts_match == Some(false));
         let comparable = !mismatch && blender && complete_checks(series, r.tolerance);
         let mut checks = series
             .samples
@@ -288,16 +316,16 @@ pub fn render(r: &Results) -> Result<String> {
             writeln!(notes, "Scaled trial only.")?;
             continue;
         }
-        if lower_bound(0) {
+        if incomplete(0) {
             write!(
                 notes,
-                "Server tree {:.1}% of Blender peak based on lower bounds. Half-RAM verdict withheld.",
+                "Server tree estimate {:.1}% of Blender peak based on incomplete readings. Half-RAM verdict withheld.",
                 ratio * 100.
             )?;
         } else {
             write!(
                 notes,
-                "Server tree {:.1}% of Blender peak, half-RAM target **{}**.",
+                "Server tree estimate {:.1}% of Blender peak, half-RAM target **{}**.",
                 ratio * 100.,
                 verdict(ratio <= 0.5)
             )?;
@@ -346,6 +374,11 @@ mod tests {
             peak_bytes: 10 << 20,
             ..Default::default()
         };
+        let mw = || Trial {
+            peak_incomplete: Some(false),
+            parts: workload.parts().iter().map(|&s| s.into()).collect(),
+            ..trial()
+        };
         let blender = || Blender {
             trial: Trial {
                 peak_bytes: 50 << 20,
@@ -364,10 +397,11 @@ mod tests {
                 .collect(),
         };
         Results {
+            format: Some(FORMAT),
             date_utc: String::new(),
             processor: String::new(),
             ram_class_gib: 0,
-            platform: String::new(),
+            platform: "windows".into(),
             benchmark_checkout: String::new(),
             benchmark_version: String::new(),
             benchmark_profile: String::new(),
@@ -380,8 +414,19 @@ mod tests {
             series: vec![Series {
                 workload,
                 samples: vec![Sample {
-                    serve: trial(),
-                    run: Some(trial()),
+                    serve: Trial {
+                        requests: (0..=workload.edits(1.))
+                            .map(|_| crate::memory::Tree {
+                                sampled_peak: 60,
+                                live_samples: 1,
+                                helper_peak: 95,
+                                server_min: 20,
+                                exit_peak: Some(100),
+                            })
+                            .collect(),
+                        ..mw()
+                    },
+                    run: Some(mw()),
                     artifacts_match: Some(true),
                     data: Some(blender()),
                     copy: Some(blender()),
@@ -437,6 +482,7 @@ mod tests {
         r.scale = 0.4;
         let s = &mut r.series[0].samples[0];
         s.serve.edits_ms = vec![1.; 8];
+        s.serve.requests.truncate(9);
         s.run.as_mut().unwrap().edits_ms.truncate(8);
         s.data.as_mut().unwrap().trial.edits_ms.truncate(8);
         s.copy.as_mut().unwrap().trial.edits_ms.truncate(8);
@@ -446,10 +492,69 @@ mod tests {
     }
 
     #[test]
+    fn current_results_require_matching_request_records_and_marks() {
+        let mut r = measured(Workload::One);
+        let rejected = |r: &Results, reason: &str| {
+            let message = render(r).unwrap_err().to_string();
+            assert!(message.contains(reason) && message.contains("One, repetition 1"));
+        };
+        r.series[0].samples[0].serve.requests[0].exit_peak = None;
+        rejected(&r, "peak mark");
+        let request = &mut r.series[0].samples[0].serve.requests[0];
+        request.exit_peak = Some(100);
+        request.live_samples = 0;
+        request.sampled_peak = 0;
+        rejected(&r, "peak mark");
+        r.series[0].samples[0].serve.peak_incomplete = Some(true);
+        assert!(render(&r).unwrap().contains("Half-RAM verdict withheld"));
+        r.series[0].samples[0].serve.requests.pop();
+        rejected(&r, "request count");
+        r.series[0].samples[0].serve.requests.clear();
+        rejected(&r, "request count");
+    }
+
+    #[test]
+    fn current_results_require_byte_checks_and_both_part_lists() {
+        let mut r = measured(Workload::One);
+        r.format = Some(FORMAT + 1);
+        assert!(render(&r).unwrap_err().to_string().contains("unsupported"));
+        r.format = Some(FORMAT);
+        r.series[0].samples[0].artifacts_match = None;
+        assert!(
+            render(&r)
+                .unwrap_err()
+                .to_string()
+                .contains("byte comparison")
+        );
+        r.series[0].samples[0].artifacts_match = Some(true);
+        r.series[0].samples[0].serve.parts.clear();
+        assert!(render(&r).unwrap_err().to_string().contains("parts"));
+        let sample = &mut r.series[0].samples[0];
+        sample.serve.parts.push("p0".into());
+        sample.run.as_mut().unwrap().parts[0] = "p3".into();
+        assert!(render(&r).unwrap_err().to_string().contains("parts"));
+    }
+
+    #[test]
+    fn linux_modeling_peaks_are_incomplete_even_with_live_samples() {
+        let mut r = measured(Workload::One);
+        r.platform = "linux".into();
+        let sample = &mut r.series[0].samples[0];
+        for request in &mut sample.serve.requests {
+            request.exit_peak = None;
+        }
+        sample.serve.peak_incomplete = Some(true);
+        sample.run.as_mut().unwrap().peak_incomplete = Some(true);
+        let table = render(&r).unwrap();
+        assert_eq!(table.matches("(incomplete)").count(), 2);
+        assert!(table.contains("Half-RAM verdict withheld"));
+    }
+
+    #[test]
     fn unseen_helpers_are_distinct_from_exit_only_readings() {
         let mut r = measured(Workload::One);
         let trial = &mut r.series[0].samples[0].serve;
-        trial.peak_lower_bound = true;
+        trial.peak_incomplete = Some(true);
         trial.requests = [None, Some(150)]
             .map(|exit_peak| crate::memory::Tree {
                 sampled_peak: 0,
@@ -461,23 +566,31 @@ mod tests {
             .into();
         let table = render(&r).unwrap();
         assert!(table.contains("2 helpers · 1 unseen · 1 with an exit counter"));
-        assert!(table.contains("based on lower bounds"));
+        assert!(table.contains("based on incomplete readings"));
+        assert!(table.contains("Half-RAM verdict withheld"));
+        assert!(table.contains("Server tree estimate"));
+        assert!(!table.contains("lower bound"));
     }
 
     #[test]
     fn old_peaks_cannot_establish_the_memory_target() {
         let mut json = serde_json::to_value(measured(Workload::Small)).unwrap();
+        json.as_object_mut().unwrap().remove("format");
+        // Even unversioned files with exit counters cannot establish the target.
+        let table = render(&serde_json::from_value(json.clone()).unwrap()).unwrap();
+        assert_eq!(table.matches("(incomplete)").count(), 2);
+        assert!(table.contains("Half-RAM verdict withheld"));
         let sample = &mut json["series"][0]["samples"][0];
         for mode in ["serve", "run"] {
-            sample[mode]
-                .as_object_mut()
-                .unwrap()
-                .remove("peak_lower_bound");
+            let trial = sample[mode].as_object_mut().unwrap();
+            trial.remove("peak_incomplete");
+            trial.remove("parts");
         }
         sample.as_object_mut().unwrap().remove("artifacts_match");
         let table = render(&serde_json::from_value(json).unwrap()).unwrap();
-        assert_eq!(table.matches("(lower bound)").count(), 2);
-        assert!(table.contains("based on lower bounds"));
+        assert_eq!(table.matches("(incomplete)").count(), 2);
+        assert!(table.contains("based on incomplete readings"));
+        assert!(table.contains("server and Blender only"));
         assert!(!table.contains("half-RAM target **met**"));
         assert!(table.contains("Median revision under 100 ms **met**"));
     }
@@ -485,32 +598,49 @@ mod tests {
     #[test]
     fn estimates_use_the_lower_blender_median_and_idle_peaks() {
         let mut r = measured(Workload::One);
-        r.series[0].samples[0]
-            .copy
-            .as_mut()
-            .unwrap()
-            .trial
-            .peak_bytes = 40 << 20;
+        r.repeats = 2;
+        let mut other = measured(Workload::One);
+        r.series[0].samples.append(&mut other.series[0].samples);
+        // The lower path median is 40, the median of the two winners is 25.
+        for (sample, (server, data, copy)) in r.series[0]
+            .samples
+            .iter_mut()
+            .zip([(8_u64, 30_u64, 60_u64), (12, 70, 20)])
+        {
+            sample.serve.peak_bytes = server << 20;
+            sample.data.as_mut().unwrap().trial.peak_bytes = data << 20;
+            sample.copy.as_mut().unwrap().trial.peak_bytes = copy << 20;
+        }
         let idle = |peak: u64| Trial {
             peak_bytes: peak << 20,
             resident_bytes: Some(1 << 20),
+            peak_incomplete: Some(false),
             ..Default::default()
         };
         r.series.push(Series {
             workload: Workload::Idle,
-            samples: vec![Sample {
-                serve: idle(4),
-                run: None,
-                artifacts_match: None,
-                data: Some(Blender {
-                    trial: idle(15),
-                    checks: vec![],
-                }),
-                copy: None,
-            }],
+            samples: (0..2)
+                .map(|_| Sample {
+                    serve: idle(4),
+                    run: None,
+                    artifacts_match: None,
+                    data: Some(Blender {
+                        trial: idle(15),
+                        checks: vec![],
+                    }),
+                    copy: None,
+                })
+                .collect(),
         });
         let table = render(&r).unwrap();
         assert!(table.contains("| One | 6.00 | 25.00 |"));
         assert!(table.contains("25.0% of Blender peak"));
+        let serve = &mut r.series[0].samples[1].serve;
+        serve.requests[0].exit_peak = None;
+        serve.peak_incomplete = Some(true);
+        let table = render(&r).unwrap();
+        assert!(table.contains("| One | 6.00 (incomplete) | 25.00 |"));
+        assert!(table.contains("25.0% of Blender peak based on incomplete readings"));
+        assert!(!table.contains("half-RAM target **met**"));
     }
 }

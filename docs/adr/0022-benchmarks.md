@@ -20,16 +20,22 @@ its current footprint, since the helper has exited. Neither the server alone nor
 sum of independent lifetime peaks measures the tree while modeling. Sample the server and
 its one live helper together. A helper can peak between polls. Also pair its high-water
 mark with the smallest concurrent server reading. With no concurrent sample, pair the
-peak with pre-request server memory and flag the trial as a lower bound, even if we
-captured an exit counter. Keep the larger estimate and disclose the sampling method.
-This can double-count shared pages and cannot capture an exact instantaneous total.
+peak with pre-request server memory. Keep the larger of the sampled and reconstructed
+totals. Every tree peak is an estimate. The server can grow or shrink between polls,
+so the estimate can be high or low. Shared pages can count twice.
 
 Read persistent hosts through the last workload reply, before verification or shutdown.
-On Windows retain handles to every one-shot command and observed helper to read the
-operating system's final peak after exit. For an unseen helper use the engine's earlier
-counter. Linux procfs readings also stop short of exit. Mark modeled peaks without final
-counters as lower bounds, including older measurements, and withhold the affected memory
-verdict. Show peak minus idle peak as an estimate from independent medians only.
+On Windows keep each one-shot child handle through exit and read the final counter
+after stopping the clock. Retain handles to observed helpers for their final counters.
+For an unseen helper use the engine's earlier counter. Mark a trial incomplete if any
+helper lacks a concurrent server sample or an exit counter. Linux procfs readings stop
+short of exit, so both modeled mw peaks are incomplete. Withhold the affected memory
+verdict and carry the mark into estimates above idle, which use independent medians.
+
+Format 1 requires a record for each server build and edit. On replay check the peak
+mark against those records, the selected names in both mw modes against the workload,
+and the presence of the final byte comparison. For unversioned files compare only the
+server and Blender, mark both modeled mw peaks incomplete and withhold the memory verdict.
 
 Differences in subdivision placement can save time or memory by changing the surface.
 Feed the same indexed cage and edit to both engines. Outside the measured interval,

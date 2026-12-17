@@ -50,6 +50,7 @@ fn trial(label: &str, blender: bool, args: &[&str]) -> (String, Value) {
 #[test]
 fn real_engine_every_workload_without_blender() {
     let (table, results) = trial("mw", false, &[]);
+    assert_eq!(results["format"], 1);
     assert!(table.contains("engine only"));
     assert!(table.contains("version, profile and revision assumed"));
     assert!(table.contains("Every peak includes idle memory"));
@@ -87,9 +88,9 @@ fn real_engine_every_workload_without_blender() {
         let requests = sample["serve"]["requests"].as_array().unwrap();
         assert_eq!(requests.len(), 2);
         let missed = requests.iter().any(|r| r["live_samples"] == 0);
-        assert_eq!(sample["run"]["peak_lower_bound"], cfg!(target_os = "linux"));
+        assert_eq!(sample["run"]["peak_incomplete"], cfg!(target_os = "linux"));
         assert_eq!(
-            sample["serve"]["peak_lower_bound"],
+            sample["serve"]["peak_incomplete"],
             missed || cfg!(target_os = "linux")
         );
         #[cfg(windows)]

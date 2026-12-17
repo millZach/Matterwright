@@ -18,6 +18,8 @@ use workload::{ALL, Job, Workload};
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
+const FORMAT: u32 = 1;
+
 const USAGE: &str = "mw-bench run [--mw PATH] [--blender PATH] [--repeats N] [--scale FRACTION] [--only idle|one|four|selective|small]... --out FOLDER\nmw-bench report RESULT.json";
 
 struct Options {
@@ -91,13 +93,30 @@ struct Blender {
     checks: Vec<geometry::Check>,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Default, Serialize, Deserialize)]
 struct Sample {
     serve: Trial,
     run: Option<Trial>,
     artifacts_match: Option<bool>,
     data: Option<Blender>,
     copy: Option<Blender>,
+}
+
+impl Sample {
+    fn add_run(
+        &mut self,
+        root: &Path,
+        outputs: &runner::Outputs,
+        trial: Trial,
+        oneshot: &runner::Outputs,
+    ) -> Result<()> {
+        if outputs != oneshot {
+            return Err("mw serve and mw run produced different node IDs".into());
+        }
+        self.artifacts_match = Some(artifacts_match(root, outputs)?);
+        self.run = Some(trial);
+        Ok(())
+    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -116,6 +135,7 @@ enum EngineIdentity {
 
 #[derive(Serialize, Deserialize)]
 struct Results {
+    format: Option<u32>,
     date_utc: String,
     processor: String,
     ram_class_gib: u64,
@@ -150,6 +170,7 @@ impl Results {
                 |o| String::from_utf8_lossy(&o.stdout).trim().to_string(),
             );
         Ok(Self {
+            format: Some(FORMAT),
             date_utc,
             processor,
             ram_class_gib: bytes.div_ceil(4 << 30) * 4,
@@ -216,22 +237,14 @@ fn sample(options: &Options, job: &Job, version: &mut Option<String>) -> Result<
     fs::create_dir(&root)?;
     let _scratch = Scratch(root.clone());
     let (serve, outputs) = runner::matterwright(&options.mw, &root.join("serve"), job, true)?;
-    let (run, artifacts_match) = if job.name == Workload::Idle {
-        (None, None)
-    } else {
-        let (trial, oneshot) = runner::matterwright(&options.mw, &root.join("run"), job, false)?;
-        if outputs != oneshot {
-            return Err("mw serve and mw run produced different node IDs".into());
-        }
-        (Some(trial), Some(artifacts_match(&root, &outputs)?))
-    };
     let mut sample = Sample {
         serve,
-        run,
-        artifacts_match,
-        data: None,
-        copy: None,
+        ..Sample::default()
     };
+    if job.name != Workload::Idle {
+        let (trial, oneshot) = runner::matterwright(&options.mw, &root.join("run"), job, false)?;
+        sample.add_run(&root, &outputs, trial, &oneshot)?;
+    }
     if let Some(exe) = &options.blender {
         let store = Store::open(root.join("serve/store"))?;
         let mut measure = |copy: bool| -> Result<Blender> {
@@ -306,18 +319,26 @@ fn equal_ids_require_equal_artifact_bytes() -> Result<()> {
     let root = env::temp_dir().join(format!("mw-bench-bytes-{}", std::process::id()));
     fs::create_dir(&root)?;
     let _scratch = Scratch(root.clone());
-    let id = mw_core::Id::try_from("0".repeat(64)).unwrap();
-    let outputs = runner::Outputs::from([("p0".into(), id)]);
+    let first = mw_core::Id::try_from("0".repeat(64)).unwrap();
+    let second = mw_core::Id::try_from("1".repeat(64)).unwrap();
+    let outputs = runner::Outputs::from([("p0".into(), first), ("p1".into(), second)]);
     let mut bytes = vec![1; 32 * 1024 + 1];
     for mode in ["serve", "run"] {
         let dir = root.join(mode).join("store/objects");
         fs::create_dir_all(&dir)?;
-        fs::write(dir.join(id.to_string()), &bytes)?;
+        fs::write(dir.join(first.to_string()), b"unchanged")?;
+        fs::write(dir.join(second.to_string()), &bytes)?;
     }
-    assert!(artifacts_match(&root, &outputs)?);
+    let mut sample = Sample::default();
+    sample.add_run(&root, &outputs, Trial::default(), &outputs)?;
+    assert_eq!(sample.artifacts_match, Some(true));
     *bytes.last_mut().unwrap() = 0;
-    fs::write(root.join("run/store/objects").join(id.to_string()), bytes)?;
-    assert!(!artifacts_match(&root, &outputs)?);
+    fs::write(
+        root.join("run/store/objects").join(second.to_string()),
+        bytes,
+    )?;
+    sample.add_run(&root, &outputs, Trial::default(), &outputs)?;
+    assert_eq!(sample.artifacts_match, Some(false));
     Ok(())
 }
 

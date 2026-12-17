@@ -42,15 +42,15 @@ vertex distance in either direction within 5e−7 of the evaluated part’s boun
 The Boolean frame allows different flat tessellations with matching vertices, area and volume.
 Use the lower Blender median for the peak RAM target. See [the decision](../../docs/adr/0022-benchmarks.md).
 
-Windows reads one-shot and observed helper peaks after exit. Unseen helpers and Linux have only
-earlier counters. Treat affected mw peaks as lower bounds and withhold the RAM verdict.
-Peak minus idle estimates use independent medians and change no target.
+Server tree peaks are estimates. Windows reads final counters after timing. A missing concurrent
+sample or exit counter makes the peak incomplete, as are modeled mw peaks on Linux and in
+unversioned files. We withhold the RAM verdict in these cases. Estimates above idle use independent medians.
 
 ## Provisional shared-machine measurement
 
 This project measured release builds at checkout `75ee978` on a shared Windows laptop.
-These peaks were read before the fix that captures exit counters, so the modeled mw peaks are
-lower bounds. This run checked only server geometry against Blender. Repeat on a quiet machine.
+This run predates exit readings and checked only server geometry against Blender. All modeled
+mw peaks below are incomplete. We withhold all four RAM verdicts pending a quiet-machine run.
 
 Blender was faster on every warm edit. The gauge met the proposed routine revision target.
 The large subdivision edits exceeded 100 ms. The server evaluates and measures parts in sequence,
@@ -87,10 +87,10 @@ Median (minimum–maximum). Start is cold to ready. Build and edit use warm proc
 | Small | Edit ms | 10.19 (7.23–79.77) | 10.12 (7.07–17.19) | 0.08 (0.05–0.72) | 0.11 (0.05–0.49) |
 
 - Idle under 50 MiB **met**.
-- **One** Both engines produced 516098 vertices and 516096 faces. Worst distance 1.729e-7 diagonals. Server tree lower bound 28.4% of Blender peak.
-- **Four** Worst distance 2.444e-7 diagonals. Server tree lower bound 19.2% of Blender peak.
-- **Selective** Worst distance 1.729e-7 diagonals. Server tree lower bound 28.3% of Blender peak.
-- **Small** Worst distance 9.840e-9 diagonals. Server tree lower bound 6.5% of Blender peak. Median revision under 100 ms **met**.
+- **One** Both engines produced 516098 vertices and 516096 faces. Worst distance 1.729e-7 diagonals. Server tree estimate 28.4% of Blender peak based on incomplete readings.
+- **Four** Worst distance 2.444e-7 diagonals. Server tree estimate 19.2% of Blender peak based on incomplete readings.
+- **Selective** Worst distance 1.729e-7 diagonals. Server tree estimate 28.3% of Blender peak based on incomplete readings.
+- **Small** Worst distance 9.840e-9 diagonals. Server tree estimate 6.5% of Blender peak based on incomplete readings. Median revision under 100 ms **met**.
 
 The sampler requested 1 ms intervals and missed 94 of 105 Small helpers. Their estimates pair
 the helper’s earlier peak with pre-request server memory. See the decision for the tree calculation.
