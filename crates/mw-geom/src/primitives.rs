@@ -191,6 +191,10 @@ fn spin(
         }
         for i in 0..n {
             let (a, b, c, d) = (at(j, i), at(j, i + 1), at(k, i + 1), at(k, i));
+            // The first meridian was checked above. Include the far end of a partial turn.
+            if out.positions[b as usize] == out.positions[c as usize] {
+                return Err("radius is too small to represent distinct profile samples".into());
+            }
             if a == b {
                 out.face(&[a, c, d]);
             } else if c == d {
@@ -263,6 +267,9 @@ pub(crate) fn torus(mut p: Params, _: &[Arc<Mesh>]) -> Result<Mesh, String> {
     let minor = positive(&mut p, "minor_radius")?;
     if major <= minor {
         return Err("major_radius must exceed minor_radius".into());
+    }
+    if !(major + minor).is_finite() {
+        return Err("major_radius + minor_radius must be finite".into());
     }
     if major + minor == major || major - minor == major {
         return Err("minor_radius is too small to represent at this major_radius".into());

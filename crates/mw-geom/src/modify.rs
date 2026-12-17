@@ -1,5 +1,5 @@
 use crate::{
-    Crease, EdgeUse, Mesh, MeshBuilder, Point,
+    Crease, EdgeTopology, EdgeUse, Mesh, MeshBuilder, Point,
     builder::check_size,
     math::{area_vector, closer, dot, rotate, sin_cos, sub, unit},
     primitives::{count, positive},
@@ -11,7 +11,26 @@ use std::{
     sync::Arc,
 };
 
+fn check_join_size(inputs: &[Arc<Mesh>]) -> Result<(), String> {
+    let (mut vertices, mut indices) = (0usize, 0usize);
+    for mesh in inputs {
+        vertices = vertices.saturating_add(mesh.vertex_count());
+        indices = indices.saturating_add(mesh.indices().len());
+    }
+    check_size(vertices, indices)
+}
+
+#[test]
+fn join_counts_repeated_references_before_copying() {
+    let mesh = Mesh::from_faces(vec![[0.; 3]; 3], &[vec![0; 1 << 16]]).unwrap();
+    let shared = Arc::new(mesh);
+    let inputs = vec![shared; 1 << 16];
+    assert!(check_join_size(&inputs[..inputs.len() - 1]).is_ok());
+    assert!(check_join_size(&inputs).unwrap_err().contains("capacity"));
+}
+
 pub(crate) fn join(_: Params, inputs: &[Arc<Mesh>]) -> Result<Mesh, String> {
+    check_join_size(inputs)?;
     let mut out = MeshBuilder::default();
     for mesh in inputs {
         out.append(mesh)?;
@@ -61,7 +80,14 @@ pub(crate) fn repeat(mut params: Params, inputs: &[Arc<Mesh>]) -> Result<Mesh, S
             mesh,
             |p| {
                 let p = transform(p, |v| rotate(v, axis, rotation));
-                std::array::from_fn(|j| p[j] + step * offset[j])
+                std::array::from_fn(|j| {
+                    // Preserve ordinary two-step rounding unless the product risks overflow.
+                    if offset[j].abs() >= f64::MAX / step {
+                        step.mul_add(offset[j], p[j])
+                    } else {
+                        p[j] + step * offset[j]
+                    }
+                })
             },
             false,
         )?;
@@ -88,6 +114,63 @@ pub(crate) fn triangulate(_: Params, inputs: &[Arc<Mesh>]) -> Result<Mesh, Strin
     out.finish()
 }
 
+fn mirror_seam(mesh: &Mesh, normal: Point, topology: &EdgeTopology, shells: &[usize]) -> Vec<bool> {
+    const EPS: f64 = 4. * f64::EPSILON;
+    // Use the shell span instead of individual edge lengths so finer meshes
+    // keep their seams. An edge parallel to the plane supplies no evidence.
+    let count = shells.iter().max().map_or(0, |id| id + 1);
+    let mut ranges = vec![([f64::INFINITY; 3], [f64::NEG_INFINITY; 3], f64::INFINITY); count];
+    for ([a, b], uses) in topology.edges() {
+        let (lo, hi, step) = &mut ranges[shells[uses[0].face as usize]];
+        let [p, q] = [a, b].map(|i| mesh.positions()[i as usize]);
+        let gap = (dot(normal, p) - dot(normal, q)).abs();
+        if gap == 0. {
+            continue;
+        }
+        let mut error = 0_f64;
+        for k in 0..3 {
+            if p[k] != q[k] {
+                let (x, y) = (EPS * p[k], EPS * q[k]);
+                lo[k] = lo[k].min(x).min(y);
+                hi[k] = hi[k].max(x).max(y);
+                error = error.max((x - y).abs());
+            }
+        }
+        if gap > error {
+            *step = step.min(gap);
+        }
+    }
+    // Oblique dot products can cancel, including at unused vertices.
+    let mut seam: Vec<_> = mesh
+        .positions()
+        .iter()
+        .map(|&p| dot(normal, p).abs() <= dot(normal.map(f64::abs), p.map(|x| EPS * x.abs())))
+        .collect();
+    for (&id, face) in shells.iter().zip(mesh.faces()) {
+        let (lo, hi, step) = ranges[id];
+        // Keep the allowance smaller than any resolved step along the normal.
+        let span = sub(hi, lo).into_iter().fold(0., f64::max);
+        let tolerance = span.min(step * 0.25);
+        for &i in face {
+            let i = i as usize;
+            seam[i] |= dot(normal, mesh.positions()[i]).abs() <= tolerance;
+        }
+    }
+    seam
+}
+
+fn mirror_corners(len: usize, on_plane: bool, cap: bool) -> usize {
+    len * (usize::from(!cap) + usize::from(!on_plane))
+}
+
+#[test]
+fn mirror_counts_a_plane_sheet_once() {
+    let corners = 1 << 31;
+    assert!(check_size(536_920_065, mirror_corners(corners, true, false)).is_ok());
+    assert!(check_size(536_920_065, mirror_corners(corners, false, false)).is_err());
+    assert_eq!(mirror_corners(4, true, true), 0);
+}
+
 pub(crate) fn mirror(mut params: Params, inputs: &[Arc<Mesh>]) -> Result<Mesh, String> {
     let normal = unit(params.take_vec3("normal")?).ok_or("normal must have nonzero length")?;
     let mesh = &inputs[0];
@@ -102,46 +185,17 @@ pub(crate) fn mirror(mut params: Params, inputs: &[Arc<Mesh>]) -> Result<Mesh, S
         out.append_with(mesh, reflect, true)?;
         return out.finish();
     }
-    check_size(2 * mesh.vertex_count(), 2 * mesh.indices().len())?;
-    out.positions.extend_from_slice(mesh.positions());
-    let mut mirrored = Vec::with_capacity(mesh.vertex_count());
-    // A previous rotation can leave a residual even at the origin. Use
-    // incident edge spans so translations and distant parts cannot set it.
-    const EPS: f64 = 4. * f64::EPSILON;
-    let mut allowance = vec![0_f64; mesh.vertex_count()];
-    for face in mesh.faces() {
-        let mut a = face[face.len() - 1] as usize;
-        for &index in face {
-            let b = index as usize;
-            let span = mesh.positions()[a]
-                .into_iter()
-                .zip(mesh.positions()[b])
-                .map(|(x, y)| (EPS * x - EPS * y).abs())
-                .fold(0., f64::max);
-            allowance[a] = allowance[a].max(span);
-            allowance[b] = allowance[b].max(span);
-            a = b;
-        }
+    if mesh.creases().is_empty() && mesh.positions().iter().all(|&p| dot(normal, p) == 0.) {
+        return mesh.transform(|p| p);
     }
-    for (i, (&p, local)) in mesh.positions().iter().zip(allowance).enumerate() {
-        // Share each vertex with its own reflection only. Do not connect
-        // disconnected inputs just because their positions coincide.
-        // Allow for cancellation in the dot product on oblique planes.
-        let projection = dot(normal.map(f64::abs), p.map(|x| EPS * x.abs()));
-        if dot(normal, p).abs() <= local.max(projection) {
-            mirrored.push(i as u32);
-        } else {
-            mirrored.push(out.positions.len() as u32);
-            out.positions.push(reflect(p));
-        }
-    }
-    let on_plane = |face: &[u32]| face.iter().all(|&i| mirrored[i as usize] == i);
+    let topology = mesh.edge_topology();
+    let shells = topology.connected_shells();
+    let seam = mirror_seam(mesh, normal, &topology, &shells);
+    let on_plane = |face: &[u32]| face.iter().all(|&i| seam[i as usize]);
     // Only remove the plane caps of closed solids. An authored planar face
     // of an open shell survives once, even when its neighbors leave the plane.
     let mut cap = vec![false; mesh.face_count()];
     if mesh.faces().any(on_plane) {
-        let topology = mesh.edge_topology();
-        let shells = topology.connected_shells();
         let mut solid = vec![false; mesh.face_count()];
         for (&id, face) in shells.iter().zip(mesh.faces()) {
             solid[id] |= !on_plane(face);
@@ -153,6 +207,26 @@ pub(crate) fn mirror(mut params: Params, inputs: &[Arc<Mesh>]) -> Result<Mesh, S
         }
         for (i, face) in mesh.faces().enumerate() {
             cap[i] = solid[shells[i]] && on_plane(face);
+        }
+    }
+    drop((topology, shells));
+    if check_size(2 * mesh.vertex_count(), 2 * mesh.indices().len()).is_err() {
+        let extra = seam.iter().filter(|&&s| !s).count();
+        let corners = mesh
+            .faces()
+            .zip(&cap)
+            .map(|(f, &c)| mirror_corners(f.len(), on_plane(f), c))
+            .sum();
+        check_size(mesh.vertex_count() + extra, corners)?;
+    }
+    out.positions.extend_from_slice(mesh.positions());
+    let mut mirrored = Vec::with_capacity(mesh.vertex_count());
+    for (i, &p) in mesh.positions().iter().enumerate() {
+        if seam[i] {
+            mirrored.push(i as u32);
+        } else {
+            mirrored.push(out.positions.len() as u32);
+            out.positions.push(reflect(p));
         }
     }
     let mut starts = Vec::with_capacity(mesh.face_count() + 1);
@@ -280,7 +354,10 @@ pub(crate) fn weld(mut params: Params, inputs: &[Arc<Mesh>]) -> Result<Mesh, Str
                 .iter()
                 .enumerate()
                 .any(|(i, v)| corners[..i].contains(v))
-            && area_vector(&corners, |i| out.positions[i as usize]).0 != [0.; 3]
+            // A spatial polygon can have cancelling triangle normals without collapsing.
+            && corners[1..].windows(2).any(|pair| {
+                area_vector(&[corners[0], pair[0], pair[1]], |i| out.positions[i as usize]).0 != [0.; 3]
+            })
         {
             out.face(&corners);
         }

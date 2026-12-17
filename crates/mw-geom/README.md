@@ -23,11 +23,13 @@ The following limits and defaults are design choices.
 | `sweep` | Carry a closed XY `profile` along an XYZ `path`. Set `closed` for a loop. On open paths interpolate positive `end_scale` by distance. |
 | `translate`, `rotate`, `scale` | Add `offset`, rotate by `angle` about `axis` through the origin or apply XYZ `factors`. These share topology. |
 | `join` | Append one or more mesh inputs in order. Coincident vertices remain separate. |
-| `mirror@3` | Reflect across the origin plane with the given `normal` and reverse winding. With `keep_original`, share seam vertices and omit interior plane caps of closed shells. |
+| `mirror@4` | Reflect across the origin plane with the given `normal` and reverse winding. With `keep_original`, share seam vertices and omit interior plane caps of closed shells. |
 | `repeat` | Include the original in `count`. Copy i rotates by i × `angle` about `axis` through the origin, then moves by i × `offset`. |
 | `weld` | Merge connected sets of vertices strictly closer than `distance`, retaining the earliest position. Drop collapsed or pinched faces. |
 | `flip` | Reverse every face. |
 | `triangulate` | Split simple polygons into triangles, preserving winding and source groups. |
+
+## Limits
 
 Use at least three segments per turn and three points per profile. Profiles must be simple, without holes.
 Choose dimensions and offsets that keep grid lines, angular samples and sweep sections distinct in `f64`.
@@ -39,10 +41,15 @@ Sweeps project the least aligned coordinate axis onto the first section for loca
 They parallel transport the frame through tangent bisectors and distribute closing roll by arc length.
 A loop requires unit end scale. Tight bends can self-intersect. Check clearance separately.
 
-Mirror shares each seam vertex only with its own reflection. Its roundoff tolerance accounts for
-incident edge lengths and cancellation in the plane equation. It does not cut crossing faces.
+Mirror shares each seam vertex only with its own reflection. Its roundoff tolerance uses the span of
+edges that change depth within each shell, the smallest resolved depth step and cancellation in the plane equation.
+It does not cut crossing faces.
 Groups of the same name combine. Surviving edges retain creases, with maximum sharpness on a weld.
 Removed faces leave their groups. A group may become empty. Added diagonals have no crease.
+
+- For oblique `mirror` and `repeat`, keep coordinates well below roughly 2^53 times the smallest detail or distinct vertices can coincide.
+- For `vertex_normals`, keep the net area vector well above roughly 2^-53 of the incident areas or cancellation can change its direction or erase it.
+- For `measure`, keep each face area and shell volume well above the `f64` minimum positive value of 2^-1074 or contributions can round to zero even when the total fits.
 
 ## Rust API
 
@@ -62,8 +69,10 @@ Removed faces leave their groups. A group may become empty. Added diagonals have
   `connected_shells()` returns a dense edge-connected shell ID per face, in first-face order.
 - `MeshBuilder::default()`, `append(&mesh)` and `finish()` implement the same remapping as `join`.
 
-## One cold run
+## Cold runs
 
 This project measured a unit grid with 512 × 512 divisions (262,144 quads) on one Windows laptop.
 The debug `mw run` process peaked at 29.6 MiB and took 1.58 s including measurement and storage.
 Within that run, `--stats` recorded 127 ms for grid evaluation and publication. Compilation was excluded.
+
+On the same laptop, this project measured a cold debug run rotating a 256 × 256 grid onto the mirror plane and mirroring it with the original. The process peaked at 16.3 MiB and took 0.77 s, including 388 ms for mirror evaluation and publication.

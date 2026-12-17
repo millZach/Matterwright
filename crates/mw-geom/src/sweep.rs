@@ -2,7 +2,7 @@ use crate::{
     Mesh, MeshBuilder, Point,
     builder::check_size,
     math::{cross, dot, length, rotate, sub, unit},
-    polygon::{profile, projection, turn},
+    polygon::{profile, projection, turn, validate, winding},
     primitives::positive,
 };
 use mw_core::Params;
@@ -149,6 +149,21 @@ fn frames(path: &[Point], closed: bool) -> Result<(Vec<Frame>, f64), String> {
     Ok((frames, total))
 }
 
+fn sweep_size(width: usize, sections: usize, closed: bool) -> Result<usize, String> {
+    let size = sections.saturating_mul(width);
+    // On an open path two caps replace one band of quads.
+    let indices = size.saturating_mul(4) - if closed { 0 } else { 2 * width };
+    check_size(size, indices)?;
+    Ok(size)
+}
+
+#[test]
+fn open_sweep_counts_only_emitted_corners() {
+    assert_eq!(sweep_size(8192, 131072, false), Ok(1 << 30));
+    assert!(sweep_size(8192, 131072, true).is_err());
+    assert!(sweep_size(8192, 131073, false).is_err());
+}
+
 pub(crate) fn sweep(mut p: Params, _: &[Arc<Mesh>]) -> Result<Mesh, String> {
     let mut points = p.take_points("profile")?;
     profile(&mut points, false, true)?;
@@ -168,11 +183,11 @@ pub(crate) fn sweep(mut p: Params, _: &[Arc<Mesh>]) -> Result<Mesh, String> {
     if closed && end_scale != 1. {
         return Err("closed path requires end_scale = 1".into());
     }
-    let size = path.len().saturating_mul(points.len());
-    check_size(size, size.saturating_mul(4))?;
+    let size = sweep_size(points.len(), path.len(), closed)?;
     let (frames, total) = frames(&path, closed)?;
     let mut out = MeshBuilder::default();
     out.positions.reserve(size);
+    let mut section = Vec::with_capacity(points.len());
     for (origin, f) in path.into_iter().zip(frames) {
         let fraction = f.distance / total;
         let scale = 1. - fraction + end_scale * fraction;
@@ -185,15 +200,19 @@ pub(crate) fn sweep(mut p: Params, _: &[Arc<Mesh>]) -> Result<Mesh, String> {
         if !ring.iter().flatten().all(|x| x.is_finite()) {
             return Err("sweep section coordinates must be finite".into());
         }
-        // Adding a large origin can erase one dimension even when all the
-        // samples stay distinct. The section must still span its plane.
+        // Rounding at a large origin can reverse or pinch a simple profile.
         let project = projection(f.tangent);
-        let (a, b) = (project(ring[0]), project(ring[1]));
-        if ring.windows(2).any(|w| w[0] == w[1])
-            || ring.first() == ring.last()
-            || ring[2..].iter().all(|&p| turn(a, b, project(p)) == 0.)
-        {
-            return Err("sweep section collapses at this path position and scale".into());
+        let expected = turn([0.; 2], project(f.x), project(y));
+        section.clear();
+        section.extend(ring.iter().copied().map(project));
+        if expected > 0. && section.iter().zip(&points).all(|(p, q)| *p == [q[0], q[1]]) {
+            continue; // The original XY contour was already validated.
+        }
+        if validate(&section, true).and_then(|()| winding(&section)) != Ok(expected) {
+            return Err(
+                "sweep section collapses, crosses or reverses at this path position and scale"
+                    .into(),
+            );
         }
     }
     connect(out, points.len(), closed)

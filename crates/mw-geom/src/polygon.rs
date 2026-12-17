@@ -38,7 +38,7 @@ fn intersects(a: Flat, b: Flat, c: Flat, d: Flat) -> bool {
 
 // Check all non-neighbor pairs, including touching and collinear overlap.
 // Adjacent edges may continue straight through a vertex but cannot double back.
-fn validate(points: &[Flat], closed: bool) -> Result<(), String> {
+pub(crate) fn validate(points: &[Flat], closed: bool) -> Result<(), String> {
     let n = points.len();
     let edges = if closed { n } else { n - 1 };
     for i in 0..edges {
@@ -66,7 +66,7 @@ fn validate(points: &[Flat], closed: bool) -> Result<(), String> {
     Ok(())
 }
 
-fn winding(points: &[Flat]) -> Result<f64, String> {
+pub(crate) fn winding(points: &[Flat]) -> Result<f64, String> {
     // A validated simple ring is convex at its lexicographic maximum.
     // One robust turn avoids summing potentially unrepresentable areas.
     let n = points.len();

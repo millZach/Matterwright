@@ -518,6 +518,66 @@ fn invalid_shapes_fail_with_the_offending_constraint() {
 }
 
 #[test]
+fn mirror_seam_survives_subdivision() {
+    for n in [32, 64] {
+        let sleeve = evaluate(json!({
+            "a":{"op":"revolve","params":{"closed":true,"angle":180,"segments":n,
+                "profile":[[1,0,0],[1.01,0,0],[1.01,0,0.01],[1,0,0.01]]}},
+            "b":{"op":"rotate","inputs":["a"],"params":{"angle":90}},
+            "out":{"op":"mirror","inputs":["b"],"params":{"keep_original":true}}
+        }))
+        .unwrap();
+        assert_eq!((sleeve.vertex_count(), sleeve.face_count()), (8 * n, 8 * n));
+        assert!(sleeve.face_groups()["start"].is_empty() && sleeve.face_groups()["end"].is_empty());
+        let n = n as f64;
+        close(
+            solid(&sleeve),
+            n * (TAU / (2. * n)).sin() * (1.01 * 1.01 - 1.) * 0.01,
+        );
+    }
+}
+
+#[test]
+fn mirror_keeps_a_rotated_fine_grid_once() {
+    let sheet = evaluate(json!({
+        "a":{"op":"grid","params":{"x_divisions":32,"y_divisions":32}},
+        "b":{"op":"rotate","inputs":["a"],"params":{"axis":[0,1,0],"angle":90}},
+        "out":{"op":"mirror","inputs":["b"],"params":{"keep_original":true}}
+    }))
+    .unwrap();
+    assert_eq!(sheet.measure().surface_area, 1.);
+    assert_eq!(sheet.vertex_count(), 33 * 33);
+}
+
+#[test]
+fn mirror_preserves_thickness_and_gaps_parallel_to_long_edges() {
+    let plate = evaluate(json!({
+        "a":{"op":"box","params":{"size":[2,0.01,1]}},
+        "b":{"op":"translate","inputs":["a"],"params":{"offset":[0,0.005,0]}},
+        "c":{"op":"rotate","inputs":["b"],"params":{"angle":90}},
+        "out":{"op":"mirror","inputs":["c"],"params":{"keep_original":true}}
+    }))
+    .unwrap();
+    close(solid(&plate), 0.04);
+    let h = 2_f64.powi(52);
+    let m = evaluate(json!({
+        "a":{"op":"box","params":{"size":[1,h,1]}},
+        "b":{"op":"translate","inputs":["a"],"params":{"offset":[0.5,0,0]}},
+        "out":{"op":"mirror","inputs":["b"],"params":{"keep_original":true}}
+    }))
+    .unwrap();
+    assert_eq!((m.bounds().min[0], m.bounds().max[0]), (-1., 1.));
+    assert_eq!(m.face_count(), 10);
+    assert_eq!(solid(&m), 2. * h);
+    let sheets = evaluate(json!({
+        "a":{"op":"mesh","params":{"vertices":[[1,0,0],[1,h,0],[1,0,h]],"faces":[[0,1,2]]}},
+        "out":{"op":"mirror","inputs":["a"],"params":{"keep_original":true}}
+    }))
+    .unwrap();
+    assert_eq!(sheets.edge_topology().connected_shells(), [0, 1]);
+}
+
+#[test]
 fn mirror_joins_a_rotated_open_half() {
     let m = evaluate(json!({
         "a":{"op":"revolve","params":{
@@ -582,6 +642,28 @@ fn normals_preserve_direction_and_area_weights_at_extreme_scales() {
         let d = 5_f64.sqrt();
         close_point(folded.vertex_normals()[0], [0., 2. / d, 1. / d]);
     }
+}
+
+#[test]
+fn weld_preserves_a_spatial_face_whose_area_vectors_cancel() {
+    let vertices = json!([
+        [0, 0, 0],
+        [-2, -1, 0],
+        [-2, -2, 2],
+        [-2, 0, 1],
+        [-1, -1, -2],
+        [-2, 2, 1],
+        [-2, 0, 0]
+    ]);
+    let face = [0, 1, 2, 3, 4, 5, 6];
+    let m = evaluate(json!({
+        "a":{"op":"mesh","params":{"vertices":vertices,"faces":[face]}},
+        "out":{"op":"weld","inputs":["a"],"params":{"distance":0.1}}
+    }))
+    .unwrap();
+    assert_eq!(m.vertex_count(), 7);
+    assert_eq!(m.indices(), face);
+    assert_eq!(m.edge_topology().boundary_loops().unwrap(), [face]);
 }
 
 #[test]
@@ -740,6 +822,54 @@ fn thin_torus_matches_its_exact_polygonal_volume() {
         json!({"major_radius":r,"minor_radius":2,"major_segments":4,"minor_segments":4}),
     );
     assert_eq!(torus.measure().volume, Some(4. * 8. * r));
+}
+
+#[test]
+fn torus_checks_the_radius_sum_before_ring_capacity() {
+    let error = evaluate(json!({"out":{"op":"torus","params":{
+        "major_radius":1.7e308,"minor_radius":1.2e308,"minor_segments":u32::MAX
+    }}}))
+    .unwrap_err();
+    assert!(error.contains("major_radius + minor_radius"), "{error}");
+}
+
+#[test]
+fn sweep_rejects_reversed_or_pinched_rounded_sections() {
+    for (x, profile) in [
+        (2_f64.powi(53), json!([[0, 0, 0], [1, 1, 0], [2, 3, 0]])),
+        (1e16, json!([[0, 0, 0], [2, -1, 0], [1, 0, 0], [2, 1, 0]])),
+    ] {
+        let error = evaluate(json!({"out":{"op":"sweep","params":{
+            "profile":profile,"path":[[x,0,0],[x,0,8]]
+        }}}))
+        .unwrap_err();
+        assert!(error.contains("section"), "{error}");
+    }
+}
+
+#[test]
+fn revolve_rejects_coincident_rings_even_at_the_last_partial_step() {
+    // At 45 degrees these products coincide for both adjacent roundings of sqrt(0.5).
+    let r = 1.5000000000000024_f64;
+    let s = r.next_up();
+    for (angle, segments) in [(360, 8), (45, 3)] {
+        let error = evaluate(json!({"out":{"op":"revolve","params":{
+            "profile":[[r,0,0],[s,0,0],[s,0,1],[r,0,1]],
+            "closed":true,"angle":angle,"segments":segments
+        }}}))
+        .unwrap_err();
+        assert!(error.contains("distinct profile samples"), "{error}");
+    }
+}
+
+#[test]
+fn repeat_allows_a_finite_row_when_the_step_product_overflows() {
+    let m = evaluate(json!({
+        "a":{"op":"mesh","params":{"vertices":[[-1e308,0,0]],"faces":[]}},
+        "out":{"op":"repeat","inputs":["a"],"params":{"count":3,"offset":[1e308,0,0]}}
+    }))
+    .unwrap();
+    assert_eq!(m.positions(), [[-1e308, 0., 0.], [0.; 3], [1e308, 0., 0.]]);
 }
 
 #[test]

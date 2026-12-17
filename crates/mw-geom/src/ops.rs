@@ -173,7 +173,7 @@ pub fn register(registry: &mut Registry<Mesh>) -> Result<(), String> {
     ))?;
     registry.register(primitive(
         "sphere",
-        2,
+        3,
         "Make a sphere with quad bands and triangular poles.",
         vec![
             number("radius", "scene", 1.),
@@ -184,7 +184,7 @@ pub fn register(registry: &mut Registry<Mesh>) -> Result<(), String> {
     ))?;
     registry.register(primitive(
         "torus",
-        2,
+        3,
         "Turn a circular section about Z.",
         vec![
             number("major_radius", "scene", 1.),
@@ -215,7 +215,7 @@ pub fn register(registry: &mut Registry<Mesh>) -> Result<(), String> {
     ))?;
     registry.register(primitive(
         "revolve",
-        2,
+        3,
         "Turn an XZ profile (x >= 0) about Z. Close the profile for end caps on partial turns.",
         vec![
             points("profile"),
@@ -227,7 +227,7 @@ pub fn register(registry: &mut Registry<Mesh>) -> Result<(), String> {
     ))?;
     registry.register(primitive(
         "sweep",
-        2,
+        3,
         "Carry a closed XY profile along an open or closed XYZ path.",
         vec![
             points("profile"),
@@ -249,7 +249,7 @@ pub fn register(registry: &mut Registry<Mesh>) -> Result<(), String> {
     })?;
     registry.register(modifier(
         "mirror",
-        3,
+        4,
         "Reflect across an origin plane. Keeping the original welds the seam.",
         vec![
             vector("normal", "", [1., 0., 0.]),
@@ -259,7 +259,7 @@ pub fn register(registry: &mut Registry<Mesh>) -> Result<(), String> {
     ))?;
     registry.register(modifier(
         "repeat",
-        2,
+        3,
         "Step copies by rotation and offset, counting the original.",
         vec![
             integer("count", 2),
@@ -271,7 +271,7 @@ pub fn register(registry: &mut Registry<Mesh>) -> Result<(), String> {
     ))?;
     registry.register(modifier(
         "weld",
-        2,
+        3,
         "Merge vertices closer than the given distance and drop collapsed faces.",
         vec![number("distance", "scene", 1e-6)],
         modify::weld,
