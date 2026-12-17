@@ -354,7 +354,7 @@ fn diagnostics_point_at_the_bad_token_or_missing_position() {
         ("^=box", "=", "result name"),
         ("x ^box", "box", "'='"),
         ("x=box | ^", "", "operation name"),
-        ("x=box@^2", "2", "version 1"),
+        ("x=collect@^2", "2", "version 3"),
         ("x=box\n^x=box", "x", "unique result"),
         ("x=box\n^", "", "part name=result"),
         ("part ^\" \"=x", "\" \"", "nonblank part"),
