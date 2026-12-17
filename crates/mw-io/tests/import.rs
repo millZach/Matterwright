@@ -228,6 +228,89 @@ fn fails(format: Format, data: &[u8], reason: &str) {
 }
 
 #[test]
+fn shared_positions_only_contribute_drawn_vertices_to_each_part() {
+    let bytes = fixture(|r, bin| {
+        *bin = [
+            0f32, 0., 0., 1., 0., 0., 0., 1., 0., 50., 0., 0., 51., 0., 0., 50., 1., 0., 99., 0.,
+            0.,
+        ]
+        .into_iter()
+        .flat_map(f32::to_le_bytes)
+        .collect();
+        bin.extend([0, 1, 2, 0, 3, 4, 5, 0]);
+        r["buffers"][0]["byteLength"] = json!(bin.len());
+        r["bufferViews"] =
+            json!([{"buffer":0,"byteLength":84},{"buffer":0,"byteOffset":84,"byteLength":8}]);
+        r["accessors"] = json!([
+            {"bufferView":0,"componentType":5126,"type":"VEC3","count":7,"min":[0,0,0],"max":[99,1,0]},
+            {"bufferView":1,"componentType":5121,"type":"SCALAR","count":3},
+            {"bufferView":1,"componentType":5121,"type":"SCALAR","count":3,"byteOffset":4}
+        ]);
+        r["nodes"] = json!([{"mesh":0},{"mesh":1}]);
+        r["scenes"][0]["nodes"] = json!([0, 1]);
+        r["meshes"] = json!([
+            {"primitives":[{"attributes":{"POSITION":0},"indices":1}]},
+            {"primitives":[{"attributes":{"POSITION":0},"indices":2}]}
+        ]);
+        r["animations"] = json!([]);
+    });
+    let imported = import(Format::Glb, &bytes).unwrap();
+    assert_eq!(imported.parts.len(), 2);
+    for (part, x) in imported.parts.iter().zip([0., 50.]) {
+        assert_eq!(
+            part.call.params["vertices"],
+            json!([[x, 0., 0.], [x + 1., 0., 0.], [x, 0., 1.]])
+        );
+        assert_eq!(part.call.params["faces"], json!([[0, 1, 2]]));
+    }
+    assert!(
+        imported
+            .report
+            .dropped
+            .contains("unused vertices in POSITION accessor #0: 1")
+    );
+}
+
+#[test]
+fn omitted_instances_are_reported_even_when_the_mesh_is_used() {
+    let bytes = fixture(|r, _| {
+        r["nodes"].as_array_mut().unwrap().extend([
+            json!({"mesh":0,"name":"wheel","translation":[4,5,6]}),
+            json!({"mesh":1}),
+        ]);
+        r["scenes"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"name":"backup","nodes":[3]}));
+    });
+    let imported = import(Format::Glb, &bytes).unwrap();
+    assert_eq!(imported.parts.len(), 2);
+    assert!(imported.report.dropped.contains("node: wheel"));
+    assert!(imported.report.dropped.contains("node: #4"));
+}
+
+#[test]
+fn glb_references_and_codes_cannot_wrap_to_valid_values() {
+    let wrap = 1u64 << 32;
+    for path in [
+        "/meshes/0/primitives/0/attributes/POSITION",
+        "/nodes/2/mesh",
+        "/accessors/0/componentType",
+    ] {
+        let bytes = fixture(|r, _| {
+            let value = r.pointer_mut(path).unwrap();
+            *value = json!(wrap + value.as_u64().unwrap());
+        });
+        fails(Format::Glb, &bytes, "out of range");
+    }
+    let bytes = fixture(|r, _| {
+        r["nodes"][0]["translation"][0] = json!(wrap);
+        r["extras"] = json!({"mesh":wrap});
+    });
+    import(Format::Glb, &bytes).unwrap();
+}
+
+#[test]
 fn invalid_counts_references_and_coordinates() {
     fails(Format::Obj, b"v 0 0 0\nf -1 1 2", "out of range");
     fails(Format::Obj, b"v 0 NaN 0", "finite");

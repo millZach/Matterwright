@@ -1,10 +1,10 @@
 use crate::{
     ExportOptions, Part, Result,
-    export::{Frame, Groups},
+    export::{Frame, Groups, oriented_normal},
     glb::{self, Instance},
 };
 use mw_core::Settings;
-use mw_geom::Bounds;
+use mw_geom::{Bounds, Mesh};
 use serde::Serialize;
 use std::collections::BTreeMap;
 
@@ -41,7 +41,7 @@ pub fn verify_glb(
     let scale = options.scale(settings)?;
     let (doc, bin) = glb::open(bytes)?;
     let mut instances = BTreeMap::new();
-    for instance in glb::instances(&doc)? {
+    for instance in glb::instances(&doc)?.0 {
         if instances.insert(instance.name.clone(), instance).is_some() {
             return Err("duplicate glTF part name".into());
         }
@@ -70,19 +70,10 @@ pub fn verify_glb(
         };
         if let Some(instance) = instances.remove(part.name) {
             check.found = true;
-            let groups = Groups::new(mesh);
-            let expected_counts: BTreeMap<_, _> = groups
-                .names
-                .into_iter()
-                .zip(groups.counts)
-                .filter(|(name, count)| name.is_some() || *count > 0)
-                .map(|(name, n)| (name.map(str::to_owned), n))
-                .collect();
-            let actual = measure(&instance, bin, scale, &mut check)?;
-            check.groups = actual.keys().flatten().cloned().collect();
+            let geometry_matches = measure(&instance, bin, scale, mesh, &mut check)?;
             check.matches = instance.node_name == Some(part.name)
                 && instance.mesh.name() == Some(part.name)
-                && actual == expected_counts
+                && geometry_matches
                 && check.bounds.as_ref().is_some_and(|b| {
                     let e = &check.expected_bounds;
                     (0..3).all(|i| {
@@ -106,8 +97,24 @@ fn measure(
     instance: &Instance<'_>,
     bin: &[u8],
     scale: f64,
+    mesh: &Mesh,
     check: &mut PartCheck,
-) -> Result<BTreeMap<Option<String>, usize>> {
+) -> Result<bool> {
+    // The writer preserves triangulation order within each group. Look up
+    // groups by name so the primitive order in the reopened file is immaterial.
+    let groups = Groups::new(mesh);
+    let mut source = mesh.triangulate()?;
+    source.sort_by_key(|t| groups.owners[t.face as usize]);
+    let mut rest = source.as_slice();
+    let mut expected = BTreeMap::new();
+    for (name, count) in groups.names.into_iter().zip(groups.counts) {
+        if name.is_some() || count > 0 {
+            let (triangles, tail) = rest.split_at(count);
+            expected.insert(name, triangles);
+            rest = tail;
+        }
+    }
+    let mut oriented = true;
     let mut counts = BTreeMap::new();
     let mut bounds = Bounds {
         min: [f64::INFINITY; 3],
@@ -130,13 +137,16 @@ fn measure(
             .read_positions()
             .ok_or("missing glTF positions")?;
         let mut count = 0;
+        let triangles = expected.get(&group.as_deref()).copied().unwrap_or_default();
         glb::triangles(&primitive, bin, |face| {
-            for v in face {
+            let mut stored = [[0.; 3]; 3];
+            for (point, v) in stored.iter_mut().zip(face) {
                 let local = positions
                     .clone()
                     .nth(v as usize)
                     .ok_or("glTF position index out of range")?;
-                for (i, x) in instance.position(local)?.into_iter().enumerate() {
+                *point = instance.position(local)?;
+                for (i, x) in point.iter().enumerate() {
                     let x = x / scale;
                     if !x.is_finite() {
                         return Err("non-finite coordinate in scene units".into());
@@ -144,6 +154,10 @@ fn measure(
                     bounds.min[i] = bounds.min[i].min(x);
                     bounds.max[i] = bounds.max[i].max(x);
                 }
+            }
+            if let Some(triangle) = triangles.get(count) {
+                let original = triangle.indices.map(|i| mesh.positions()[i as usize]);
+                oriented &= oriented_normal(original, stored).is_ok();
             }
             count += 1;
             Ok(())
@@ -156,5 +170,12 @@ fn measure(
     if check.triangles > 0 {
         check.bounds = Some(bounds);
     }
-    Ok(counts)
+    check.groups = counts.keys().flatten().cloned().collect();
+    Ok(oriented
+        && expected.len() == counts.len()
+        && counts.iter().all(|(name, count)| {
+            expected
+                .get(&name.as_deref())
+                .is_some_and(|group| group.len() == *count)
+        }))
 }

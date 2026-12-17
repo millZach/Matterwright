@@ -325,6 +325,113 @@ fn creases_and_angle_split_normals_and_overlaps_draw_once() {
 }
 
 #[test]
+fn a_closed_fan_cannot_smooth_around_a_sharp_edge() {
+    let crease = Crease {
+        edge: [0, 1],
+        sharpness: 1.,
+    };
+    for (height, angle, creases, pairs) in [
+        (1., 180., vec![crease], [(0, 3), (2, 4)]),
+        (0.1, 120., vec![], [(2, 6), (1, 7)]),
+    ] {
+        let mesh = Mesh::new(
+            vec![[0., 0., 0.], [1., 0., 0.], [0., 1., 0.], [0., 0., height]],
+            vec![0, 2, 1, 0, 1, 3, 1, 2, 3, 0, 3, 2],
+            vec![0, 3, 6, 9, 12],
+            Default::default(),
+            creases,
+        )
+        .unwrap();
+        let part = Part {
+            name: "tetrahedron",
+            mesh: &mesh,
+            node: id(),
+        };
+        let opts = ExportOptions {
+            smooth_angle_degrees: Some(angle),
+            ..Default::default()
+        };
+        let export = export_glb(&[part], &Settings::default(), id(), opts).unwrap();
+        let gltf = gltf::Gltf::from_slice(&export.bytes).unwrap();
+        let primitive = gltf.meshes().next().unwrap().primitives().next().unwrap();
+        let reader = primitive.reader(|_| gltf.blob.as_deref());
+        let indices: Vec<_> = reader.read_indices().unwrap().into_u32().collect();
+        let normals: Vec<_> = reader.read_normals().unwrap().collect();
+        for (a, b) in pairs {
+            assert_ne!(indices[a], indices[b]);
+            assert_ne!(normals[indices[a] as usize], normals[indices[b] as usize]);
+        }
+    }
+}
+
+#[test]
+fn triangle_orientation_must_survive_storage() {
+    let settings = Settings { units: "mm".into() };
+    let opts = ExportOptions::default();
+    for y in [300.00001, 300., 301.] {
+        let mesh = Mesh::from_faces(
+            vec![[0.; 3], [1000., 3000., 0.], [100., y, 0.]],
+            &[vec![0, 1, 2]],
+        )
+        .unwrap();
+        let parts = [Part {
+            name: "sliver",
+            mesh: &mesh,
+            node: id(),
+        }];
+        let export = export_glb(&parts, &settings, id(), opts);
+        if y == 301. {
+            let mut bytes = export.unwrap().bytes;
+            let start = 28 + u32::from_le_bytes(bytes[12..16].try_into().unwrap()) as usize;
+            bytes[start..start + 8].rotate_left(4);
+            assert!(!verify_glb(&bytes, &parts, &settings, opts).unwrap().matches);
+        } else {
+            let error = export.unwrap_err();
+            assert!(error.contains("face 0"), "{error}");
+        }
+    }
+}
+
+#[test]
+fn undefined_smooth_normals_and_non_finite_stored_normals_are_rejected() {
+    let mesh = Mesh::from_faces(
+        vec![[0.; 3], [1., 0., 0.], [0., 1., 0.]],
+        &[vec![0, 1, 2], vec![2, 1, 0]],
+    )
+    .unwrap();
+    let parts = [Part {
+        name: "sheet",
+        mesh: &mesh,
+        node: id(),
+    }];
+    let settings = Settings::default();
+    let smooth = ExportOptions {
+        smooth_angle_degrees: Some(180.),
+        ..Default::default()
+    };
+    assert!(
+        export_glb(&parts, &settings, id(), smooth)
+            .unwrap_err()
+            .contains("undefined normal")
+    );
+    let opts = ExportOptions::default();
+    let mut bytes = export_glb(&parts, &settings, id(), opts).unwrap().bytes;
+    let start = 28 + u32::from_le_bytes(bytes[12..16].try_into().unwrap()) as usize;
+    // Two triangles of indices, one interleaved vertex, then the next position.
+    let normal = start + 24 + 24 + 12;
+    bytes[normal..normal + 4].copy_from_slice(&f32::NAN.to_le_bytes());
+    for error in [
+        verify_glb(&bytes, &parts, &settings, opts).unwrap_err(),
+        import(Format::Glb, &bytes).unwrap_err(),
+    ] {
+        assert!(
+            error.contains("non-finite NORMAL") && error.contains("element 1"),
+            "{error}"
+        );
+    }
+}
+
+#[test]
 #[ignore = "run alone in release mode to measure lifetime peak working set"]
 fn million_triangles() {
     let (_project, mut session) = Project::new("large");

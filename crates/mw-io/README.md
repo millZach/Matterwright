@@ -13,6 +13,8 @@ This library registers no operations. Reports serialize with Serde.
   the independent `gltf` reader. After writing, read the saved bytes and check
   `report.matches`. Malformed data returns an error. Missing and unexpected parts,
   name differences, per-group triangle counts and bounds affect the verdict.
+  Within each group, verification checks triangle orientation in triangulation order.
+  Import and verification reject non-finite float vertex attributes, including normals and UVs.
   Export already runs this check in memory and fails on a mismatch.
 
 These are design choices for [GLB 2.0](https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html).
@@ -32,9 +34,12 @@ These are design choices for [GLB 2.0](https://registry.khronos.org/glTF/specs/2
 - `ExportOptions::default()` uses flat triangle normals. Set `smooth_angle_degrees`
   in [0, 180] to average unit polygon normals across consistently wound manifold
   neighbors. Positive creases and bends above the limit stop smoothing.
-  Normal seams can duplicate vertices. Crease tags are absent from the file.
-- Export requires faces, referenced vertices, nondegenerate triangles at file
-  precision, defined normals and a file that fits the GLB 32-bit length field.
+  If smoothing around a vertex gives both sides of a sharp edge the same float32
+  normal, each corner there gets its own polygon normal and a separate index.
+  Coplanar faces can still point the same way. Crease tags stay in the source.
+- Export requires faces, referenced vertices, defined normals and a file that fits
+  the GLB 32-bit length field. Export names the face and refuses a triangle if its
+  source area is zero or its source and stored area vectors have a nonpositive dot product.
 
 ## Import
 
@@ -55,10 +60,18 @@ OBJ, STL and PLY coordinates stay unchanged. Their units and up axis are unknown
 (`None`). Resolve both before assigning scene settings. Calls contain only positions
 and polygons. GLB groups, materials, normals, UVs, skins and animation do not enter them.
 
-## Release measurement
+Each GLB part numbers only drawn vertices in first-use order across its primitives.
+Distinct position indices stay separate even where coordinates coincide. The report
+lists omitted mesh nodes and counts positions unused across all active instances.
+
+## Release measurements
 
 This project measured a 1,000 × 500 quad grid on one Windows laptop. Export and
-in-memory reopen of 1,000,000 triangles took 161 ms and produced 24,037,260 bytes.
-The test process peaked at 94.9 MiB including grid creation. Timing excludes grid
+in-memory reopen of 1,000,000 triangles took 255 ms and produced 24,037,260 bytes.
+The test process peaked at 94.8 MiB including grid creation. Timing excludes grid
 creation, compilation and disk output. Reproduce with
 `cargo test --release -p mw-io --test exchange million_triangles -- --ignored --exact --nocapture`.
+
+On the same laptop this project measured 10,000 disjoint triangles, each in its
+own named group. Export and reopen took 121 ms and produced 2,690,688 bytes.
+The release process peaked at 41,246,720 bytes including mesh creation.

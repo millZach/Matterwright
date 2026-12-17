@@ -95,7 +95,7 @@ impl Frame {
 pub(crate) struct Groups<'a> {
     pub names: Vec<Option<&'a str>>,
     pub counts: Vec<usize>,
-    owners: Vec<usize>,
+    pub owners: Vec<usize>,
 }
 
 impl<'a> Groups<'a> {
@@ -173,28 +173,32 @@ impl Writer {
             let face = triangle.face as usize;
             let offsets = &mesh.face_offsets()[face..];
             let polygon = &mesh.indices()[offsets[0] as usize..offsets[1] as usize];
-            let local = |i: u32| frame.local(mesh.positions()[i as usize]);
-            let [a, b, c] = triangle.indices;
-            let points = [local(a)?, local(b)?, local(c)?];
-            let flat = triangle_normal(points)
-                .map_err(|_| format!("face {face}: degenerate triangle at float32 precision"))?;
+            let source = triangle.indices.map(|i| mesh.positions()[i as usize]);
+            let [a, b, c] = source;
+            let points = [frame.local(a)?, frame.local(b)?, frame.local(c)?];
+            let flat = oriented_normal(source, points).map_err(|_| {
+                format!("face {face}: degenerate or reversed triangle at float32 precision")
+            })?;
             let cursor = &mut cursors[groups.owners[face]];
             for (v, p) in triangle.indices.into_iter().zip(points) {
                 let normal = match &smooth {
                     None => flat,
                     Some(values) => {
                         let i = polygon.iter().position(|&j| j == v).unwrap();
-                        values[offsets[0] as usize + i]
+                        values.corners[offsets[0] as usize + i]
                     }
                 };
                 let normal = packed(y_up(normal));
                 // Reuse a source vertex while its normal is unchanged. Never
                 // identify different vertices just because they coincide.
                 let previous = &mut last[v as usize];
-                if *previous == u32::MAX || {
-                    let n = start + 24 * *previous as usize + 12;
-                    self.bin[n..n + 12] != normal
-                } {
+                if *previous == u32::MAX
+                    || smooth.as_ref().is_some_and(|s| s.split[v as usize])
+                    || {
+                        let n = start + 24 * *previous as usize + 12;
+                        self.bin[n..n + 12] != normal
+                    }
+                {
                     if self.bin.len() > u32::MAX as usize - 24 {
                         return Err("GLB vertex data exceeds file length limit".into());
                     }
@@ -224,7 +228,7 @@ impl Writer {
         for ((group, count), end) in groups.names.into_iter().zip(groups.counts).zip(cursors) {
             if count == 0 {
                 if let Some(name) = group {
-                    empty.push(name);
+                    empty.push(Value::from(name));
                 }
                 continue;
             }
@@ -241,23 +245,34 @@ impl Writer {
             json!({"name":part.name,"mesh":self.meshes.len(),"translation":y_up(frame.origin),
             "extras":{"node":part.node}}),
         );
-        self.meshes.push(
-            json!({"name":part.name,"primitives":primitives,"extras":{"empty_groups":empty}}),
-        );
+        let mut mesh = json!({"name":part.name,"extras":{}});
+        mesh["primitives"] = Value::Array(primitives);
+        mesh["extras"]["empty_groups"] = Value::Array(empty);
+        self.meshes.push(mesh);
         Ok(())
     }
 
-    fn finish(mut self, settings: &Settings, scale: f64, revision: Id) -> Result<Vec<u8>> {
-        let root = json!({
+    fn document(&mut self, settings: &Settings, scale: f64, revision: Id) -> Value {
+        let mut root = json!({
             "asset":{"version":"2.0","generator":concat!("Matterwright ",env!("CARGO_PKG_VERSION")),
                 "extras":{"units":settings.units,"meters_per_unit":scale,"up_axis":"+Z","revision":revision}},
-            "scene":0, "scenes":[{"nodes":(0..self.nodes.len()).collect::<Vec<_>>()}],
-            "nodes":self.nodes, "meshes":self.meshes, "accessors":self.accessors, "bufferViews":self.views,
+            "scene":0, "scenes":[{}],
             "buffers":[{"byteLength":self.bin.len()}],
             "materials":[{"name":"Neutral","doubleSided":true,
                 "pbrMetallicRoughness":{"baseColorFactor":[0.7,0.7,0.7,1.0],"metallicFactor":0,"roughnessFactor":0.8}}]
         });
-        let mut json = serde_json::to_vec(&root).map_err(|e| e.to_string())?;
+        // json! serializes interpolated arrays again, including all nested values.
+        root["scenes"][0]["nodes"] = Value::Array((0..self.nodes.len()).map(Value::from).collect());
+        root["nodes"] = Value::Array(std::mem::take(&mut self.nodes));
+        root["meshes"] = Value::Array(std::mem::take(&mut self.meshes));
+        root["accessors"] = Value::Array(std::mem::take(&mut self.accessors));
+        root["bufferViews"] = Value::Array(std::mem::take(&mut self.views));
+        root
+    }
+
+    fn finish(mut self, settings: &Settings, scale: f64, revision: Id) -> Result<Vec<u8>> {
+        let mut json = serde_json::to_vec(&self.document(settings, scale, revision))
+            .map_err(|e| e.to_string())?;
         while json.len() % 4 != 0 {
             json.push(b' ');
         }
@@ -287,10 +302,23 @@ fn packed(p: Point) -> [u8; 12] {
     bytes
 }
 
-fn triangle_normal([a, b, c]: [Point; 3]) -> Result<Point> {
+fn area_vector([a, b, c]: [Point; 3]) -> Point {
     let [x, y, z]: Point = std::array::from_fn(|i| b[i] - a[i]);
     let [u, v, w]: Point = std::array::from_fn(|i| c[i] - a[i]);
-    normals::unit([y * w - z * v, z * u - x * w, x * v - y * u])
+    [y * w - z * v, z * u - x * w, x * v - y * u]
+}
+
+pub(crate) fn oriented_normal(source: [Point; 3], stored: [Point; 3]) -> Result<Point> {
+    let normal = normals::unit(area_vector(stored))?;
+    let dot = area_vector(source)
+        .into_iter()
+        .zip(normal)
+        .map(|(a, b)| a * b)
+        .sum::<f64>();
+    if !dot.is_finite() || dot <= 0. {
+        return Err("lost triangle orientation".into());
+    }
+    Ok(normal)
 }
 
 /// Write a deterministic GLB and reopen its actual bytes before returning them.
@@ -320,4 +348,20 @@ pub fn export_glb(
         return Err(format!("GLB reopen mismatch: {report:?}"));
     }
     Ok(Export { bytes, report })
+}
+
+#[test]
+fn document_reuses_the_writers_arrays() {
+    let mut writer = Writer::default();
+    writer.accessors.push(json!({"type":"SCALAR"}));
+    writer.meshes.push(json!({"primitives":[{}]}));
+    let accessors = writer.accessors.as_ptr();
+    let primitives = writer.meshes[0]["primitives"].as_array().unwrap().as_ptr();
+    let revision = Id::try_from("42".repeat(32)).unwrap();
+    let doc = writer.document(&Settings::default(), 1., revision);
+    assert_eq!(doc["accessors"].as_array().unwrap().as_ptr(), accessors);
+    assert_eq!(
+        doc["meshes"][0]["primitives"].as_array().unwrap().as_ptr(),
+        primitives
+    );
 }

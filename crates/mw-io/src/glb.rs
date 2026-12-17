@@ -9,7 +9,48 @@ use gltf::{
 };
 use mw_geom::Point;
 use serde_json::Value;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+
+// gltf-json narrows these indices and numeric codes with `as u32`. Limit
+// the check to those fields so even integer-valued coordinates pass through.
+fn check_references(field: &str, value: &Value) -> Result<()> {
+    match value {
+        Value::Object(map) => {
+            for (key, v) in map {
+                if key != "extras" && key != "extensions" {
+                    let semantic = matches!(field, "attributes" | "targets");
+                    check_references(if semantic { field } else { key }, v)?;
+                }
+            }
+        }
+        Value::Array(items) => {
+            for item in items {
+                check_references(field, item)?;
+            }
+        }
+        Value::Number(n) if n.as_u64().is_some_and(|v| v > u32::MAX.into()) => {
+            let reference =
+                matches!(
+                    field,
+                    "scene" | "nodes" | "children" | "camera" | "mesh" | "skin"
+                ) || matches!(
+                    field,
+                    "attributes" | "indices" | "targets" | "material" | "mode"
+                ) || matches!(field, "buffer" | "bufferView" | "target" | "componentType")
+                    || matches!(field, "joints" | "skeleton" | "inverseBindMatrices")
+                    || matches!(
+                        field,
+                        "node" | "input" | "output" | "sampler" | "source" | "index"
+                    )
+                    || matches!(field, "magFilter" | "minFilter" | "wrapS" | "wrapT");
+            if reference {
+                return Err(format!("glTF {field} index or code out of range"));
+            }
+        }
+        _ => {}
+    }
+    Ok(())
+}
 
 // The reader borrows the BIN chunk. Check lengths before Glb subtracts the
 // header size, and POSITION references before gltf-json validates their min/max.
@@ -28,6 +69,10 @@ pub(crate) fn open(bytes: &[u8]) -> Result<(Document, &[u8])> {
     {
         return Err("misaligned or unexpected GLB chunk".into());
     }
+    check_references(
+        "",
+        &serde_json::from_slice(&glb.json).map_err(|e| format!("glTF JSON: {e}"))?,
+    )?;
     let root: gltf::json::Root =
         serde_json::from_slice(&glb.json).map_err(|e| format!("glTF JSON: {e}"))?;
     if root.asset.version != "2.0" {
@@ -90,6 +135,7 @@ pub(crate) fn open(bytes: &[u8]) -> Result<(Document, &[u8])> {
             ));
         }
     }
+    let mut checked = vec![false; doc.accessors().len()];
     for mesh in doc.meshes() {
         for p in mesh.primitives() {
             let pos = p.get(&Semantic::Positions).ok_or("missing POSITION")?;
@@ -99,8 +145,29 @@ pub(crate) fn open(bytes: &[u8]) -> Result<(Document, &[u8])> {
             {
                 return Err("expected float32 VEC3 for POSITION".into());
             }
-            if p.attributes().any(|(_, a)| a.count() != pos.count()) {
-                return Err("glTF attribute count mismatch".into());
+            for (semantic, a) in p.attributes() {
+                if a.count() != pos.count() {
+                    return Err("glTF attribute count mismatch".into());
+                }
+                if a.data_type() == DataType::F32 && !checked[a.index()] {
+                    checked[a.index()] = true;
+                    let view = a.view().ok_or("missing glTF accessor buffer view")?;
+                    let start = view.offset() + a.offset();
+                    let stride = view.stride().unwrap_or(a.size());
+                    for (i, row) in bin[start..].chunks(stride).take(a.count()).enumerate() {
+                        if row[..a.size()]
+                            .as_chunks::<4>()
+                            .0
+                            .iter()
+                            .any(|&b| !f32::from_le_bytes(b).is_finite())
+                        {
+                            return Err(format!(
+                                "non-finite {} at element {i}",
+                                semantic.to_string()
+                            ));
+                        }
+                    }
+                }
             }
             if let Some(i) = p.indices()
                 && (i.dimensions() != Dimensions::Scalar
@@ -168,9 +235,9 @@ impl Instance<'_> {
 }
 
 // Iterative traversal preserves root and child order and bounds stack use.
-pub(crate) fn instances(doc: &Document) -> Result<Vec<Instance<'_>>> {
+pub(crate) fn instances(doc: &Document) -> Result<(Vec<Instance<'_>>, Vec<bool>)> {
     if doc.nodes().len() == 0 && doc.scenes().len() == 0 {
-        return Ok(doc
+        let meshes = doc
             .meshes()
             .map(|mesh| Instance {
                 name: mesh
@@ -182,7 +249,8 @@ pub(crate) fn instances(doc: &Document) -> Result<Vec<Instance<'_>>> {
                 mesh,
                 matrix: IDENTITY,
             })
-            .collect());
+            .collect();
+        return Ok((meshes, Vec::new()));
     }
     let scene = doc.default_scene().or_else(|| doc.scenes().next());
     let roots = if let Some(s) = &scene {
@@ -235,7 +303,7 @@ pub(crate) fn instances(doc: &Document) -> Result<Vec<Instance<'_>>> {
     if scene.is_none() && seen.contains(&false) {
         return Err("cycle in glTF hierarchy".into());
     }
-    Ok(result)
+    Ok((result, seen))
 }
 
 pub(crate) fn triangles(
@@ -298,7 +366,7 @@ pub(crate) fn triangles(
     Ok(())
 }
 
-fn discarded(doc: &Document, out: &mut Builder) -> Result<()> {
+fn discarded(doc: &Document, seen: &[bool], out: &mut Builder) -> Result<()> {
     let named = |kind: &str, name: Option<&str>, id: usize| {
         format!(
             "{kind}: {}",
@@ -327,9 +395,12 @@ fn discarded(doc: &Document, out: &mut Builder) -> Result<()> {
         out.dropped(format!("extension: {e}"));
     }
     for node in doc.nodes() {
-        if node.mesh().is_none()
-            && let Some(name) = node.name()
-        {
+        if node.mesh().is_some() {
+            if !seen[node.index()] {
+                let name = node.name().filter(|s| !s.trim().is_empty());
+                out.dropped(named("node", name, node.index()));
+            }
+        } else if let Some(name) = node.name() {
             out.dropped(format!("node: {name}"));
         }
     }
@@ -358,9 +429,9 @@ fn discarded(doc: &Document, out: &mut Builder) -> Result<()> {
 
 pub(crate) fn read(bytes: &[u8], out: &mut Builder) -> Result<()> {
     let (doc, bin) = open(bytes)?;
-    discarded(&doc, out)?;
+    let (instances, seen) = instances(&doc)?;
+    discarded(&doc, &seen, out)?;
     out.note("Baked node transforms and rotated +Y up to +Z up in meters.");
-    let instances = instances(&doc)?;
     let used: BTreeSet<_> = instances.iter().map(|i| i.mesh.index()).collect();
     let active = doc
         .default_scene()
@@ -382,46 +453,63 @@ pub(crate) fn read(bytes: &[u8], out: &mut Builder) -> Result<()> {
     }
     // Bound instancing and reused accessors before expanding to JSON calls.
     let mut remaining = 16_000_000usize;
-    for instance in instances {
+    // Each source index records its most recent instance and local vertex.
+    // The keys also tell us which positions no active instance ever drew.
+    let mut remaps = BTreeMap::new();
+    for (id, instance) in instances.into_iter().enumerate() {
         if let Some(label) = instance.mesh.name()
             && instance.name != label
         {
             out.dropped(format!("mesh name: {label}"));
         }
         let mut geometry = Geometry::default();
-        let mut bases = BTreeMap::new();
         let mirrored = instance.mirrored();
         for p in instance.mesh.primitives() {
             let accessor = p.get(&Semantic::Positions).ok_or("missing POSITION")?;
-            let base = if let Some(&base) = bases.get(&accessor.index()) {
-                base
-            } else {
-                let base = geometry.points.len() as u32;
-                bases.insert(accessor.index(), base);
-                remaining = remaining
-                    .checked_sub(accessor.count() * 3)
-                    .ok_or("expanded GLB exceeds import limit")?;
-                for pos in p
-                    .reader(|_| Some(bin))
-                    .read_positions()
-                    .ok_or("invalid GLB positions")?
-                {
-                    geometry.points.push(instance.position(pos)?);
-                }
-                base
-            };
+            let remap = remaps.entry(accessor.index()).or_insert_with(HashMap::new);
+            let positions = p
+                .reader(|_| Some(bin))
+                .read_positions()
+                .ok_or("invalid GLB positions")?;
             triangles(&p, bin, |mut face| {
                 remaining = remaining
                     .checked_sub(3)
                     .ok_or("expanded GLB exceeds import limit")?;
+                for v in &mut face {
+                    if let Some(&(owner, local)) = remap.get(v)
+                        && owner == id
+                    {
+                        *v = local;
+                        continue;
+                    }
+                    remaining = remaining
+                        .checked_sub(3)
+                        .ok_or("expanded GLB exceeds import limit")?;
+                    let pos = positions
+                        .clone()
+                        .nth(*v as usize)
+                        .ok_or("invalid GLB position index")?;
+                    let local = geometry.points.len() as u32;
+                    geometry.points.push(instance.position(pos)?);
+                    remap.insert(*v, (id, local));
+                    *v = local;
+                }
                 if mirrored {
                     face.swap(1, 2);
                 }
-                geometry.faces.push(face.map(|v| v + base).to_vec());
+                geometry.faces.push(face.to_vec());
                 Ok(())
             })?;
         }
         out.part(&instance.name, geometry)?;
+    }
+    for (index, remap) in remaps {
+        let unused = doc.as_json().accessors[index].count.0 as usize - remap.len();
+        if unused > 0 {
+            out.dropped(format!(
+                "unused vertices in POSITION accessor #{index}: {unused}"
+            ));
+        }
     }
     Ok(())
 }
