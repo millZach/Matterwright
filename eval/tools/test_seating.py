@@ -4,6 +4,7 @@ from fractions import Fraction as Q
 from itertools import combinations
 from unittest.mock import patch
 
+import seating
 from test_grade import GradeCase, Writer, between, box, check, checks, join, scene, tube
 from test_measurements import blocks, model
 
@@ -21,10 +22,15 @@ def diagonal(shape):
 BASE = box((0,0,-1), (1,1,0))
 
 
-def rounded_bottom(ys, low):
-    # One float32 step below 1 m is 1/8 of the allowance for this two-meter model.
+def odd(x):
+    return round(x*16) % 2
+
+
+def rounded_face(ys, low, levels=(1,2)):
+    # One float32 step below 1 m is 1/8 of the allowance for a two-meter model.
+    # With the default levels the face at 1 m is the bottom, with (0,1) the top.
     grid = [i/16 for i in range(17)]
-    points, faces = blocks(grid, ys, [1,2], lambda *cell: True)
+    points, faces = blocks(grid, ys, list(levels), lambda *cell: True)
     return [(x,y,1-2**-24 if z == 1 and low(x) else z) for x,y,z in points], faces
 
 
@@ -35,6 +41,19 @@ class Seating(GradeCase):
         self.assertIn("within the allowance", rows[0]["reason"])
         self.assertIn("not flat over their part", rows[0]["reason"])
         self.assertEqual(rows[1]["value"], 0)
+
+    def polygon_tests(self, raw, item):
+        """Count the polygon tests one passing row spends."""
+        spent = []
+        spend = seating.Budget.spend
+
+        def record(budget, n=1):
+            spent.append(n)
+            spend(budget, n)
+
+        with patch.object(seating.Budget, "spend", record):
+            self.assert_rows(raw, [item])
+        return sum(spent)
 
     def test_opposing_diagonals_and_three_bounds(self):
         # The peak stays at one meter. Place the two faces independently.
@@ -134,6 +153,20 @@ class Seating(GradeCase):
             rows = self.assert_rows(w.binary(), seats(), ["pass","no_evidence"])
             self.assertIn("unresolved seat expansion", rows[1]["reason"])
 
+    def test_unresolved_expansion_in_the_patch_fallback(self):
+        # No bottom face is flat over the shell, so patch needs full coverage
+        # and meets the same undecided strip beyond the support's edge.
+        grid = [i/16 for i in range(17)]
+        p, f = blocks(grid, [0,1], [0,1], lambda *cell: True)
+        w = Writer()
+        w.add("Plinth", BASE, translation=[10000,0,0])
+        w.add("Bell", ([(x,y,z or .00001*odd(x)) for x,y,z in p], f),
+              translation=[10000.000024,0,0])
+        self.assert_rows(w.binary(), seats())
+        with patch("grade.sqrt_bounds", side_effect=lambda x: (Q(0), Q(x+1))):
+            rows = self.assert_rows(w.binary(), seats(), ["no_evidence"]*2)
+            self.assertTrue(all("unresolved seat expansion" in r["reason"] for r in rows))
+
     def test_axes_order_and_inherited_centimeters(self):
         for i, axis in enumerate("xyz"):
             lo, hi = [0]*3, [2]*3
@@ -170,8 +203,11 @@ class Seating(GradeCase):
 
     def test_rounded_columns_and_sliver(self):
         for ys in ([0,1], [i/16 for i in range(17)]):
-            for low in (lambda x: round(x*16) % 2, lambda x: x == 1/16):
-                raw = scene(Plinth=box(), Bell=rounded_bottom(ys, low))
+            for low in (odd, lambda x: x == 1/16):
+                raw = scene(Plinth=box(), Bell=rounded_face(ys, low))
+                self.assert_rows(raw, seats(at=1000))
+                # The same rounding on the first part's top under a plain box.
+                raw = scene(Plinth=rounded_face(ys, low, (0,1)), Bell=box((0,0,1), (1,1,2)))
                 self.assert_rows(raw, seats(at=1000))
 
     def test_tilted_storage_rounds_along_the_seat_axis(self):
@@ -187,7 +223,7 @@ class Seating(GradeCase):
     def test_rounded_partial_contact(self):
         # Each triangle slopes by one step over 1/16 m. Extending its plane
         # to the more distant edge puts it outside the eight-step allowance.
-        bell = rounded_bottom([i/16 for i in range(17)], lambda x: round(x*16) % 2)
+        bell = rounded_face([i/16 for i in range(17)], odd)
         raw = scene(Plinth=box(hi=(.5,1,1)), Bell=bell)
         self.assert_partial_band_contact(raw, at=1000)
 
@@ -202,6 +238,30 @@ class Seating(GradeCase):
         for first, second in ((slope,flat), (flat,slope)):
             raw = scene(Plinth=join(first, second, distant), Bell=box())
             self.assert_rows(raw, seats(), ["pass","fail"])
+
+    def test_flat_pair_in_either_face_order(self):
+        # The narrow strip rises within the band and is not flat over the
+        # shell. The rest of the bottom is flat. Half of it has no support.
+        eps = 2**-22
+        p, f = blocks([0,1/16,1], [0,1], [0,1], lambda *cell: True)
+        bell = [(x,y,z or 8*eps*min(x,1/16)) for x,y,z in p]
+        for faces in (f, f[::-1]):
+            raw = scene(Plinth=box((0,0,-1), (.5,1,0)), Bell=(bell,faces))
+            self.assert_rows(raw, seats(), ["pass","fail"])
+
+    def test_undecided_shell_withholds_the_count(self):
+        # One pad is seated. The other touches within the allowance on a
+        # strip that is not flat over it, so a patch count would be a guess.
+        eps = 2**-22
+        p, f = blocks([0,1/16,1], [0,1], [0,1], lambda *cell: True)
+        slope = [(x,y,z or x*8*eps) for x,y,z in p], f
+        pad = box((-1,0,0), (-.25,1,1))
+        for pads in ((pad,slope), (slope,pad)):
+            raw = scene(Plinth=box((-1,0,-1), (1,1,0)), Bell=join(*pads))
+            rows = self.assert_rows(raw, seats(), ["no_evidence","pass"])
+            self.assertIsNone(rows[0]["value"])
+            self.assertIn("not flat over their part", rows[0]["reason"])
+            self.assertEqual(rows[1]["value"], 1)
 
     def test_subdividing_a_tip_cannot_seat_it(self):
         points, faces = box((0,0,.5))
@@ -230,6 +290,25 @@ class Seating(GradeCase):
         with patch("seating.MAX_FRAGMENTS", 0):
             rows = self.assert_rows(raw, seats(), ["pass","no_evidence"])
             self.assertIn("fragment budget", rows[1]["reason"])
+            # Without a flat pair, patch needs the same subtraction.
+            rows = self.assert_rows(scene(Plinth=box(), Bell=rounded_face([0,1], odd)),
+                                    seats(at=1000), ["no_evidence"]*2)
+            self.assertTrue(all("fragment budget" in r["reason"] for r in rows))
+
+    def test_budget_ends_in_the_fallback_or_a_later_shell(self):
+        # One test short of the need, the last spend lies in patch's coverage
+        # fallback or in the second shell. Neither may report a partial count.
+        rounded = scene(Plinth=box(), Bell=rounded_face([0,1], odd)), seats(at=1000)[0]
+        pads = join(box((-1,0,0), (-.25,1,1)), box((.25,0,0), (1,1,1)))
+        two = scene(Plinth=box((-1,0,-1), (1,1,0)), Bell=pads), seats(2)[1]
+        for raw, item in (rounded, two):
+            need = self.polygon_tests(raw, item)
+            with patch("seating.MAX_TESTS", need):
+                self.assert_rows(raw, [item])
+            with patch("seating.MAX_TESTS", need-1):
+                row, = self.assert_rows(raw, [item], ["no_evidence"])
+                self.assertIsNone(row["value"])
+                self.assertIn("test budget", row["reason"])
 
     def test_invalid_fields(self):
         item = seats()[0]
