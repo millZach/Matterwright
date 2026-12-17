@@ -186,6 +186,7 @@ impl Mesh {
         (!shells.is_empty()).then_some(volume)
     }
 
+    // `run` caches these results in mw-core's store. Change its format tag if any result can change.
     pub fn measure(&self) -> Measurements {
         let mut area = 0.;
         for face in self.faces() {
