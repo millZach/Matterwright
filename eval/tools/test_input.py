@@ -79,7 +79,7 @@ class Supplied(GradeCase):
         read = obj.Path.read_bytes
 
         def denied(path):
-            if path == self.obj:
+            if path.name == self.obj.name:
                 raise PermissionError("access denied")
             return read(path)
 
@@ -208,7 +208,8 @@ class Supplied(GradeCase):
                 raise
             resolve = obj.Path.resolve
             target = self.obj
-            with patch.object(obj.Path, "resolve", lambda p: target if p == link else resolve(p)):
+            with patch.object(obj.Path, "resolve",
+                              lambda p: target if p.name == link.name else resolve(p)):
                 with self.assertRaisesRegex(ValueError, "sibling"):
                     self.run_grade(checks([comparison()]), sail())
                 target = folder / "sheet.data"

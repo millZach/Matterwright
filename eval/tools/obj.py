@@ -24,6 +24,12 @@ def validate_input(c):
     require(c.get("min") == c.get("max") == 0, "input needs min and max of zero")
 
 
+def inside(path, folder):
+    # One folder has several spellings on Windows (a short 8.3 name or an
+    # extended-length prefix), and resolve leaves a missing file's as given.
+    return path.parent.exists() and path.parent.samefile(folder)
+
+
 def sibling(checks, name, out):
     folder = Path(checks).parent.resolve()
     source = folder / name
@@ -31,15 +37,14 @@ def sibling(checks, name, out):
         resolved = source.resolve()
     except RuntimeError as exc:
         raise ValueError(f"{name}: circular link") from exc
-    require(resolved.parent == folder and not resolved.is_dir(),
+    require(inside(resolved, folder) and not resolved.is_dir(),
             f"{name} must be a sibling file")
     if out is not None:
-        # A missing input is protected too. Resolve dangling links and compare the
-        # folders by identity, since one folder has several spellings on Windows
-        # (an extended-length prefix, for example). Existing files can also be hard links.
+        # A missing input is protected too, also through a dangling link.
+        # Existing files can also be hard links.
         # Windows also drops trailing dots and spaces from an ordinary path.
         target = (Path(os.path.abspath(out)) if os.name == "nt" else Path(out)).resolve()
-        if ((target.parent.exists() and target.parent.samefile(folder)
+        if ((inside(target, folder)
                 and os.path.normcase(target.name) == os.path.normcase(resolved.name)) or
                 (target.exists() and resolved.exists() and target.samefile(resolved))):
             raise ValueError(f"--out would replace the input {name}")
