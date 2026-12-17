@@ -85,10 +85,18 @@ pub(crate) fn mirror(mut params: Params, inputs: &[Arc<Mesh>]) -> Result<Mesh, S
     check_size(2 * mesh.vertex_count(), 2 * mesh.indices().len())?;
     out.positions.extend_from_slice(mesh.positions());
     let mut mirrored = Vec::with_capacity(mesh.vertex_count());
+    // A previous rotation can leave a small residual even on a sheet lying
+    // entirely in the plane. Bound that allowance by the part's extent so
+    // a translation along the plane cannot swallow the whole part.
+    let bounds = mesh.bounds();
+    let extent = sub(bounds.max, bounds.min).into_iter().fold(0., f64::max);
     for (i, &p) in mesh.positions().iter().enumerate() {
         // Share each vertex with its own reflection only. Do not connect
         // disconnected inputs just because their positions coincide.
-        let roundoff = 4. * f64::EPSILON * p.into_iter().map(f64::abs).fold(0., f64::max);
+        let scale = p.into_iter().map(f64::abs).fold(0., f64::max);
+        // Allow for cancellation in the dot product on oblique planes.
+        let projection = dot(normal.map(f64::abs), p.map(f64::abs));
+        let roundoff = 4. * f64::EPSILON * scale.min(extent.max(projection));
         if dot(normal, p).abs() <= roundoff {
             mirrored.push(i as u32);
         } else {

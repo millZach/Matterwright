@@ -529,3 +529,30 @@ fn mirror_joins_a_rotated_open_half() {
     .unwrap();
     close(solid(&m), 3.);
 }
+
+#[test]
+fn mirror_seam_is_independent_of_a_large_offset_along_the_plane() {
+    // The height is large enough to remain exactly representable after translation.
+    let half = json!({"op":"box","params":{"size":[1,3,8]}});
+    for z in [0., 1e16] {
+        let m = evaluate(json!({
+            "a":half,
+            "b":{"op":"translate","inputs":["a"],"params":{"offset":[0.5,0,z]}},
+            "out":{"op":"mirror","inputs":["b"],"params":{"keep_original":true}}
+        }))
+        .unwrap();
+        assert_eq!(m.bounds().min[0], -1.);
+        assert_eq!(m.measure().volume, Some(48.));
+        assert_eq!(m.edge_topology().connected_shells(), [0; 10]);
+    }
+
+    // A quarter turn can leave tiny residuals even when every point is on the seam.
+    let sheet = evaluate(json!({
+        "a":{"op":"grid"},
+        "b":{"op":"rotate","inputs":["a"],"params":{"axis":[0,1,0],"angle":90}},
+        "out":{"op":"mirror","inputs":["b"],"params":{"keep_original":true}}
+    }))
+    .unwrap();
+    assert_eq!(sheet.vertex_count(), 4);
+    assert_eq!(sheet.face_groups()["surface"], [0]);
+}

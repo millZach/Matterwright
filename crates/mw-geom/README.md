@@ -23,7 +23,7 @@ The following limits and defaults are design choices.
 | `sweep` | Carry a closed XY `profile` along an XYZ `path`. Set `closed` for a loop. On open paths interpolate positive `end_scale` by distance. |
 | `translate`, `rotate`, `scale` | Add `offset`, rotate by `angle` about `axis` through the origin or apply XYZ `factors`. These share topology. |
 | `join` | Append one or more mesh inputs in order. Coincident vertices remain separate. |
-| `mirror` | Reflect across the origin plane with the given `normal` and reverse winding. With `keep_original`, share seam vertices and omit interior plane caps of closed shells. |
+| `mirror@2` | Reflect across the origin plane with the given `normal` and reverse winding. With `keep_original`, share seam vertices and omit interior plane caps of closed shells. |
 | `repeat` | Include the original in `count`. Copy i rotates by i × `angle` about `axis` through the origin, then moves by i × `offset`. |
 | `weld` | Merge connected sets of vertices strictly closer than `distance`, retaining the earliest position. Drop collapsed or pinched faces. |
 | `flip` | Reverse every face. |
@@ -37,7 +37,8 @@ Sweeps project the least aligned coordinate axis onto the first section for loca
 They parallel transport the frame through tangent bisectors and distribute closing roll by arc length.
 A loop requires unit end scale. Tight bends can self-intersect. Check clearance separately.
 
-Mirror shares each vertex only with its reflection within floating-point roundoff. It does not cut crossing faces.
+Mirror shares each seam vertex only with its own reflection. Its roundoff tolerance accounts for
+mesh size and cancellation in the plane equation. It does not cut crossing faces.
 Groups of the same name combine. Surviving edges retain creases, with maximum sharpness on a weld.
 Removed faces leave their groups. A group may become empty. Added diagonals have no crease.
 
@@ -61,5 +62,5 @@ Removed faces leave their groups. A group may become empty. Added diagonals have
 ## One cold run
 
 This project measured a unit grid with 512 × 512 divisions (262,144 quads) on one Windows laptop.
-The debug `mw run` process peaked at 29.6 MiB and took 2.91 s including measurement and storage.
-Within that run, `--stats` recorded 178 ms for grid evaluation and publication. Compilation was excluded.
+The debug `mw run` process peaked at 29.5 MiB and took 1.44 s including measurement and storage.
+Within that run, `--stats` recorded 161 ms for grid evaluation and publication. Compilation was excluded.

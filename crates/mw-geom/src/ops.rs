@@ -237,15 +237,18 @@ pub fn register(registry: &mut Registry<Mesh>) -> Result<(), String> {
             modify::join,
         )
     })?;
-    registry.register(modifier(
-        "mirror",
-        "Reflect across an origin plane. Keeping the original welds the seam.",
-        vec![
-            vector("normal", "", [1., 0., 0.]),
-            switch("keep_original", false),
-        ],
-        modify::mirror,
-    ))?;
+    registry.register(Operation {
+        version: 2,
+        ..modifier(
+            "mirror",
+            "Reflect across an origin plane. Keeping the original welds the seam.",
+            vec![
+                vector("normal", "", [1., 0., 0.]),
+                switch("keep_original", false),
+            ],
+            modify::mirror,
+        )
+    })?;
     registry.register(modifier(
         "repeat",
         "Step copies by rotation and offset, counting the original.",
