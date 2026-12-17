@@ -45,7 +45,7 @@ impl Store {
     }
 }
 
-fn without_locations(mut recipe: Recipe) -> Recipe {
+fn without_source_locations(mut recipe: Recipe) -> Recipe {
     for call in recipe.nodes.values_mut() {
         call.location = None;
     }
@@ -62,7 +62,7 @@ impl<T: Artifact> Session<T> {
         }
         let revision = Revision {
             parent,
-            recipe: store.save("recipes", &without_locations(scene.recipe()))?,
+            recipe: store.save("recipes", &without_source_locations(scene.recipe()))?,
             parts: scene.parts(),
             inputs: scene.inputs.clone(),
             settings: scene.settings.clone(),
@@ -74,7 +74,7 @@ impl<T: Artifact> Session<T> {
         let revision = self.store().revision(id)?;
         let recipe = self.store().load("recipes", revision.recipe)?;
         // load has verified the original bytes, including any locations saved by older versions.
-        let scene = self.prepare(without_locations(recipe))?;
+        let scene = self.prepare(without_source_locations(recipe))?;
         if scene.parts() != revision.parts {
             return Err(Error::new("revision parts do not match the stored recipe"));
         }

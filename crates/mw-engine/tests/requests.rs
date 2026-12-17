@@ -228,29 +228,24 @@ fn legacy_recipe_verifies_and_evaluates_without_restoring_positions() {
     let project = Project::new("legacy");
     let mut session =
         mw_core::Session::open(&project.0, mw_engine::registry().unwrap(), 0).unwrap();
-    // Write both records directly so the current save path cannot strip the old location.
-    let write = |dir: &str, record: Value| {
-        let bytes = serde_json::to_vec(&record).unwrap();
-        let id = blake3::hash(&bytes).to_string();
-        fs::write(project.0.join(dir).join(&id), bytes).unwrap();
-        id
-    };
-    let recipe = write(
-        "recipes",
-        json!({
-            "nodes":{"a":{"op":"box","version":2,"inputs":[],
-                "params":{"size":[1.0,1.0,1.0]},"location":"1:3"}},
-            "outputs":{"cube":"a"},"settings":{"units":"m"},"inputs":{}
-        }),
-    );
-    let revision = write(
-        "revisions",
-        json!({
-            "parent":null,"recipe":recipe,"inputs":{},"settings":{"units":"m"},
-            "parts":{"cube":"e6399fc3a478d604b0db2e8d7d4d51f13469070949dc02a41d0b81676d6812d0"}
-        }),
-    );
-    let scene = session.reopen(revision.try_into().unwrap()).unwrap();
+    // The two records the release before this change saved for "a=box\npart cube=a".
+    let recipe = "46b28bb4e5ed65f9d4ea1e28494b1caa3c5bd0d0f3d5d4e21e39753b4bc65ecd";
+    let revision = "2367cd13de155ad793c0df063a73c1aadd35fa7a2b37e33aba9182d4a651bcf1";
+    fs::write(
+        project.0.join("recipes").join(recipe),
+        r#"{"nodes":{"a":{"op":"box","version":2,"inputs":[],"params":{"size":[1.0,1.0,1.0]},"location":"1:3"}},"outputs":{"cube":"a"},"settings":{"units":"m"},"inputs":{}}"#,
+    )
+    .unwrap();
+    fs::write(
+        project.0.join("revisions").join(revision),
+        format!(
+            r#"{{"parent":null,"recipe":"{recipe}","parts":{{"cube":"e6399fc3a478d604b0db2e8d7d4d51f13469070949dc02a41d0b81676d6812d0"}},"inputs":{{}},"settings":{{"units":"m"}}}}"#
+        ),
+    )
+    .unwrap();
+    let scene = session
+        .reopen(revision.to_string().try_into().unwrap())
+        .unwrap();
     let cube = session.evaluate(&scene, "cube").unwrap();
     assert_eq!(cube.face_count(), 6);
     assert_eq!(scene.node("a").unwrap().location, None);
@@ -390,6 +385,37 @@ fn obj_keeps_the_declared_units_unknown_axis_and_input_digest() {
         rerun["parts"]["flap"]["measurements"]["bounds"]["max"],
         json!([1., 2., 3.])
     );
+}
+
+#[test]
+fn import_with_stored_arrays_replays_to_the_same_revision() {
+    let project = Project::new("stored");
+    let mut engine = project.engine(None);
+    let path = project.0.join("fan.obj");
+    // 200 points exceed the inline limit, so the shown script names stored arrays.
+    let mut source = String::from("o fan\n");
+    for i in 0..200 {
+        source += &format!("v {i} {} 0\n", i * i);
+    }
+    for i in 2..200 {
+        source += &format!("f 1 {i} {}\n", i + 1);
+    }
+    fs::write(&path, source).unwrap();
+    let import = success(
+        &mut engine,
+        json!({"request":"import","path":path,"units":"mm"}),
+    );
+    let show = success(
+        &mut engine,
+        json!({"request":"show","revision":import["revision"]}),
+    );
+    assert!(show["script"].as_str().unwrap().contains("literal"));
+    let rerun = success(
+        &mut engine,
+        json!({"request":"run","script":show["script"]}),
+    );
+    assert_eq!(rerun["revision"], import["revision"]);
+    assert_eq!(rerun["parts"]["fan"]["measurements"]["face_count"], 198);
 }
 
 #[test]

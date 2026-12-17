@@ -26,6 +26,7 @@ The revision ID depends on the normalized recipe including node labels, named pa
 recorded inputs, settings and optional parent. Script positions and JSON call locations
 appear in `run` errors only. To replay a revision, pass `script` and `parent` from `show` to `run`
 with the original `parts`, because a selective run can save a call that fails when evaluated.
+A revision that an earlier build saved with locations replays to a new ID.
 Requests with `before` require matching unit labels and never convert coordinates.
 Scene parts form a named set listed in name order in every ordered engine output, while the import report keeps file order.
 The following fields, limits and defaults are interface choices. A question mark indicates an optional field.
