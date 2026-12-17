@@ -34,10 +34,12 @@ button[aria-pressed=true] {border-color:#a8bef6}
 #toggle b,.number {display:grid;place-items:center;border-radius:99px;background:var(--tint);color:var(--blue);padding:0 6px;min-width:24px;height:24px;font-size:13px}
 main {display:flex;min-height:0}
 #stage {position:relative;overflow:hidden;flex:1;background:radial-gradient(ellipse at 48% 44%,#fcfdff,#e9eef5)}
-canvas,#markers {position:absolute;width:100%;height:100%;inset:0;touch-action:none;cursor:grab}
+#surface,canvas,#markers {position:absolute;width:100%;height:100%;inset:0;touch-action:none;cursor:grab}
 canvas:active {cursor:grabbing}
 #markers,#info,#guide,#message {pointer-events:none}
 .marker {position:absolute;display:grid;place-items:center;min-width:29px;height:29px;padding:0 5px;transform:translate(-50%,-50%);color:white;background:var(--blue);border:2px solid white;box-shadow:0 1px 6px #0c234650;border-radius:40px;font-size:14px;font-weight:bold}
+.marker:not(.draft) {pointer-events:auto;cursor:pointer}
+.marker[data-hidden=true] {opacity:.46;border-style:dashed;box-shadow:none}
 .marker.draft {box-shadow:0 0 0 6px #2356dc33}
 #guide,#info {position:absolute;left:22px;bottom:20px;color:var(--muted);font-size:14px}
 #info,#reset,nav,form {background:white;border-radius:12px;box-shadow:0 2px 9px #1a294013}
@@ -59,7 +61,8 @@ small,#status {color:var(--muted);font-size:13px}
 #close:hover,.remove:hover,#cancel:hover {color:var(--blue)}
 #records {overflow:auto;overscroll-behavior:contain;overflow-wrap:anywhere}
 #empty {margin:24px;color:var(--muted);max-width:32ch}
-article {padding:15px 22px 20px;border-bottom:1px solid var(--line)}
+article {padding:15px 22px 20px;border-bottom:1px solid var(--line);cursor:pointer}
+article:hover,article:focus-within {background:#f4f7ff}
 .recall {font-size:16px;text-align:left;word-break:break-word}
 .remove {font-weight:500;color:var(--muted);margin-left:auto;font-size:13px}
 article p {margin:5px 0 13px;white-space:pre-wrap}
@@ -110,8 +113,10 @@ textarea {background:var(--field);border:1px solid var(--line);border-radius:8px
 </header>
 <main>
   <section id="stage" aria-label="3D model">
-    <canvas id="view"></canvas>
-    <div id="markers"></div>
+    <div id="surface">
+      <canvas id="view"></canvas>
+      <div id="markers"></div>
+    </div>
     <div id="guide"><span id="mouse">Drag to turn · Scroll to zoom · Right-drag to move</span><span id="touch">Drag to turn · Pinch to zoom · Two fingers to move</span></div>
     <div id="info" hidden></div>
     <div id="message" role="status">Opening revision…</div>
@@ -167,11 +172,13 @@ function readModel(bytes, revision) {
     const pos = view(first.attributes.POSITION), idx = view(first.indices);
     if (pos.byteStride!==STRIDE*4 || doc.accessors[first.indices].componentType!==5125)
       throw Error("Unexpected GLB vertex or index format.");
-    return {
+    const part = {
       name:node.name, metersPerUnit, origin:times(fromGlb(node.translation),1/metersPerUnit),
       vertices:new Float32Array(bytes,bin+pos.byteOffset,pos.byteLength/4),
       indices:new Uint32Array(bytes,bin+idx.byteOffset,idx.byteLength/4)
     };
+    if (part.indices.length>BLOCK) part.bounds=blockBounds(part);
+    return part;
   });
 }
 
@@ -196,16 +203,56 @@ function intersect(v,i,j,k,o,d) {
   return t>0 ? t : Infinity;
 }
 
+// Consecutive triangles often share a small region, especially after subdivision.
+// Six floats per block let rays skip whole ranges without copying or sorting faces.
+const BLOCK=3*256; // indices per block
+function blockBounds({indices:ix,vertices:v}) {
+  const boxes=new Float32Array(Math.ceil(ix.length/BLOCK)*6);
+  for (let start=0,b=0;start<ix.length;start+=BLOCK,b+=6) {
+    boxes.fill(Infinity,b,b+3);
+    boxes.fill(-Infinity,b+3,b+6);
+    const end=Math.min(start+BLOCK,ix.length);
+    for (let n=start;n<end;n++) {
+      const i=ix[n]*STRIDE;
+      for (let a=0;a<3;a++) {
+        boxes[b+a]=Math.min(boxes[b+a],v[i+a]);
+        boxes[b+a+3]=Math.max(boxes[b+a+3],v[i+a]);
+      }
+    }
+  }
+  return boxes;
+}
+
+function misses(boxes,b,o,d,far) {
+  let near=0;
+  for (let a=0;a<3;a++) {
+    const lo=boxes[b+a]-o[a], hi=boxes[b+a+3]-o[a];
+    if (!d[a]) {
+      if (lo>0 || hi<0) return true;
+      continue;
+    }
+    const t=lo/d[a], u=hi/d[a];
+    near=Math.max(near,Math.min(t,u));
+    far=Math.min(far,Math.max(t,u));
+    if (near>far) return true;
+  }
+  return false;
+}
+
 function cast(parts,eye,direction) {
   const d=toGlb(direction);
   let hit=null, best=Infinity;
-  for (const {name,metersPerUnit,origin,vertices:v,indices:ix} of parts) {
+  for (const {name,metersPerUnit,origin,vertices:v,indices:ix,bounds} of parts) {
     const o=toGlb(times(minus(eye,origin),metersPerUnit));
     let index=-1, nearest=best*metersPerUnit;
-    for (let n=0;n<ix.length;n+=3) {
-      const i=ix[n]*STRIDE;
-      const t=intersect(v,i,ix[n+1]*STRIDE,ix[n+2]*STRIDE,o,d);
-      if (t<nearest) {nearest=t; index=i}
+    for (let start=0,b=0;start<ix.length;start+=BLOCK,b+=6) {
+      if (bounds && misses(bounds,b,o,d,nearest)) continue;
+      const end=Math.min(start+BLOCK,ix.length);
+      for (let n=start;n<end;n+=3) {
+        const i=ix[n]*STRIDE;
+        const t=intersect(v,i,ix[n+1]*STRIDE,ix[n+2]*STRIDE,o,d);
+        if (t<nearest) {nearest=t; index=i}
+      }
     }
     if (index>=0) {
       best=nearest/metersPerUnit;
@@ -214,6 +261,26 @@ function cast(parts,eye,direction) {
     }
   }
   return hit;
+}
+
+function covered(parts,eye,pin) {
+  const ray=minus(pin.point,eye);
+  const hit=cast(parts,eye,unit(ray));
+  if (!hit) return false;
+  const gap=minus(pin.point,hit.point);
+  // Ignore roundoff when the ray ends on the picked triangle. An open sheet
+  // can be pinned from either side, so compare with the side originally seen.
+  if (norm(gap)>norm(ray)*1e-9) return dot(gap,ray)>0;
+  return hit.part===pin.part && dot(ray,pin.normal)*dot(minus(pin.point,pin.camera.eye),pin.normal)<0;
+}
+
+// Screen offsets are in units of depth. A fixed pointer needs the same pan
+// correction at every depth. A moving midpoint also needs the picked depth.
+function zoomAt(start,to,factor,radius) {
+  const distance=clamp(start.distance*factor,radius*1.06,radius*100);
+  const travel=start.distance-distance;
+  const pan=start.pan.map((p,i)=>p+(start.from[i]-to[i])*start.depth+to[i]*travel);
+  return {distance,pan};
 }
 
 function selftest() {
@@ -380,6 +447,10 @@ function draw() {
     if (!pos) continue;
     const mark=document.createElement("span");
     mark.className=pin===draft?"marker draft":"marker";
+    if (pin!==draft) {
+      mark.pin=pin;
+      mark.dataset.hidden=covered(current.meshes,shown.eye,pin);
+    }
     mark.textContent=pin.number??"+";
     mark.style.left=pos[0]+"px"; mark.style.top=pos[1]+"px";
     $("markers").append(mark);
@@ -398,11 +469,14 @@ function redraw() {
   requestAnimationFrame(()=>{pending=false; draw()});
 }
 
-function pick(x,y) {
+function screenOffset(x,y) {
   const box=canvas.getBoundingClientRect(), k=2*tangent/box.height;
-  const a=(x-box.left-box.width/2)*k, b=(box.top+box.height/2-y)*k;
-  const direction=unit(minus(plus(times(shown.right,a),times(shown.up,b)),shown.back));
-  return cast(current.meshes,shown.eye,direction);
+  return [(x-box.left-box.width/2)*k,(box.top+box.height/2-y)*k];
+}
+function pick(x,y,c=shown) {
+  const [a,b]=screenOffset(x,y);
+  const direction=unit(minus(plus(times(c.right,a),times(c.up,b)),c.back));
+  return cast(current.meshes,c.eye,direction);
 }
 
 function snapshot(point) {
@@ -430,9 +504,11 @@ function inspect(hit) {
   $("guide").hidden=!!hit;
 }
 
-function zoom(factor) {
+function zoom(start,to,factor) {
   autoFit=false;
-  distance=clamp(distance*factor,radius*1.06,radius*100);
+  const next=zoomAt(start,to,factor,radius);
+  distance=next.distance;
+  [panX,panY]=next.pan;
   redraw();
 }
 function move(dx,dy) {
@@ -441,25 +517,36 @@ function move(dx,dy) {
 }
 
 function gestures() {
-  const pointers=new Map();
-  let tap=false, start, pan, hover;
-  // Distance between the first two fingers.
-  const span=()=>norm(minus(...[...pointers.values()].slice(0,2)));
-  canvas.oncontextmenu=e=>e.preventDefault();
-  canvas.onwheel=e=>{
+  const pointers=new Map(), surface=$("surface");
+  let tap=false, start, pan, hover, pinch, marker;
+  const midpoint=()=>times(plus(...pointers.values()),.5);
+  const span=()=>norm(minus(...pointers.values()));
+  const anchor=(from,depth=distance)=>({from,depth,distance,pan:[panX,panY]});
+  function beginPinch() {
+    const point=midpoint(), c=camera(), hit=pick(...point,c);
+    const depth=hit?dot(minus(c.eye,hit.point),c.back):distance;
+    pinch={...anchor(screenOffset(...point),depth),span:span()};
+  }
+  surface.oncontextmenu=e=>e.preventDefault();
+  surface.onwheel=e=>{
     e.preventDefault();
-    if (!draft) {inspect(null);zoom(Math.exp(e.deltaY*(e.deltaMode ? .04 : .0015)))}
-  };
-  canvas.onpointerdown=e=>{
     if (draft) return;
-    canvas.setPointerCapture(e.pointerId);
+    inspect(null);
+    const from=screenOffset(e.clientX,e.clientY);
+    zoom(anchor(from),from,Math.exp(e.deltaY*(e.deltaMode ? .04 : .0015)));
+  };
+  surface.onpointerdown=e=>{
+    if (draft) return;
+    surface.setPointerCapture(e.pointerId);
     start=[e.clientX,e.clientY];
     pointers.set(e.pointerId,start);
+    marker=e.target.pin;
+    if (pointers.size===2) beginPinch();
     pan=e.button===2;
     tap=!pan && pointers.size===1;
     inspect(null);
   };
-  canvas.onpointermove=e=>{
+  surface.onpointermove=e=>{
     if (draft) return;
     const point=[e.clientX,e.clientY], prev=pointers.get(e.pointerId);
     if (!prev) {
@@ -472,20 +559,29 @@ function gestures() {
     if (tap && norm(minus(point,start))<5) return;
     tap=false;autoFit=false;
     const [dx,dy]=minus(point,prev);
-    const old=pointers.size===2?span():0;
     pointers.set(e.pointerId,point);
     if (pointers.size===2) {
-      move(dx/2,dy/2);
-      if (old>0) zoom(old/Math.max(1,span()));
-    } else if (pan) move(dx,dy);
+      // Work from the gesture start, even if just one finger moved at the limit.
+      if (!pinch.span) beginPinch();
+      else zoom(pinch,screenOffset(...midpoint()),pinch.span/Math.max(1,span()));
+      return;
+    }
+    if (pointers.size>2) return;
+    if (pan) move(dx,dy);
     else {yaw-=dx*.009;pitch=clamp(pitch+dy*.009,-1.55,1.55)}
     redraw();
   };
-  canvas.onpointercancel=e=>{pointers.delete(e.pointerId);tap=false};
-  canvas.onpointerleave=()=>{cancelAnimationFrame(hover);inspect(null)};
-  canvas.onpointerup=e=>{
-    if (!pointers.delete(e.pointerId) || !tap || draft) return;
+  function release(e) {
+    if (!pointers.delete(e.pointerId)) return false;
+    if (pointers.size===2) beginPinch();
+    return true;
+  }
+  surface.onpointercancel=e=>{release(e);tap=false};
+  surface.onpointerleave=()=>{cancelAnimationFrame(hover);inspect(null)};
+  surface.onpointerup=e=>{
+    if (!release(e) || !tap || draft) return;
     tap=false;
+    if (marker) {choose(marker);return}
     const hit=pick(e.clientX,e.clientY);
     inspect(hit);
     if (hit && current===scene.after) edit(hit);
@@ -511,6 +607,12 @@ function recall(pin) {
   draw();
 }
 
+function choose(pin) {
+  if (draft) return;
+  if (pin.revision===scene.after.revision && current!==scene.after) select(scene.after);
+  recall(pin);
+}
+
 function button(parent,text,action,style) {
   const b=document.createElement("button");
   b.className=style||"";b.textContent=text;
@@ -533,15 +635,15 @@ function notes(status) {
   for (const p of records.pins) {
     const article=document.createElement("article");
     const head=document.createElement("div");head.className="row";
-    const choose=()=>{if(!draft){if (p.revision===scene.after.revision) select(scene.after);recall(p)}};
-    const b=button(head,p.part,choose,"recall");
+    article.onclick=e=>{if (!e.target.closest("button")) choose(p)};
+    const b=button(head,p.part,()=>choose(p),"recall");
     const badge=document.createElement("span");
     badge.className="number";badge.textContent=p.number;
     b.prepend(badge);
     button(head,"Remove",()=>save("remove",{pin:p.number},"Note removed"),"remove");
     const message=document.createElement("p"); message.textContent=p.note;
     const img=document.createElement("img");img.alt="View of "+p.part+" at pin "+p.number;
-    img.src="picture?pin="+p.number;img.onclick=choose;
+    img.src="picture?pin="+p.number;
     const point=document.createElement("small");point.className="spot";
     point.textContent="XYZ  "+p.point.map(format).join(", ")+" "+scene.after.units;
     article.append(head,message,img,point);
