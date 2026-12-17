@@ -23,9 +23,9 @@ The following limits and defaults are design choices.
 | `sweep` | Carry a closed XY `profile` along an XYZ `path`. Set `closed` for a loop. On open paths interpolate positive `end_scale` by distance. |
 | `translate`, `rotate`, `scale` | Add `offset`, rotate by `angle` about `axis` through the origin or apply XYZ `factors`. These share topology. |
 | `join` | Append one or more mesh inputs in order. Coincident vertices remain separate. |
-| `mirror@4` | Reflect across the origin plane with the given `normal` and reverse winding. With `keep_original`, share seam vertices and omit interior plane caps of closed shells. |
+| `mirror@5` | Reflect across the origin plane with the given `normal` and reverse winding. With `keep_original`, share seam vertices and omit interior plane caps of closed shells. |
 | `repeat` | Include the original in `count`. Copy i rotates by i × `angle` about `axis` through the origin, then moves by i × `offset`. |
-| `weld` | Merge connected sets of vertices strictly closer than `distance`, retaining the earliest position. Drop collapsed or pinched faces. |
+| `weld@4` | Merge connected sets of vertices strictly closer than `distance`, retaining the earliest position. Split pinched faces and keep each loop with area in its original groups. |
 | `flip` | Reverse every face. |
 | `triangulate` | Split simple polygons into triangles, preserving winding and source groups. |
 
@@ -39,11 +39,12 @@ Closed contours accept either winding. Open meridians follow point order unless 
 A path needs two points, or three for a loop. Avoid zero-length segments and reversals.
 Sweeps project the least aligned coordinate axis onto the first section for local X, breaking ties in XYZ order.
 They parallel transport the frame through tangent bisectors and distribute closing roll by arc length.
+Each section keeps its authored size on the plane bisecting the bend. Tube thickness in the bend direction scales by the cosine of half the bend angle, about 29% thinner at a right angle. Use more path points for a round elbow.
 A loop requires unit end scale. Tight bends can self-intersect. Check clearance separately.
 
-Mirror shares each seam vertex only with its own reflection. Its roundoff tolerance uses the span of
-edges that change depth within each shell, the smallest resolved depth step and cancellation in the plane equation.
-It does not cut crossing faces.
+With `keep_original`, `mirror` shares a vertex with its reflection if its distance from the plane is at most `tolerance` (default `1e-6` scene units).
+Use a smaller nonnegative value to preserve fine features. On oblique planes, the per-vertex roundoff bound sets a lower limit.
+Mirror does not cut crossing faces.
 Groups of the same name combine. Surviving edges retain creases, with maximum sharpness on a weld.
 Removed faces leave their groups. A group may become empty. Added diagonals have no crease.
 
@@ -60,7 +61,7 @@ Removed faces leave their groups. A group may become empty. Added diagonals have
   Open, inconsistently wound or ambiguously overlapping shells give no volume. Self-intersection is unchecked.
   Severe cancellation triggers exact integer sums before conversion back to `f64`.
 - `Mesh::triangulate()` returns ordered `Triangle { indices, face }` records. Ear clipping uses the dominant projection.
-  Use simple planar faces. Warped quads are approximate and degenerate projections can fail.
+  Use simple planar faces. If projection fails for a quad, use the first diagonal that gives two triangles with nonzero area in 3D.
 - `Mesh::face_normals()` and `vertex_normals()` give unit vectors in mesh order. Vertex normals weight by area
   and ignore creases. Undefined normals are zero.
 - `Mesh::edge_topology()` indexes all face corners. `EdgeTopology::edges()` pairs sorted endpoints with

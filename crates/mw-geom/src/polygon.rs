@@ -122,8 +122,8 @@ pub(crate) fn profile(
 
 impl Mesh {
     /// Triangulate simple planar polygons in face order by deterministic ear clipping.
-    /// Nonplanar faces use a dominant-axis projection. A degenerate or crossing
-    /// projection can fail. The mesh and its original polygon boundaries are unchanged.
+    /// If the dominant-axis projection fails on a quad, try both diagonals in 3D.
+    /// The mesh and its original polygon boundaries are unchanged.
     pub fn triangulate(&self) -> Result<Vec<Triangle>, String> {
         let mut out = Vec::with_capacity(self.indices().len() - 2 * self.face_count());
         for (i, face) in self.faces().enumerate() {
@@ -152,18 +152,29 @@ impl Mesh {
         // Quads dominate control meshes. Keep their common path allocation-free.
         if let &[a, b, c, d] = face {
             let points = [a, b, c, d].map(project);
-            validate(&points, true)?;
-            let sign = winding(&points)?;
+            let projected = validate(&points, true).and_then(|()| winding(&points));
             for i in 0..2 {
-                if [i, i + 2]
-                    .into_iter()
-                    .all(|k| sign * turn(points[k], points[(k + 1) % 4], points[(k + 2) % 4]) > 0.)
+                if let Ok(sign) = projected
+                    && [i, i + 2].into_iter().all(|k| {
+                        sign * turn(points[k], points[(k + 1) % 4], points[(k + 2) % 4]) > 0.
+                    })
                 {
                     emit([face[i], face[i + 1], face[i + 2]]);
                     emit([face[i + 2], face[(i + 3) % 4], face[i]]);
                     return Ok(());
                 }
             }
+            // A warped quad can project to overlapping edges or coincident corners.
+            for [first, second] in [[[a, b, c], [c, d, a]], [[b, c, d], [d, a, b]]] {
+                if self.face_area_vector(&first).0 != [0.; 3]
+                    && self.face_area_vector(&second).0 != [0.; 3]
+                {
+                    emit(first);
+                    emit(second);
+                    return Ok(());
+                }
+            }
+            projected?;
             return Err("degenerate quadrilateral".into());
         }
         let points: Vec<_> = face.iter().copied().map(project).collect();

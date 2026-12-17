@@ -40,6 +40,13 @@ fn tagged() -> Mesh {
 
 // Exercise the same binding, defaults and ordered input paths used by the CLI.
 fn evaluate(nodes: Value) -> Result<Arc<Mesh>, String> {
+    evaluate_with_tagged(nodes, |_, _| Ok(tagged()))
+}
+
+fn evaluate_with_tagged(
+    nodes: Value,
+    fixture: mw_core::Evaluate<Mesh>,
+) -> Result<Arc<Mesh>, String> {
     static NEXT: AtomicUsize = AtomicUsize::new(0);
     let path = std::env::temp_dir().join(format!(
         "mw-geom-{}-{}",
@@ -58,7 +65,7 @@ fn evaluate(nodes: Value) -> Result<Arc<Mesh>, String> {
             inputs: &[],
             repeat_last: false,
             output: "mesh",
-            evaluate: |_, _| Ok(tagged()),
+            evaluate: fixture,
         })
         .unwrap();
     let mut session = Session::open(&path, registry, 0).unwrap();
@@ -307,6 +314,19 @@ fn concave_caps_preserve_area_winding_and_source_faces() {
 }
 
 #[test]
+fn triangulate_uses_a_spatial_diagonal_when_projection_fails() {
+    let split = evaluate(json!({
+        "a":{"op":"mesh","params":{
+            "vertices":[[0,0,0],[2,2,0],[0,2,1],[2,0,0]],"faces":[[0,1,2,3]]
+        }},
+        "out":{"op":"triangulate","inputs":["a"]}
+    }))
+    .unwrap();
+    assert_eq!(split.indices(), [0, 1, 2, 2, 3, 0]);
+    close(split.measure().surface_area, 6_f64.sqrt() + 5_f64.sqrt());
+}
+
+#[test]
 fn sweep_keeps_the_section_through_a_bend_and_closes_a_spatial_loop() {
     let profile = json!([[-1, -0.5, 0], [1, -0.5, 0], [1, 0.5, 0], [-1, 0.5, 0]]);
     let bent = make(
@@ -365,6 +385,41 @@ fn mirror_closes_a_half_solid_and_keeps_open_features() {
     .unwrap();
     assert_eq!(fold.face_count(), 3);
     assert_eq!(fold.faces().next().unwrap(), [0, 1, 2]);
+}
+
+#[test]
+fn mirror_closes_a_box_rotated_after_translation() {
+    let m = evaluate(json!({
+        "a":{"op":"box"},
+        "b":{"op":"translate","inputs":["a"],"params":{"offset":[100,0,0.5]}},
+        "c":{"op":"rotate","inputs":["b"],"params":{"axis":[0,1,0],"angle":90}},
+        "out":{"op":"mirror","inputs":["c"],"params":{"keep_original":true}}
+    }))
+    .unwrap();
+    assert_eq!(m.edge_topology().connected_shells(), [0; 10]);
+    close(solid(&m), 2.);
+}
+
+#[test]
+fn mirror_tolerance_controls_thin_features_and_includes_the_plane() {
+    let run = |tolerance: f64| {
+        evaluate(json!({
+            "a":{"op":"mesh","params":{
+                "vertices":[[0,0,0],[0,1,0],[5e-7,0,0]],"faces":[[0,1,2]]
+            }},
+            "out":{"op":"mirror","inputs":["a"],"params":{"keep_original":true,"tolerance":tolerance}}
+        }))
+    };
+    for tolerance in [1e-6, 5e-7] {
+        let m = run(tolerance).unwrap();
+        assert_eq!((m.vertex_count(), m.face_count()), (3, 1));
+    }
+    for tolerance in [1e-7, 0.] {
+        let m = run(tolerance).unwrap();
+        assert_eq!((m.vertex_count(), m.face_count()), (4, 2));
+        assert_eq!(m.edge_topology().connected_shells(), [0, 0]);
+    }
+    assert!(run(-1.).unwrap_err().contains("nonnegative"));
 }
 
 #[test]
@@ -441,6 +496,42 @@ fn group_and_crease_remapping_survives_every_modifier() {
 }
 
 #[test]
+fn weld_keeps_both_lobes_of_a_pinched_face_in_its_group() {
+    let m = evaluate_with_tagged(
+        json!({
+            "a":{"op":"tagged"},
+            "out":{"op":"weld","inputs":["a"],"params":{"distance":0.11}}
+        }),
+        |_, _| {
+            Mesh::new(
+                vec![
+                    [-2., -1., 0.],
+                    [0., -0.05, 0.],
+                    [2., -1., 0.],
+                    [2., 1., 0.],
+                    [0., 0.05, 0.],
+                    [-2., 1., 0.],
+                ],
+                vec![0, 1, 2, 3, 4, 5],
+                vec![0, 6],
+                [("patch".into(), vec![0])].into(),
+                vec![Crease {
+                    edge: [3, 4],
+                    sharpness: 0.5,
+                }],
+            )
+        },
+    )
+    .unwrap();
+    assert_eq!(m.vertex_count(), 5);
+    assert_eq!(m.face_groups()["patch"], [0, 1]);
+    assert_eq!(m.face_normals(), [[0., 0., 1.]; 2]);
+    assert!(m.faces().all(|face| face.len() == 3));
+    assert_eq!(m.measure().surface_area, 4.);
+    assert_eq!(m.creases()[0].edge, [1, 3]);
+}
+
+#[test]
 fn weld_drops_collinear_remnants_and_respects_the_strict_threshold() {
     let run = |d: f64| {
         evaluate(json!({
@@ -504,6 +595,11 @@ fn invalid_shapes_fail_with_the_offending_constraint() {
             "revolve",
             json!({"profile":[[-1,0,0],[1,0,0],[0,0,1]]}),
             "XZ half-plane",
+        ),
+        (
+            "revolve",
+            json!({"profile":[[1,0,0],[3,0,2],[1,0,2],[3,0,0]]}),
+            "self-intersection between edges 0 and 2",
         ),
         (
             "sweep",

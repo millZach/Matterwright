@@ -249,11 +249,12 @@ pub fn register(registry: &mut Registry<Mesh>) -> Result<(), String> {
     })?;
     registry.register(modifier(
         "mirror",
-        4,
+        5,
         "Reflect across an origin plane. Keeping the original welds the seam.",
         vec![
             vector("normal", "", [1., 0., 0.]),
             switch("keep_original", false),
+            number("tolerance", "scene", 1e-6),
         ],
         modify::mirror,
     ))?;
@@ -271,8 +272,8 @@ pub fn register(registry: &mut Registry<Mesh>) -> Result<(), String> {
     ))?;
     registry.register(modifier(
         "weld",
-        3,
-        "Merge vertices closer than the given distance and drop collapsed faces.",
+        4,
+        "Merge vertices closer than the given distance and keep surviving face loops.",
         vec![number("distance", "scene", 1e-6)],
         modify::weld,
     ))?;

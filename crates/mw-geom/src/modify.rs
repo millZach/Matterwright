@@ -1,5 +1,5 @@
 use crate::{
-    Crease, EdgeTopology, EdgeUse, Mesh, MeshBuilder, Point,
+    Crease, EdgeUse, Mesh, MeshBuilder, Point,
     builder::check_size,
     math::{area_vector, closer, dot, rotate, sin_cos, sub, unit},
     primitives::{count, positive},
@@ -114,49 +114,17 @@ pub(crate) fn triangulate(_: Params, inputs: &[Arc<Mesh>]) -> Result<Mesh, Strin
     out.finish()
 }
 
-fn mirror_seam(mesh: &Mesh, normal: Point, topology: &EdgeTopology, shells: &[usize]) -> Vec<bool> {
+fn mirror_seam(mesh: &Mesh, normal: Point, tolerance: f64) -> Vec<bool> {
     const EPS: f64 = 4. * f64::EPSILON;
-    // Use the shell span instead of individual edge lengths so finer meshes
-    // keep their seams. An edge parallel to the plane supplies no evidence.
-    let count = shells.iter().max().map_or(0, |id| id + 1);
-    let mut ranges = vec![([f64::INFINITY; 3], [f64::NEG_INFINITY; 3], f64::INFINITY); count];
-    for ([a, b], uses) in topology.edges() {
-        let (lo, hi, step) = &mut ranges[shells[uses[0].face as usize]];
-        let [p, q] = [a, b].map(|i| mesh.positions()[i as usize]);
-        let gap = (dot(normal, p) - dot(normal, q)).abs();
-        if gap == 0. {
-            continue;
-        }
-        let mut error = 0_f64;
-        for k in 0..3 {
-            if p[k] != q[k] {
-                let (x, y) = (EPS * p[k], EPS * q[k]);
-                lo[k] = lo[k].min(x).min(y);
-                hi[k] = hi[k].max(x).max(y);
-                error = error.max((x - y).abs());
-            }
-        }
-        if gap > error {
-            *step = step.min(gap);
-        }
-    }
-    // Oblique dot products can cancel, including at unused vertices.
-    let mut seam: Vec<_> = mesh
-        .positions()
+    let weights = normal.map(f64::abs);
+    mesh.positions()
         .iter()
-        .map(|&p| dot(normal, p).abs() <= dot(normal.map(f64::abs), p.map(|x| EPS * x.abs())))
-        .collect();
-    for (&id, face) in shells.iter().zip(mesh.faces()) {
-        let (lo, hi, step) = ranges[id];
-        // Keep the allowance smaller than any resolved step along the normal.
-        let span = sub(hi, lo).into_iter().fold(0., f64::max);
-        let tolerance = span.min(step * 0.25);
-        for &i in face {
-            let i = i as usize;
-            seam[i] |= dot(normal, mesh.positions()[i]).abs() <= tolerance;
-        }
-    }
-    seam
+        .map(|&p| {
+            // Oblique dot products can cancel even on an exact seam.
+            let roundoff = dot(weights, p.map(|x| EPS * x.abs()));
+            dot(normal, p).abs() <= tolerance.max(roundoff)
+        })
+        .collect()
 }
 
 fn mirror_corners(len: usize, on_plane: bool, cap: bool) -> usize {
@@ -173,6 +141,10 @@ fn mirror_counts_a_plane_sheet_once() {
 
 pub(crate) fn mirror(mut params: Params, inputs: &[Arc<Mesh>]) -> Result<Mesh, String> {
     let normal = unit(params.take_vec3("normal")?).ok_or("normal must have nonzero length")?;
+    let tolerance = params.take_float("tolerance")?;
+    if !tolerance.is_finite() || tolerance < 0. {
+        return Err("tolerance must be finite and nonnegative".into());
+    }
     let mesh = &inputs[0];
     let reflect = |p| {
         transform(p, |p| {
@@ -188,15 +160,16 @@ pub(crate) fn mirror(mut params: Params, inputs: &[Arc<Mesh>]) -> Result<Mesh, S
     if mesh.creases().is_empty() && mesh.positions().iter().all(|&p| dot(normal, p) == 0.) {
         return mesh.transform(|p| p);
     }
-    let topology = mesh.edge_topology();
-    let shells = topology.connected_shells();
-    let seam = mirror_seam(mesh, normal, &topology, &shells);
+    let seam = mirror_seam(mesh, normal, tolerance);
     let on_plane = |face: &[u32]| face.iter().all(|&i| seam[i as usize]);
     // Only remove the plane caps of closed solids. An authored planar face
     // of an open shell survives once, even when its neighbors leave the plane.
     let mut cap = vec![false; mesh.face_count()];
     if mesh.faces().any(on_plane) {
-        let mut solid = vec![false; mesh.face_count()];
+        let topology = mesh.edge_topology();
+        let shells = topology.connected_shells();
+        let count = shells.iter().max().map_or(0, |id| id + 1);
+        let mut solid = vec![false; count];
         for (&id, face) in shells.iter().zip(mesh.faces()) {
             solid[id] |= !on_plane(face);
         }
@@ -209,7 +182,6 @@ pub(crate) fn mirror(mut params: Params, inputs: &[Arc<Mesh>]) -> Result<Mesh, S
             cap[i] = solid[shells[i]] && on_plane(face);
         }
     }
-    drop((topology, shells));
     if check_size(2 * mesh.vertex_count(), 2 * mesh.indices().len()).is_err() {
         let extra = seam.iter().filter(|&&s| !s).count();
         let corners = mesh
@@ -294,6 +266,20 @@ fn keep_creases(out: &mut MeshBuilder, creases: impl Iterator<Item = Crease>) {
     }
 }
 
+fn keep_welded_loop(out: &mut MeshBuilder, corners: &[u32]) {
+    // A spatial polygon can have cancelling triangle normals without collapsing.
+    if corners.len() >= 3
+        && corners[1..].windows(2).any(|pair| {
+            area_vector(&[corners[0], pair[0], pair[1]], |i| {
+                out.positions[i as usize]
+            })
+            .0 != [0.; 3]
+        })
+    {
+        out.face(corners);
+    }
+}
+
 pub(crate) fn weld(mut params: Params, inputs: &[Arc<Mesh>]) -> Result<Mesh, String> {
     let distance = positive(&mut params, "distance")?;
     let mesh = &inputs[0];
@@ -344,23 +330,16 @@ pub(crate) fn weld(mut params: Params, inputs: &[Arc<Mesh>]) -> Result<Mesh, Str
     for face in mesh.faces() {
         starts.push(out.face_count());
         corners.clear();
-        corners.extend(face.iter().copied().map(remap));
-        corners.dedup();
-        if corners.first() == corners.last() {
-            corners.pop();
+        for v in face.iter().copied().map(remap) {
+            if let Some(i) = corners.iter().position(|&corner| corner == v) {
+                // A return to v closes a loop. Continue the remaining walk from v.
+                keep_welded_loop(&mut out, &corners[i..]);
+                corners.truncate(i + 1);
+            } else {
+                corners.push(v);
+            }
         }
-        if corners.len() >= 3
-            && !corners
-                .iter()
-                .enumerate()
-                .any(|(i, v)| corners[..i].contains(v))
-            // A spatial polygon can have cancelling triangle normals without collapsing.
-            && corners[1..].windows(2).any(|pair| {
-                area_vector(&[corners[0], pair[0], pair[1]], |i| out.positions[i as usize]).0 != [0.; 3]
-            })
-        {
-            out.face(&corners);
-        }
+        keep_welded_loop(&mut out, &corners);
     }
     starts.push(out.face_count());
     out.remap_groups(mesh, &starts);
