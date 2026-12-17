@@ -230,10 +230,10 @@ pub(crate) fn closest_pair(a: Tri, b: Tri) -> [Point; 2] {
     for q in b {
         consider(project(q, a), q);
     }
-    for (p, end) in edges(a) {
-        let u = sub(end, p);
-        for (q, end) in edges(b) {
-            let v = sub(end, q);
+    for (p, p_end) in edges(a) {
+        let u = sub(p_end, p);
+        for (q, q_end) in edges(b) {
+            let v = sub(q_end, q);
             let n = cross(u, v);
             let denom = squared(n);
             if denom == 0. {
@@ -243,14 +243,33 @@ pub(crate) fn closest_pair(a: Tri, b: Tri) -> [Point; 2] {
             let s = dot(cross(delta, v), n) / denom;
             let t = dot(cross(delta, u), n) / denom;
             if (0. ..=1.).contains(&s) && (0. ..=1.).contains(&t) {
-                // Independently interpolating the two points of a coplanar
-                // crossing can introduce a spurious gap of a few ulps.
-                if dot(delta, n) == 0. {
+                if !coplanar([p, p_end, q], q_end) {
+                    consider(add(p, mul(u, s)), add(q, mul(v, t)));
+                } else if cross_in_plane([p, p_end, q, q_end], n) {
+                    // Interpolating both edges can leave a gap of a few ulps.
                     return [add(p, mul(u, s)); 2];
                 }
-                consider(add(p, mul(u, s)), add(q, mul(v, t)));
             }
         }
     }
     pair
+}
+
+// Nearly parallel edges can give spurious in-range parameters. Check the
+// original endpoints on the projection with the largest determinant.
+fn cross_in_plane(points: [Point; 4], normal: Point) -> bool {
+    let k = (0..3)
+        .max_by(|&i, &j| normal[i].abs().total_cmp(&normal[j].abs()))
+        .unwrap();
+    let [a, b, c, d] = points.map(|p| robust::Coord {
+        x: p[(k + 1) % 3],
+        y: p[(k + 2) % 3],
+    });
+    let straddles = |a, b, c, d| {
+        let u = robust::orient2d(a, b, c);
+        let v = robust::orient2d(a, b, d);
+        // Include endpoint contact. Collinear edges use the vertex projections.
+        u != v && u.min(v) <= 0. && u.max(v) >= 0.
+    };
+    straddles(a, b, c, d) && straddles(c, d, a, b)
 }
