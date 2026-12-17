@@ -253,9 +253,9 @@ fn reference_comes_from_the_supplied_registry() {
 fn unusual_names_and_mixed_input_kinds_work_without_a_mesh_registry() {
     let mut registry = Registry::<()>::default();
     for (name, inputs, output) in [
-        ("floor #1", &[][..], "base"),
-        ("tile", &[][..], "panel"),
-        ("fit@home", &["base", "panel"][..], "wall"),
+        ("floor #1", &[][..], "base+"),
+        ("tile", &[][..], "panel+"),
+        ("fit@home", &["base+", "panel+"][..], "wall"),
     ] {
         registry
             .register(Operation {
@@ -281,11 +281,11 @@ fn unusual_names_and_mixed_input_kinds_work_without_a_mesh_registry() {
     assert_eq!(recipe.nodes["w"].inputs, ["_1", "t", "t"]);
     assert_eq!(recipe.nodes["w"].params["A=B"], i64::MIN);
     round_trip(&registry, &recipe);
-    assert!(
-        reference(&registry).contains(
-            r#""fit@home"@4 base panel+ "A=B":Integer=8 -> wall  first line second line"#
-        )
-    );
+    let page = reference(&registry);
+    assert!(page.contains(r#"-> "panel+"  first line second line"#));
+    assert!(page.contains(
+        r#""fit@home"@4 "base+" "panel+"+ "A=B":Integer=8 -> wall  first line second line"#
+    ));
     for (bad, column, expected) in [
         ("w=\"fit@home\" t t\nt=tile", 14, "base"),
         ("w=\"floor #1\" | \"fit@home\"", 26, "panel"),
@@ -331,6 +331,18 @@ fn every_single_character_deletion_duplication_and_neighbor_swap() {
                 }
             }
         }
+    }
+}
+
+#[test]
+fn line_break_errors_preserve_the_source_spelling() {
+    let registry = geometry();
+    for newline in ["\n", "\r", "\r\n"] {
+        let source = format!("a=box{newline}x=box@{newline}part x=x");
+        let err = parse(&source, &registry).unwrap_err();
+        assert_eq!((err.line, err.column), (2, 7));
+        assert_eq!(err.found, newline);
+        assert!(err.to_string().ends_with("found end of line"));
     }
 }
 

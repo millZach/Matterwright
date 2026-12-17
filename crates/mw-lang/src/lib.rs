@@ -29,7 +29,7 @@ impl fmt::Display for Error {
         )?;
         match self.found.as_str() {
             "" => f.write_str("end of input")?,
-            "\n" => f.write_str("end of line")?,
+            token if tokens::is_line_break(token) => f.write_str("end of line")?,
             token => write!(f, "{token:?}")?,
         }
         if let Some(name) = &self.suggestion {
@@ -46,6 +46,14 @@ fn spell(name: &str) -> String {
         Json::from(name).to_string()
     } else {
         name.to_owned()
+    }
+}
+
+fn spell_kind(kind: &str) -> String {
+    if kind.ends_with('+') {
+        serde_json::to_string(kind).unwrap()
+    } else {
+        spell(kind)
     }
 }
 
@@ -90,7 +98,7 @@ pub fn reference<T>(registry: &Registry<T>) -> String {
     for op in registry.operations() {
         write!(out, "{}@{}", spell(op.name), op.version).unwrap();
         for kind in op.inputs {
-            write!(out, " {}", spell(kind)).unwrap();
+            write!(out, " {}", spell_kind(kind)).unwrap();
         }
         if op.repeat_last {
             out.push('+');
@@ -101,13 +109,13 @@ pub fn reference<T>(registry: &Registry<T>) -> String {
                 write!(out, "({})", spell(p.unit)).unwrap();
             }
             if let Some(default) = &p.default {
-                write!(out, "={}", serde_json::json!(default)).unwrap();
+                write!(out, "={}", serde_json::to_string(default).unwrap()).unwrap();
             }
         }
         writeln!(
             out,
             " -> {}  {}",
-            spell(op.output),
+            spell_kind(op.output),
             op.description.replace(['\r', '\n'], " ")
         )
         .unwrap();

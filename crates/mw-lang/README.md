@@ -22,6 +22,8 @@ part body=raised
   explicit defaults and stored array references.
 - `reference(registry) -> String` gives the agent the grammar and a signature
   per registered operation. A trailing `+` repeats the last required input.
+  Kind names ending in a literal `+` use JSON quotes, as in `"mesh+"` for
+  one input or `"mesh+"+` for one or more.
 
 ## Script rules
 

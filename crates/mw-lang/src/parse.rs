@@ -1,6 +1,6 @@
 use crate::{
     Error,
-    tokens::{Token, Tokens},
+    tokens::{Token, Tokens, is_line_break},
 };
 use mw_core::{Call, Id, Operation, Recipe, Registry};
 use std::collections::{BTreeMap, BTreeSet};
@@ -57,7 +57,7 @@ pub fn parse<T>(source: &str, registry: &Registry<T>) -> Result<Recipe, Error> {
                 _ => return Err(tokens.next.error("'=' after the result name")),
             }
         }
-        if !tokens.next.raw.is_empty() && !tokens.eat("\n") {
+        if !tokens.next.raw.is_empty() && !is_line_break(tokens.next.raw) {
             return Err(tokens.next.error("end of line"));
         }
         tokens.skip_lines();
@@ -163,7 +163,7 @@ impl<'s> Tokens<'s> {
     ) -> Result<Vec<Input<'s>>, Error> {
         let mut inputs = Vec::new();
         let mut count = usize::from(piped);
-        while !matches!(self.next.raw, "" | "\n" | "|") {
+        while !matches!(self.next.raw, "" | "|") && !is_line_break(self.next.raw) {
             let token = self.take();
             let key = token.name("an input name or key=value")?;
             if self.eat("=") {

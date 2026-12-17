@@ -1,5 +1,9 @@
 use crate::Error;
 
+pub(super) fn is_line_break(raw: &str) -> bool {
+    matches!(raw, "\n" | "\r" | "\r\n")
+}
+
 pub(crate) fn delimiter(c: char) -> bool {
     c.is_whitespace() || c.is_control() || "#\"=|@[]{}:,".contains(c)
 }
@@ -85,7 +89,7 @@ impl<'s> Tokens<'s> {
 
     pub fn take(&mut self) -> Token<'s> {
         let token = self.next;
-        if token.raw == "\n" {
+        if is_line_break(token.raw) {
             self.next.line += 1;
             self.next.column = 1;
         } else {
@@ -98,8 +102,7 @@ impl<'s> Tokens<'s> {
             };
             if c == '\n' || c == '\r' {
                 let n = if self.rest.starts_with("\r\n") { 2 } else { 1 };
-                self.rest = &self.rest[n..];
-                self.next.raw = "\n";
+                (self.next.raw, self.rest) = self.rest.split_at(n);
                 break;
             }
             if c.is_whitespace() || c == '#' {
@@ -142,7 +145,9 @@ impl<'s> Tokens<'s> {
     }
 
     pub fn skip_lines(&mut self) {
-        while self.eat("\n") {}
+        while is_line_break(self.next.raw) {
+            self.take();
+        }
     }
 }
 
