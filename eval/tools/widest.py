@@ -68,7 +68,11 @@ def envelope(segments, choose):
 
 
 def limits(chain, levels):
-    """One-sided values on each interval, including at discontinuities."""
+    """One-sided values on each interval, including at discontinuities.
+
+    The levels must include every end of every piece in the chain, so a piece
+    spans whole intervals and at most one piece ends at each level.
+    """
     pieces = iter(chain)
     edge = next(pieces, None)
     for t, end in pairwise(levels):
@@ -104,19 +108,21 @@ def sections(parts, plane, axis, region):
             include(*a)
             include(*b)
     levels = sorted(events)
-    for (t, end), left, right in zip(pairwise(levels), limits(lower, levels), limits(upper, levels)):
-        if left is None:
+    for (t, end), low, high in zip(pairwise(levels), limits(lower, levels), limits(upper, levels)):
+        if low is None:
             continue
-        a, b = left
-        c, d = right
-        include(t, a)
-        include(t, c)
-        include(end, b)
-        include(end, d)
+        low_start, low_end = low
+        high_start, high_end = high
+        # Both ends are existing events, so this widens them without adding stations.
+        include(t, low_start)
+        include(t, high_start)
+        include(end, low_end)
+        include(end, high_end)
         # Width is affine. Only a constant interval can maximize it away
         # from events. At a global maximum closedness preserves both ends.
-        if c-a == d-b:
-            yield c-a, (t, Q(a+c, 2)), (end, Q(b+d, 2))
+        if high_start-low_start == high_end-low_end:
+            yield (high_start-low_start, (t, Q(low_start+high_start, 2)),
+                   (end, Q(low_end+high_end, 2)))
     for t, (lo, hi) in events.items():
         midpoint = (t, Q(lo+hi, 2))
         yield hi-lo, midpoint, midpoint
@@ -132,8 +138,16 @@ def widest(parts, plane, axis, region):
     return width, stations
 
 
+def lowest(stations):
+    """The lowest of the maximizing stations, so that a report is repeatable."""
+    return min(a[0] for a, b in stations)
+
+
 def closest(stations, center):
-    """Minimize the absolute midpoint offset only on maximizing stations."""
+    """Minimize the absolute midpoint offset only on maximizing stations.
+
+    Returns the offset and the lowest station that attains it.
+    """
     def candidates():
         for a, b in stations:
             u, v = a[1]-center, b[1]-center

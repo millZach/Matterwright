@@ -34,11 +34,13 @@ def sibling(checks, name, out):
     require(resolved.parent == folder and not resolved.is_dir(),
             f"{name} must be a sibling file")
     if out is not None:
-        # A missing input is protected too. Resolve dangling links and also
-        # check file identity for existing hard links.
+        # A missing input is protected too. Resolve dangling links and compare the
+        # folders by identity, since one folder has several spellings on Windows
+        # (an extended-length prefix, for example). Existing files can also be hard links.
         # Windows also drops trailing dots and spaces from an ordinary path.
-        target = Path(os.path.abspath(out)) if os.name == "nt" else Path(out)
-        if (target.resolve() == resolved or
+        target = (Path(os.path.abspath(out)) if os.name == "nt" else Path(out)).resolve()
+        if ((target.parent.exists() and target.parent.samefile(folder)
+                and os.path.normcase(target.name) == os.path.normcase(resolved.name)) or
                 (target.exists() and resolved.exists() and target.samefile(resolved))):
             raise ValueError(f"--out would replace the input {name}")
     return resolved
@@ -47,8 +49,12 @@ def sibling(checks, name, out):
 def triangles(raw, notes):
     points, faces = [], []
     grid = 1
-    for n, line in enumerate(raw.decode("utf-8").splitlines(), 1):
-        fields = line.partition("#")[0].split()
+    # Only LF ends a line and only spaces and tabs separate fields. splitlines and
+    # split also stop at a lone CR and at Unicode separators, which could turn the
+    # rest of a comment into geometry.
+    for n, line in enumerate(raw.decode("utf-8").split("\n"), 1):
+        require("\r" not in line, f"line {n}: carriage return without a line feed")
+        fields = re.findall(r"[^ \t]+", line.partition("#")[0])
         if not fields or fields[0] == "o":
             continue
         tag, *values = fields

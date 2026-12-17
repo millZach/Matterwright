@@ -128,6 +128,20 @@ class Supplied(GradeCase):
         row = self.assert_rows(sail(), [comparison(sha256=pin(raw))])[0]
         self.assertEqual(len(set(row["input"]["notes"])), 2)
 
+    def test_only_line_feeds_end_lines(self):
+        # Text after a Unicode separator or a form feed stays in its comment.
+        for mark in ("\u2028", "\x85", "\f"):
+            raw = f"# caf\u00e9{mark}v 9 9 9\n".encode() + SHEET.replace(b" ", b" \t")
+            for data in (raw, raw.replace(b"\n", b"\r\n")):
+                with self.subTest(data=data):
+                    self.obj.write_bytes(data)
+                    self.assert_rows(sail(), [comparison(sha256=pin(raw))], ["pass"])
+        for raw in (b"# note\r"+SHEET, SHEET.replace(b"\n", b"\r"), b"v\x0b0 0 0\n"+SHEET):
+            with self.subTest(raw=raw):
+                self.obj.write_bytes(raw)
+                row = self.assert_rows(sail(), [comparison(sha256=pin(raw))], ["no_evidence"])[0]
+                self.assertIn("sheet.obj: line 1", row["reason"])
+
     def test_rejected_checks(self):
         invalid = [comparison(obj=name) for name in (
             "", None, ".obj", "../x.obj", "a/b.obj", "./x.obj", "..\\x.obj", "/x.obj",
@@ -170,6 +184,12 @@ class Supplied(GradeCase):
         self.refused(self.obj, "would replace the input")
         if os.name == "nt":
             self.refused(str(self.obj) + ".", "would replace the input")
+            # One folder has several spellings, on either side of the comparison.
+            long = "\\\\?\\" + str(self.obj.resolve())
+            self.refused(long, "would replace the input")
+            self.refused(str(self.obj).upper(), "would replace the input")
+            self.path = type(self.path)(long).with_name(self.path.name)
+            self.refused(self.obj, "would replace the input")
         self.assertFalse(self.obj.exists())
         self.obj.mkdir()
         self.refused(alias, "sibling")

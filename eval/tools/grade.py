@@ -22,7 +22,7 @@ from glb import Delivery, parse
 from obj import read_inputs, validate_input
 from sections import occupied, radial
 from topology import Part
-from widest import closest, widest
+from widest import closest, lowest, widest
 
 VERSION = "1.0"
 COMMON = ("name", "kind", "parts", "units", "required")
@@ -373,7 +373,7 @@ def section_extent(c, parts, scale, profiles):
     if c["stat"] == "center_error":
         value, station = closest(stations, section["center"]/scale)
     else:
-        value, station = width, min(a[0] for a, b in stations)
+        value, station = width, lowest(stations)
     return value*scale, str(station*scale)
 
 
