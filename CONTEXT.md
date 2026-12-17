@@ -53,6 +53,7 @@ Use the same terms for measured objects and imaginary ones.
 | Review sheet | A compact set of views that helps an agent or a person judge a particular revision. |
 | Review camera | Saved pose, projection and aspect used to hold framing across revisions. |
 | Review viewer | A page where a person turns a revision, compares it with an earlier one and leaves pins for the agent. It cannot change the model. |
+| Review answer | A person's judgment of an earlier pin on a newer revision, either “fixed” or “still wrong”. The distance to the newer surface is separate evidence. |
 | Pin | A person's note fixed to a surface point of a named part in one revision, with the view it was made from. For example, “seat the grip on the plug” on the grip's side face. |
 | Viewport | Rectangular sample area of a panel, excluding labels, scale and axes. |
 | Visible share | Fraction of viewport pixels that hit a named part. |

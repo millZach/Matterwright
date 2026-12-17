@@ -14,6 +14,7 @@ path = "src/main.rs"
 
 [dependencies]
 mw-engine = { path = "../mw-engine" }
+mw-view = { path = "../mw-view" }
 mw-core.workspace = true
 mw-geom.workspace = true
 serde_json.workspace = true

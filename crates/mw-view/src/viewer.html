@@ -1,0 +1,661 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<title>Matterwright · Model review</title>
+<link rel="icon" href="data:,">
+<style>
+* {box-sizing:border-box}
+:root {
+  font:15px/1.45 system-ui,sans-serif;
+  color:#162339;
+  --blue:#2356dc;
+  --muted:#59687e;
+  --line:#dae1eb;
+  --tint:#eaf0ff;
+  --field:#f1f4f8;
+}
+html,body {touch-action:pan-x pan-y}
+body {margin:0;height:100dvh;display:grid;grid-template-rows:auto 1fr;overflow:hidden}
+[hidden] {display:none!important}
+header,.row,.brand,button,nav {display:flex;align-items:center;gap:10px}
+header {padding:12px 22px;border-bottom:1px solid var(--line);gap:18px}
+.brand {font-size:18px;letter-spacing:-.6px;font-weight:650}
+svg {width:21px;height:21px;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linejoin:round;stroke-linecap:round}
+.brand svg {color:var(--blue);width:27px;height:27px}
+#revision {font:14px ui-monospace,monospace;color:var(--muted);border-left:1px solid var(--line);padding:5px 0 5px 18px}
+button {font:600 14px system-ui;color:inherit;cursor:pointer;background:white;min-height:44px;min-width:44px;border:1px solid var(--line);border-radius:10px;padding:0 14px;justify-content:center}
+button:hover {background:var(--field)}
+button:focus-visible,textarea:focus {outline:2px solid var(--blue);outline-offset:1px}
+button:disabled {opacity:.45;cursor:default}
+button[aria-pressed=true],.number {color:var(--blue);background:var(--tint)}
+button[aria-pressed=true] {border-color:#a8bef6}
+#toggle {margin-left:auto}
+#toggle b,.number {display:grid;place-items:center;border-radius:99px;background:var(--tint);color:var(--blue);padding:0 6px;min-width:24px;height:24px;font-size:13px}
+main {display:flex;min-height:0}
+#stage {position:relative;overflow:hidden;flex:1;background:radial-gradient(ellipse at 48% 44%,#fcfdff,#e9eef5)}
+canvas,#markers {position:absolute;width:100%;height:100%;inset:0;touch-action:none;cursor:grab}
+canvas:active {cursor:grabbing}
+#markers,#info,#guide,#message {pointer-events:none}
+.marker {position:absolute;display:grid;place-items:center;min-width:29px;height:29px;padding:0 5px;transform:translate(-50%,-50%);color:white;background:var(--blue);border:2px solid white;box-shadow:0 1px 6px #0c234650;border-radius:40px;font-size:14px;font-weight:bold}
+.marker.draft {box-shadow:0 0 0 6px #2356dc33}
+#guide,#info {position:absolute;left:22px;bottom:20px;color:var(--muted);font-size:14px}
+#info,#reset,nav,form {background:white;border-radius:12px;box-shadow:0 2px 9px #1a294013}
+#info {padding:9px 14px;color:inherit;max-width:calc(100% - 44px);overflow-wrap:anywhere}
+#reset {position:absolute;right:18px;top:18px}
+#message {position:absolute;top:20px;left:22px;padding:9px 0;max-width:calc(100% - 175px);color:var(--muted);font-weight:550}
+#message.error,#failure {background:white;color:#9a2c24;border-radius:10px;padding:12px;z-index:3;pointer-events:auto}
+#failure {padding:0;font-size:14px}
+nav {position:absolute;top:16px;left:50%;transform:translateX(-50%);padding:4px;gap:2px}
+nav button {border-color:transparent}
+aside {background:white;border-left:1px solid var(--line);width:clamp(340px,30vw,440px);display:flex;flex-direction:column;min-height:0}
+.row {justify-content:space-between}
+aside>.row {padding:16px 18px 14px 22px;border-bottom:1px solid var(--line)}
+h1 {font-size:19px;margin:0;letter-spacing:-.5px}
+small,#status {color:var(--muted);font-size:13px}
+#status {margin-top:2px}
+#status.saved {color:#147450}
+#close,.remove,.recall,#cancel {border:0;background:transparent;padding:0}
+#close:hover,.remove:hover,#cancel:hover {color:var(--blue)}
+#records {overflow:auto;overscroll-behavior:contain;overflow-wrap:anywhere}
+#empty {margin:24px;color:var(--muted);max-width:32ch}
+article {padding:15px 22px 20px;border-bottom:1px solid var(--line)}
+.recall {font-size:16px;text-align:left;word-break:break-word}
+.remove {font-weight:500;color:var(--muted);margin-left:auto;font-size:13px}
+article p {margin:5px 0 13px;white-space:pre-wrap}
+img {width:100%;max-height:164px;display:block;object-fit:contain;background:var(--field);border-radius:10px;cursor:pointer}
+.spot {margin-top:7px;display:block;font-variant-numeric:tabular-nums}
+.answers {margin-top:14px;display:flex;gap:8px;clear:both}
+form {position:absolute;padding:15px;display:grid;gap:10px;width:min(320px,100% - 20px);max-height:calc(100% - 16px);overflow:auto;box-shadow:0 6px 30px #14284c24}
+label {font-weight:600;overflow-wrap:anywhere}
+form small {display:block;font-weight:400}
+textarea {background:var(--field);border:1px solid var(--line);border-radius:8px;resize:none;font:16px/1.4 system-ui;padding:9px;width:100%}
+#submit {background:var(--blue);color:white;border:0}
+#touch {display:none}
+@media(max-width:850px) {
+  header {padding:8px 14px;gap:12px}
+  .brand {font-size:16px;gap:7px}
+  #revision {font-size:13px;padding-left:12px}
+  #toggle {padding:0 8px;gap:5px}
+  #toggle span,#reset span,#mouse {display:none}
+  #touch {display:inline}
+  #reset {padding:0;top:10px;right:12px}
+  #guide {font-size:12px;left:0;right:0;text-align:center;bottom:12px}
+  #info {left:12px;bottom:12px;font-size:13px}
+  #message {font-size:13px;left:14px;top:12px;max-width:calc(100% - 84px)}
+  nav {top:8px;padding:2px}
+  main {flex-direction:column}
+  aside {width:100%;height:min(42dvh,360px);border:0;border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom)}
+  aside>.row {padding:9px 12px 9px 18px}
+  h1 {font-size:17px}
+  article {padding:5px 18px 12px;display:flow-root}
+  img {float:left;width:42%;margin-right:12px;max-height:105px}
+  .answers {padding-top:12px}
+  article p {margin:2px 0 10px}
+  .spot {padding-top:6px}
+  form {width:calc(100% - 18px);padding:12px}
+  #stage:has(form:not([hidden])) #guide {display:none}
+}
+@media(max-width:370px) {.brand span {display:none}}
+@media(max-height:520px) {
+  #guide {display:none}
+  body:has(form:not([hidden])) header {display:none}
+  main:has(form:not([hidden])) aside {display:none}
+}
+</style>
+<header>
+  <div class="brand"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 6.5 12 1l10 5.5v11L12 23 2 17.5zM2 6.5 12 12l10-5.5M12 12v11M7 4l10 5.25v5"/></svg><span>Matterwright</span></div>
+  <span id="revision" aria-live="polite"></span>
+  <button id="toggle" aria-controls="panel" aria-label="Notes"><svg viewBox="0 0 24 24"><path d="M3 3h18v14H9l-6 5zM8 8h8m-8 4h5"/></svg><span>Notes</span><b id="count">0</b></button>
+</header>
+<main>
+  <section id="stage" aria-label="3D model">
+    <canvas id="view"></canvas>
+    <div id="markers"></div>
+    <div id="guide"><span id="mouse">Drag to turn · Scroll to zoom · Right-drag to move</span><span id="touch">Drag to turn · Pinch to zoom · Two fingers to move</span></div>
+    <div id="info" hidden></div>
+    <div id="message" role="status">Opening revision…</div>
+    <nav id="compare" aria-label="Compare revisions" hidden>
+      <button id="before">Before</button><button id="after">After</button>
+    </nav>
+    <button id="reset" aria-label="Reset view"><svg viewBox="0 0 24 24"><path d="M4 4v6h6M4 10a8.3 8.3 0 1 1 1 6"/></svg><span>Reset view</span></button>
+    <form id="editor" hidden>
+      <label for="note">What needs to change?<small id="part"></small></label>
+      <textarea id="note" rows="3" required></textarea>
+      <div id="failure" role="alert" hidden></div>
+      <div class="row"><button id="cancel" type="button">Cancel</button><button id="submit" disabled>Add note</button></div>
+    </form>
+  </section>
+  <aside id="panel">
+    <div class="row"><div><h1>Review notes</h1><div id="status" role="status">Notes and pictures appear here.</div></div>
+      <button id="close" aria-label="Close notes"><svg viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></svg></button>
+    </div>
+    <div id="records"></div>
+  </aside>
+</main>
+<script>
+"use strict";
+const plus = (a,b) => a.map((v,i) => v+b[i]);
+const minus = (a,b) => a.map((v,i) => v-b[i]);
+const times = (a,k) => a.map(v => v*k);
+const dot = (a,b) => a[0]*b[0]+a[1]*b[1]+a[2]*b[2];
+const cross = ([x,y,z],[u,v,w]) => [y*w-z*v,z*u-x*w,x*v-y*u];
+const norm = a => Math.hypot(...a);
+const unit = a => times(a,1/norm(a));
+const fromGlb = ([x,y,z]) => [x,-z,y];
+const toGlb = ([x,y,z]) => [x,z,-y];
+const clamp = (n,a,b) => Math.max(a,Math.min(n,b));
+
+// Only the interleaved, flat-normal GLB layout written by mw-io.
+// Share positions across face groups. Every index range uses the same buffer view.
+function readModel(bytes, revision) {
+  const header = new DataView(bytes), size = header.getUint32(12,true);
+  if (header.getUint32(0,true)!==0x46546c67 || header.getUint32(4,true)!==2 ||
+      header.getUint32(8,true)!==bytes.byteLength) throw Error("Invalid GLB header.");
+  const doc = JSON.parse(new TextDecoder().decode(new Uint8Array(bytes,20,size)));
+  const bin = 28+size, scale = doc.asset.extras.meters_per_unit;
+  if (doc.asset.extras.revision!==revision || !(scale>0)) throw Error("Wrong revision or scale.");
+  return doc.nodes.map(node => {
+    const first = doc.meshes[node.mesh].primitives[0];
+    const view = id => doc.bufferViews[doc.accessors[id].bufferView];
+    const pos = view(first.attributes.POSITION), idx = view(first.indices);
+    if (pos.byteStride!==24 || doc.accessors[first.indices].componentType!==5125)
+      throw Error("Unexpected GLB vertex or index format.");
+    return {
+      name:node.name, scale, origin:times(fromGlb(node.translation),1/scale),
+      vertices:new Float32Array(bytes,bin+pos.byteOffset,pos.byteLength/4),
+      indices:new Uint32Array(bytes,bin+idx.byteOffset,idx.byteLength/4)
+    };
+  });
+}
+
+// Keep ray arithmetic in local meters. No back-face rejection.
+function intersect(v,i,j,k,o,d) {
+  const x=v[i], y=v[i+1], z=v[i+2];
+  const ax=v[j]-x, ay=v[j+1]-y, az=v[j+2]-z;
+  const bx=v[k]-x, by=v[k+1]-y, bz=v[k+2]-z;
+  const px=d[1]*bz-d[2]*by, py=d[2]*bx-d[0]*bz, pz=d[0]*by-d[1]*bx;
+  const det=ax*px+ay*py+az*pz;
+  if (!det) return Infinity;
+  const tx=o[0]-x, ty=o[1]-y, tz=o[2]-z;
+  const u=(tx*px+ty*py+tz*pz)/det;
+  if (u<0 || u>1) return Infinity;
+  const qx=ty*az-tz*ay, qy=tz*ax-tx*az, qz=tx*ay-ty*ax;
+  const w=(d[0]*qx+d[1]*qy+d[2]*qz)/det;
+  if (w<0 || u+w>1) return Infinity;
+  const t=(bx*qx+by*qy+bz*qz)/det;
+  return t>0 ? t : Infinity;
+}
+
+function cast(parts,eye,direction) {
+  const d=toGlb(direction);
+  let hit=null, best=Infinity;
+  for (const {name,scale,origin,vertices:v,indices:ix} of parts) {
+    const o=toGlb(times(minus(eye,origin),scale));
+    let index=-1, nearest=best*scale;
+    for (let n=0;n<ix.length;n+=3) {
+      const i=ix[n]*6;
+      const t=intersect(v,i,ix[n+1]*6,ix[n+2]*6,o,d);
+      if (t<nearest) {nearest=t; index=i}
+    }
+    if (index>=0) {
+      best=nearest/scale;
+      hit={part:name, point:plus(eye,times(direction,best)),
+           normal:unit(fromGlb(v.subarray(index+3,index+6)))};
+    }
+  }
+  return hit;
+}
+
+function selftest() {
+  const doc={asset:{extras:{revision:"a",meters_per_unit:0.001}},
+    nodes:[{name:"wing",mesh:0,translation:[1,2,-3]}],
+    meshes:[{primitives:[{indices:0,attributes:{POSITION:1}}]}],
+    accessors:[{bufferView:0,componentType:5125},{bufferView:1}],
+    bufferViews:[{byteOffset:0,byteLength:12},{byteOffset:12,byteLength:72,byteStride:24}]};
+  const text=new TextEncoder().encode(JSON.stringify(doc));
+  const size=Math.ceil(text.length/4)*4, bin=28+size, data=new ArrayBuffer(bin+84);
+  new Uint32Array(data,0,5).set([0x46546c67,2,data.byteLength,size,0x4e4f534a]);
+  new Uint8Array(data,20,size).fill(32).set(text);
+  new Uint32Array(data,bin-8,5).set([84,0x004e4942,0,1,2]);
+  new Float32Array(data,bin+12).set([0,0,0,0,1,0, 1,0,0,0,1,0, 0,0,-1,0,1,0]);
+  const model=readModel(data,"a");
+  for (const side of [-1,1]) {
+    const hit=cast(model,[1200,3300,2000+100*side],[0,0,-side]);
+    if (!hit || norm(minus(hit.point,[1200,3300,2000]))>1e-8 || hit.normal[2]!==1)
+      throw Error("Surface pick or frame conversion failed.");
+  }
+  if (cast(model,[1900,3800,2100],[0,0,-1])) throw Error("Ray outside triangle hit.");
+  return "Self-check passed";
+}
+
+if (typeof window!=="undefined") {
+const $ = id => document.getElementById(id);
+const canvas=$("view"), panel=$("panel"), form=$("editor");
+const phone=matchMedia("(max-width:850px)");
+const fov=35, tangent=Math.tan(Math.PI*fov/360);
+let scene, records, current, renderer, center, radius, draft;
+let yaw, pitch, distance, panX, panY, autoFit, frame, pending=false;
+
+function webgl() {
+  const gl=canvas.getContext("webgl2",{antialias:true});
+  if (!gl) throw Error("WebGL 2 is unavailable. Open this link in a browser with WebGL 2 enabled.");
+  const program=gl.createProgram();
+  function shader(type,source) {
+    const s=gl.createShader(type);
+    gl.shaderSource(s,"#version 300 es\n"+source);
+    gl.compileShader(s);
+    if (!gl.getShaderParameter(s,gl.COMPILE_STATUS)) throw Error(gl.getShaderInfoLog(s));
+    gl.attachShader(program,s);
+    gl.deleteShader(s);
+  }
+  shader(gl.VERTEX_SHADER,`
+    layout(location=0) in vec3 position;
+    layout(location=1) in vec3 normal;
+    uniform vec3 right,up,back,offset;
+    uniform float scale;
+    uniform vec4 projection;
+    out vec3 n;
+    vec3 camera(vec3 v) {return vec3(dot(v,right),dot(v,up),dot(v,back));}
+    void main() {
+      vec3 p=camera(offset+vec3(position.x,-position.z,position.y)*scale);
+      gl_Position=vec4(p.xy*projection.xy,-p.z*projection.z+projection.w,-p.z);
+      n=camera(vec3(normal.x,-normal.z,normal.y));
+    }`);
+  shader(gl.FRAGMENT_SHADER,`
+    precision highp float;
+    in vec3 n;
+    uniform vec3 base;
+    out vec4 color;
+    void main() {
+      vec3 normal=normalize(gl_FrontFacing?n:-n);
+      float key=max(0.,dot(normal,normalize(vec3(-0.5,0.85,0.45))));
+      float fill=max(0.,dot(normal,normalize(vec3(0.7,0.4,-0.5))));
+      float rim=pow(1.-clamp(normal.z,0.,1.),3.);
+      color=vec4(base*(0.57+0.51*key+0.2*fill)+0.065*rim,1.);
+    }`);
+  gl.linkProgram(program);
+  if (!gl.getProgramParameter(program,gl.LINK_STATUS)) throw Error(gl.getProgramInfoLog(program));
+  gl.useProgram(program);
+  gl.enable(gl.DEPTH_TEST);
+  const loc=key=>gl.getUniformLocation(program,key);
+  function upload(part) {
+    part.vao=gl.createVertexArray();
+    gl.bindVertexArray(part.vao);
+    for (const [kind,array] of [[gl.ARRAY_BUFFER,part.vertices],[gl.ELEMENT_ARRAY_BUFFER,part.indices]]) {
+      gl.bindBuffer(kind,gl.createBuffer());
+      gl.bufferData(kind,array,gl.STATIC_DRAW);
+    }
+    for (let i=0;i<2;i++) {
+      gl.enableVertexAttribArray(i);
+      gl.vertexAttribPointer(i,3,gl.FLOAT,false,24,12*i);
+    }
+  }
+  const palette=[[.68,.76,.86],[.58,.71,.81],[.8,.81,.85],[.63,.77,.76]];
+  return (model,camera) => {
+    gl.viewport(0,0,canvas.width,canvas.height);
+    gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
+    const near=distance/radius-1.01, far=distance/radius+1.01;
+    gl.uniform4f(loc("projection"),canvas.height/canvas.width/tangent,1/tangent,
+      (far+near)/(far-near),-2*far*near/(far-near));
+    for (const axis of ["right","up","back"]) gl.uniform3fv(loc(axis),camera[axis]);
+    model.forEach((p,i) => {
+      if (!p.vao) upload(p);
+      gl.bindVertexArray(p.vao);
+      gl.uniform3fv(loc("base"),palette[i%palette.length]);
+      gl.uniform3fv(loc("offset"),times(minus(p.origin,camera.eye),1/radius));
+      gl.uniform1f(loc("scale"),1/(p.scale*radius));
+      gl.drawElements(gl.TRIANGLES,p.indices.length,gl.UNSIGNED_INT,0);
+    });
+  };
+}
+
+function camera() {
+  const right=[Math.cos(yaw),Math.sin(yaw),0];
+  const back=[Math.sin(yaw)*Math.cos(pitch),-Math.cos(yaw)*Math.cos(pitch),Math.sin(pitch)];
+  const up=cross(back,right);
+  const target=plus(center,plus(times(right,panX),times(up,panY)));
+  return {right,back,up,target,eye:plus(target,times(back,distance))};
+}
+
+// Pan only parallel to the image plane. Keep the eye outside the sphere
+// enclosing both revisions at every orbit angle, even after a pan.
+function reset() {
+  yaw=.58; pitch=.48; panX=panY=0; distance=radius*4;
+  const c=camera(), aspect=canvas.clientWidth/canvas.clientHeight;
+  let fit=radius*1.12;
+  for (const model of [scene.before,scene.after]) {
+    if (!model) continue;
+    for (const {bounds} of model.parts) {
+      for (let i=0;i<8;i++) {
+        const p=minus(bounds.min.map((v,j)=>i&(1<<j)?bounds.max[j]:v),center);
+        const extent=Math.max(Math.abs(dot(p,c.right))/aspect,Math.abs(dot(p,c.up)));
+        fit=Math.max(fit,dot(p,c.back)+extent/(.76*tangent));
+      }
+    }
+  }
+  distance=fit; autoFit=true;
+  draw();
+}
+
+function project(point) {
+  const p=minus(point,frame.eye), depth=-dot(p,frame.back);
+  if (depth<=0) return null;
+  const scale=canvas.clientHeight/(2*tangent*depth);
+  return [canvas.clientWidth/2+dot(p,frame.right)*scale,canvas.clientHeight/2-dot(p,frame.up)*scale];
+}
+
+function draw() {
+  if (!current || !canvas.clientWidth || !canvas.clientHeight) return;
+  const ratio=Math.min(2,devicePixelRatio);
+  const w=Math.round(canvas.clientWidth*ratio), h=Math.round(canvas.clientHeight*ratio);
+  if (w!==canvas.width || h!==canvas.height) {canvas.width=w;canvas.height=h}
+  frame=camera();
+  renderer(current.model,frame);
+  $("markers").replaceChildren();
+  for (const pin of [...records.pins,draft]) {
+    if (!pin || (current===scene.before && pin.revision!==current.revision)) continue;
+    const pos=project(pin.point);
+    if (!pos) continue;
+    const mark=document.createElement("span");
+    mark.className=pin===draft?"marker draft":"marker";
+    mark.textContent=pin.number??"+";
+    mark.style.left=pos[0]+"px"; mark.style.top=pos[1]+"px";
+    $("markers").append(mark);
+    if (pin===draft) {
+      const [x,y]=pos, width=form.offsetWidth;
+      form.style.left=clamp(x+width+32<w/ratio?x+23:x-width-23,9,w/ratio-width-9)+"px";
+      const top=phone.matches?(y<h/ratio/2?h/ratio-form.offsetHeight-10:10):y-24;
+      form.style.top=clamp(top,8,h/ratio-form.offsetHeight-8)+"px";
+    }
+  }
+}
+
+function redraw() {
+  if (pending) return;
+  pending=true;
+  requestAnimationFrame(()=>{pending=false; draw()});
+}
+
+function pick(x,y) {
+  const box=canvas.getBoundingClientRect(), k=2*tangent/box.height;
+  const a=(x-box.left-box.width/2)*k, b=(box.top+box.height/2-y)*k;
+  const direction=unit(minus(plus(times(frame.right,a),times(frame.up,b)),frame.back));
+  return cast(current.model,frame.eye,direction);
+}
+
+function snapshot(point) {
+  // Read immediately after drawing so the browser can discard the back buffer.
+  draw();
+  const image=document.createElement("canvas"), k=560/Math.max(canvas.width,canvas.height);
+  image.width=Math.max(1,Math.round(k*canvas.width)); image.height=Math.max(1,Math.round(k*canvas.height));
+  const ctx=image.getContext("2d");
+  ctx.fillStyle="#f1f4f8";ctx.fillRect(0,0,image.width,image.height);
+  ctx.drawImage(canvas,0,0,image.width,image.height);
+  const [x,y]=project(point);
+  ctx.beginPath(); ctx.arc(x*image.width/canvas.clientWidth,y*image.height/canvas.clientHeight,7,0,2*Math.PI);
+  ctx.fillStyle="#2356dc";ctx.fill();ctx.lineWidth=2;ctx.strokeStyle="white";ctx.stroke();
+  return new Promise(resolve=>image.toBlob(resolve));
+}
+
+const format=n=>String(+n.toPrecision(5));
+function label(hit) {
+  const part=current.parts.find(p=>p.name===hit.part);
+  return part.name+" · "+part.size.map(format).join(" × ")+" "+current.units;
+}
+function inspect(hit) {
+  $("info").hidden=!hit;
+  $("info").textContent=hit?label(hit):"";
+  $("guide").hidden=!!hit;
+}
+
+function zoom(factor) {
+  autoFit=false;
+  distance=clamp(distance*factor,radius*1.06,radius*100);
+  redraw();
+}
+function move(dx,dy) {
+  const k=2*tangent*distance/canvas.clientHeight;
+  panX-=dx*k;panY+=dy*k;
+}
+
+function gestures() {
+  const pointers=new Map();
+  let tap=false, start, pan, hover;
+  const span=()=>norm(minus(...[...pointers.values()].slice(0,2)));
+  canvas.oncontextmenu=e=>e.preventDefault();
+  canvas.onwheel=e=>{
+    e.preventDefault();
+    if (!draft) {inspect(null);zoom(Math.exp(e.deltaY*(e.deltaMode ? .04 : .0015)))}
+  };
+  canvas.onpointerdown=e=>{
+    if (draft) return;
+    canvas.setPointerCapture(e.pointerId);
+    start=[e.clientX,e.clientY];
+    pointers.set(e.pointerId,start);
+    pan=e.button===2;
+    tap=!pan && pointers.size===1;
+    inspect(null);
+  };
+  canvas.onpointermove=e=>{
+    if (draft) return;
+    const point=[e.clientX,e.clientY], prev=pointers.get(e.pointerId);
+    if (!prev) {
+      if (e.pointerType==="mouse" && !pointers.size) {
+        cancelAnimationFrame(hover);
+        hover=requestAnimationFrame(()=>{if(!draft && !pointers.size) inspect(pick(...point))});
+      }
+      return;
+    }
+    if (tap && norm(minus(point,start))<5) return;
+    tap=false;autoFit=false;
+    const [dx,dy]=minus(point,prev);
+    const old=pointers.size===2?span():0;
+    pointers.set(e.pointerId,point);
+    if (pointers.size===2) {
+      move(dx/2,dy/2);
+      if (old>0) zoom(old/Math.max(1,span()));
+    } else if (pan) move(dx,dy);
+    else {yaw-=dx*.009;pitch=clamp(pitch+dy*.009,-1.55,1.55)}
+    redraw();
+  };
+  canvas.onpointercancel=e=>{pointers.delete(e.pointerId);tap=false};
+  canvas.onpointerleave=()=>{cancelAnimationFrame(hover);inspect(null)};
+  canvas.onpointerup=e=>{
+    if (!pointers.delete(e.pointerId) || !tap || draft) return;
+    tap=false;
+    const hit=pick(e.clientX,e.clientY);
+    inspect(hit);
+    if (hit && current===scene.after) edit(hit);
+  };
+}
+
+function showPanel(open) {
+  panel.hidden=!open;
+  $("toggle").setAttribute("aria-expanded",open);
+}
+
+function recall(pin) {
+  const {eye,target}=pin.camera, back=unit(minus(eye,target));
+  yaw=Math.atan2(back[0],-back[1]);pitch=Math.asin(back[2]);
+  distance=Math.max(radius*1.06,norm(minus(eye,target)));
+  const axes=camera(), offset=minus(target,center);
+  panX=dot(offset,axes.right);panY=dot(offset,axes.up);
+  distance=Math.max(radius*1.06,distance+dot(offset,back));
+  autoFit=false;
+  draw();
+}
+
+function button(parent,text,action,style) {
+  const b=document.createElement("button");
+  b.className=style||"";b.textContent=text;
+  b.onclick=action;parent.append(b);
+  return b;
+}
+
+function notes(status) {
+  $("count").textContent=records.pins.length;
+  $("status").textContent=status || (records.pins.length?"Choose a note to return to its view.":"Notes and pictures appear here.");
+  $("status").className=status?"saved":"";
+  const list=$("records");
+  list.replaceChildren();
+  if (!records.pins.length) {
+    const empty=document.createElement("p");
+    empty.id="empty";
+    empty.textContent="Tap a part to drop a pin. Write what needs to change and the agent will get the spot, your note and a picture.";
+    list.append(empty);
+  }
+  for (const p of records.pins) {
+    const article=document.createElement("article");
+    const head=document.createElement("div");head.className="row";
+    const choose=()=>{if(!draft){if (p.revision===scene.after.revision) select(scene.after);recall(p)}};
+    const b=button(head,p.part,choose,"recall");
+    const badge=document.createElement("span");
+    badge.className="number";badge.textContent=p.number;
+    b.prepend(badge);
+    button(head,"Remove",()=>save("remove",{pin:p.number},"Note removed"),"remove");
+    const message=document.createElement("p"); message.textContent=p.note;
+    const img=document.createElement("img");img.alt="View of "+p.part+" at pin "+p.number;
+    img.src="picture?pin="+p.number;img.onclick=choose;
+    const point=document.createElement("small");point.className="spot";
+    point.textContent="XYZ  "+p.point.map(format).join(", ")+" "+scene.after.units;
+    article.append(head,message,img,point);
+    if (p.revision===scene.before?.revision) {
+      const bar=document.createElement("div");bar.className="answers";
+      const answer=records.answers.find(a=>a.pin===p.number)?.answer;
+      for (const text of ["Fixed","Still wrong"]) {
+        const answerText=text.toLowerCase();
+        const control=button(bar,text,()=>save("answer",{pin:p.number,answer:answerText},"Answer saved"));
+        control.setAttribute("aria-pressed",answer===answerText);
+      }
+      article.append(bar);
+    }
+    list.append(article);
+  }
+}
+
+function error(e) {
+  const box=draft?$("failure"):$("message");
+  box.hidden=false;
+  box.textContent=e instanceof TypeError?"Cannot reach this review. Try again or ask the agent to reopen it.":e.message;
+  box.className="error";
+}
+async function request(path,body) {
+  const r=await fetch(path,body?{method:"POST",body}:{});
+  if(!r.ok) throw Error(await r.text());
+  return r;
+}
+
+let saving=false;
+async function save(route,data,status) {
+  if(saving || (draft && route!=="pin")) return;
+  saving=true;
+  $("cancel").disabled=true;
+  $("submit").disabled=true;
+  try {
+    let body=JSON.stringify(data);
+    if (route==="pin") {
+      const picture=await draft.picture;
+      if (!picture) throw Error("Could not save the picture. Cancel and tap the spot again.");
+      body=new Blob([body+"\n",picture]);
+    }
+    records=await (await request(route,body)).json();
+    cancel();
+    notes(status);
+    showPanel(true);
+    if (route==="pin") $("records").lastElementChild.scrollIntoView({block:"nearest"});
+    draw();
+  } catch(e) {error(e);draw()}
+  finally {saving=false;$("cancel").disabled=false;validate()}
+}
+function validate() {
+  const value=$("note").value;
+  $("note").setCustomValidity([...value].length>4000?"Use at most 4,000 characters.":"");
+  $("submit").disabled=saving || !value.trim();
+}
+function edit(hit) {
+  const {eye,target,up}=frame;
+  const camera={eye,target,up,vertical_fov_degrees:fov,size:[canvas.width,canvas.height]};
+  draft={...hit,camera,picture:snapshot(hit.point)};
+  $("part").textContent=label(hit);
+  inspect(null);
+  if (phone.matches) showPanel(false);
+  form.hidden=false;
+  $("message").hidden=true;
+  for (const el of document.querySelectorAll("button:not(form button)")) el.disabled=true;
+  draw();validate();
+  $("note").focus({preventScroll:true});
+}
+function cancel() {
+  form.hidden=true;draft=null;$("note").value="";
+  $("failure").hidden=true;
+  for (const el of document.querySelectorAll("button")) el.disabled=false;
+  select(current);
+}
+function select(model,fit=false) {
+  current=model;
+  $("revision").textContent=model.revision.slice(0,8);
+  $("message").className="";
+  $("message").hidden=!!scene.before;
+  $("message").textContent="Tap a part to drop a pin.";
+  $("before").setAttribute("aria-pressed",model===scene.before);
+  $("after").setAttribute("aria-pressed",model===scene.after);
+  inspect(null);
+  if (fit) reset(); else draw();
+}
+
+async function openReview() {
+  if (new URLSearchParams(location.search).get("selftest")==="1") {
+    $("message").textContent=selftest();
+    return;
+  }
+  showPanel(!phone.matches);
+  scene=await (await request("scene")).json();
+  const models=[scene.after,scene.before].filter(Boolean);
+  if (models.some(m=>!m.parts.length)) throw Error("This revision has no parts to review.");
+  renderer=webgl();
+  const lo=[Infinity,Infinity,Infinity], hi=lo.map(n=>-n);
+  for(const model of models) {
+    for(const {bounds} of model.parts) {
+      for(let i=0;i<3;i++) {
+        lo[i]=Math.min(lo[i],bounds.min[i]);hi[i]=Math.max(hi[i],bounds.max[i]);
+      }
+    }
+    const path=model===scene.after?"model":"before";
+    model.model=readModel(await (await request(path)).arrayBuffer(),model.revision);
+  }
+  center=times(plus(lo,hi),.5); radius=norm(minus(hi,lo))*.5;
+  if (!radius) throw Error("This revision has no surface to review.");
+  records=await (await request("pins")).json();
+  $("compare").hidden=!scene.before;
+  $("before").onclick=()=>select(scene.before);
+  $("after").onclick=()=>select(scene.after);
+  $("toggle").onclick=()=>showPanel(panel.hidden);
+  $("close").onclick=()=>showPanel(false);
+  $("reset").onclick=reset;
+  $("cancel").onclick=cancel;
+  $("note").oninput=validate;
+  form.onsubmit=e=>{
+    e.preventDefault();
+    const {picture,...spot}=draft;
+    save("pin",{...spot,note:$("note").value.trim()},"Note saved");
+  };
+  document.onkeydown=e=>{if(e.key==="Escape" && draft && !saving) cancel()};
+  new ResizeObserver(()=>{
+    const ratio=Math.min(2,devicePixelRatio);
+    if (!canvas.clientHeight || !canvas.clientWidth) return;
+    if (canvas.width!==Math.round(canvas.clientWidth*ratio) || canvas.height!==Math.round(canvas.clientHeight*ratio)) {
+      if (autoFit && !draft) reset(); else draw();
+    }
+  }).observe(canvas);
+  gestures();
+  notes();select(scene.after,true);
+  requestAnimationFrame(()=>requestAnimationFrame(()=>{
+    performance.mark("first-picture");
+    document.body.dataset.ready="true";
+  }));
+}
+openReview().catch(error);
+}
+</script>
+</html>

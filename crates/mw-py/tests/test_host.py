@@ -1,5 +1,6 @@
 """Exercise the installed wheel, including both recipe front ends in fresh stores."""
 
+import base64
 import enum
 import importlib
 import inspect
@@ -9,6 +10,7 @@ import runpy
 import subprocess
 import sys
 import unittest
+from urllib.request import urlopen
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
@@ -41,6 +43,33 @@ class Host(unittest.TestCase):
         self.root = Path(directory.name)
         self.store = self.root / "project"
         self.scene = mw.Scene(project=self.store)
+
+    def test_review_and_pins(self):
+        self.scene.part("panel", self.scene.grid())
+        rev = self.scene.run()
+        review = rev.review()
+        self.addCleanup(rev.review, stop=True)
+        self.assertEqual(review["revision"], rev.id)
+        self.assertEqual(rev.pins()["pins"], [])
+        data = {
+            "part": "panel", "point": [0, 0, 0], "normal": [0, 0, 1], "note": "Keep open",
+            "camera": {"eye": [0, -1, 1], "target": [0, 0, 0], "up": [0, 0, 1],
+                       "size": [300, 240], "vertical_fov_degrees": 30},
+        }
+        picture = base64.b64decode(
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk"
+            "+A8AAQUBAScY42YAAAAASUVORK5CYII="
+        )
+        body = json.dumps(data).encode() + b"\n" + picture
+        with urlopen(review["url"] + "pin", body, timeout=5) as response:
+            self.assertEqual(response.status, 200)
+        pin, = rev.pins(wait=0)["pins"]
+        self.assertEqual(pin["note"], "Keep open")
+        self.assertEqual(pin["distance"], 0)
+        self.assertEqual((self.store / pin["picture"]).read_bytes(), picture)
+        with self.assertRaisesRegex(mw.Error, "wait"):
+            rev.pins(wait=-1)
+        self.assertTrue(rev.review(stop=True)["stopped"])
 
     def test_every_catalog_operation_and_printed_call(self):
         catalog = json.loads(_native.catalog())
@@ -81,7 +110,7 @@ class Host(unittest.TestCase):
             [
                 "mw.Scene", "scene.part", "mw.revision",
                 "mw.reference", "scene.run", "rev.show", "rev.describe", "rev.check",
-                "rev.sheet", "rev.compare", "rev.export", "mw.import_file",
+                "rev.sheet", "rev.review", "rev.pins", "rev.compare", "rev.export", "mw.import_file",
             ],
         )
         self.assertCountEqual(printed, map(_model.spelling, catalog))

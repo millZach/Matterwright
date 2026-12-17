@@ -1,0 +1,69 @@
+# mw-view
+
+A person opens a link, turns a model and taps a surface. The page saves each note and
+picture immediately. On a comparison link, Before and After share the view. Earlier
+pins keep their original coordinates. Choose a note to recall the view, answer Fixed
+or Still wrong, or tap the newer version to add a note.
+
+```sh
+mw review <revision>
+mw pins <revision> --wait 30
+mw review <new> --before <revision>
+mw pins <new>
+mw review --stop
+```
+
+## Host interface
+
+These are design choices. See [the engine](../mw-engine/README.md) and
+[decision 0026](../../docs/adr/0026-review-viewer.md).
+
+- Write a verified, flat-shaded GLB to `model_path(root, id)`. Call `describe` to publish
+  the units, bounds and size for each part. Review accepts the exporter's built-in unit labels.
+- `start` launches or reuses a server and returns a URL and process ID. `serve` runs
+  inside that child. The default is loopback on a free port. To change the binding,
+  `stop` first, then pass `--address <ip:port>`. With a wildcard IP the URL uses loopback.
+  Protect remote traffic separately. Anyone with a link can read its models and change
+  its notes. Each link has a random 192-bit token. Stop or 30 idle minutes expire all links.
+- `records` reads the project snapshot and includes source pins for checking answers.
+  Positive waits poll every 50 ms until the selected records change or time expires.
+  The request returns the full current lists in save order, including on timeout.
+  Pin numbers increase across the project. A new answer replaces the previous answer
+  for that pin and newer revision. Removing a note removes its picture and answers.
+- A pin has `number`, `revision`, `part`, `point`, `normal`, `camera`, `note` and the
+  project-relative `picture`. Camera fields are `eye`, `target`, `up`, `vertical_fov_degrees`
+  and canvas `size` in pixels. Positions use scene units and +Z up. The engine adds
+  `nearest` and `distance` from the named mesh. The view, normal and picture are user evidence.
+- An answer has `pin`, `before`, `revision`, `answer` (`fixed` or `still wrong`), `distance`
+  and `missing`. A missing part has null distance. Only notes made on the requested
+  revision appear in its `pins` list.
+- Keep the project private. Under `review/`, `pins.json` and the numbered PNGs are durable.
+  Writes replace the JSON by rename after the picture is closed. A crash can leave an
+  orphan picture. Each write reads and replaces the complete list. The generated GLBs
+  and descriptions persist on disk. Server state contains live tokens until shutdown.
+- The page uses relative URLs. GET routes are the page, `scene`, `model`, `before`,
+  `pins` and `picture?pin=<number>`. POST `pin` takes one UTF-8 note JSON line, LF and
+  PNG bytes. Limits are 4,000 characters and 2 MiB per picture. The server checks PNG
+  framing without decoding pixels. POST `remove` takes a JSON `pin` number and POST
+  `answer` takes `pin` and `answer`. The HTTP subset uses Content-Length and closes
+  after one request. It serves up to eight connections concurrently.
+- Run `node crates/mw-view/selftest.cjs` for the page arithmetic. For real clicks and
+  screenshots use the optional [Edge driver](../../tools/review_drive.py).
+
+## Measurements
+
+This project measured a release build on one Windows laptop with one dedicated headless
+Edge instance using software WebGL. The table sums the browser processes, including
+shared pages in every working set. Each model was open alone, before adding notes.
+
+| Page in order | Server working set | Browser working set | Browser private bytes |
+| --- | ---: | ---: | ---: |
+| Empty tab | — | 456.20 MiB | 287.32 MiB |
+| Plug gauge | 6.63 MiB | 552.48 MiB | 443.61 MiB |
+| [Benchmark One](../mw-bench/README.md), 516,096 faces | 6.60 MiB | 672.14 MiB | 513.37 MiB |
+
+For One the page reported 284.8 ms from navigation to the second animation callback
+after drawing, an estimate of time to first picture. Reading ten distinct pins took
+1,041.9 ms wall time including process launch. The highest observed process peak working
+set was 58.27 MiB. These are individual runs. Browser memory and startup vary with
+graphics backend, viewport and prior activity.

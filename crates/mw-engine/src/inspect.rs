@@ -13,7 +13,11 @@ fn borrowed(parts: &[(String, Arc<Mesh>)]) -> Vec<(&str, &Mesh)> {
 }
 
 impl Engine {
-    fn earlier_scene(&mut self, before: &str, scene: &Scene) -> Result<(Id, Scene), Failure> {
+    pub(crate) fn earlier_scene(
+        &mut self,
+        before: &str,
+        scene: &Scene,
+    ) -> Result<(Id, Scene), Failure> {
         let (id, earlier) = self.scene(before)?;
         let old = &earlier.settings().units;
         let new = &scene.settings().units;

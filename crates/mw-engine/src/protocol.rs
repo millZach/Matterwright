@@ -106,6 +106,10 @@ requests! {
         => "Test named requirements. Use before:<part> for earlier parts.",
     Sheet { revision: String, path: PathBuf } [before: Option<String>, options: mw_preview::Options]
         => "Write a PNG review or comparison sheet.",
+    Review {} [revision: Option<String>, before: Option<String>, address: Option<std::net::SocketAddr>, stop: bool]
+        => "Open revision for review (url). Local by default. stop ends the server.",
+    Pins { revision: String } [wait: Option<f64>]
+        => "Read checked pins and answers. Optionally wait seconds for changes.",
     Compare { revision: String, before: String } [region: Option<Region>, samples: Option<usize>]
         => "Compare node IDs and changed surfaces.",
     Export { revision: String, path: PathBuf } [meters_per_unit: Option<f64>, smooth_angle_degrees: Option<f64>]

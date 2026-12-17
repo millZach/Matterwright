@@ -48,7 +48,7 @@ pub(crate) fn publish<T>(
     result
 }
 
-fn save_glb(
+pub(crate) fn save_glb(
     path: &Path,
     export: Export,
     parts: &[Part<'_>],

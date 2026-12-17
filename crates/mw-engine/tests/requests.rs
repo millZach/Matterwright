@@ -44,6 +44,30 @@ fn refused(engine: &mut Engine, request: Value, reason: &str) {
 }
 
 #[test]
+fn empty_revision_has_a_specific_review_error() {
+    let project = Project::new("empty-review");
+    let mut engine = project
+        .engine(None)
+        .one_shot(std::env::current_exe().unwrap());
+    // Normal recipe preparation already rejects empty outputs.
+    let record = json!({"parts":{},"recipe":"ab".repeat(32),"inputs":{},"settings":{"units":"m"}});
+    let bytes = serde_json::to_vec(&record).unwrap();
+    let id = blake3::hash(&bytes).to_string();
+    fs::write(project.0.join("revisions").join(&id), bytes).unwrap();
+    refused(
+        &mut engine,
+        json!({"request":"review","revision":id}),
+        "no parts to review",
+    );
+    refused(&mut engine, json!({"request":"review"}), "needs a revision");
+    refused(
+        &mut engine,
+        json!({"request":"review","stop":true,"revision":id}),
+        "takes no revision",
+    );
+}
+
+#[test]
 fn repeated_run_preserves_exact_digits_and_null_without_reading_meshes() {
     let project = Project::new("digits");
     let script =

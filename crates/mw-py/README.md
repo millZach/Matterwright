@@ -1,7 +1,7 @@
 # matterwright
 
 Build recipes in Python and send them to [mw-engine](../mw-engine/README.md).
-The wheel contains the engine. Python needs only the standard library at runtime.
+The wheel contains the engine. Review and pins also need a matching `mw` executable.
 
 ## Build and try
 
@@ -12,6 +12,8 @@ From the repository root, use an empty wheel directory and run
 python -m pip install maturin==1.16.0
 maturin build --release --locked --manifest-path crates/mw-py/Cargo.toml --out target/wheels
 python -m pip install --no-index --find-links target/wheels matterwright
+cargo build --locked --release -p mw-cli
+# Put target/release on PATH for the review test.
 python -m unittest discover -s crates/mw-py/tests -v
 python -m matterwright reference
 python examples/gauge.py
@@ -51,6 +53,10 @@ print(first.id, first.parts["body"]["measurements"])
   [result dictionaries](../mw-engine/README.md#json-interface). Pass lists and dictionaries directly.
   Write sheets and GLBs outside the project and avoid recorded inputs.
   Open an import with `mw.revision(result["revision"], project=...)` and call `describe()` for measurements.
+- `rev.review(before=None, address=None)["url"]` opens a private review link.
+  `rev.pins(wait=None)` reads checked notes and answers, optionally waiting for changes
+  for up to `wait` seconds. Both use the configured helper or `mw` on PATH.
+  `rev.review(stop=True)` ends the project's review server and expires its links.
 - `mw.Error` carries `message`, `details` and each available detail as an attribute.
   Calls check argument names and types. The engine checks value limits at `run()`.
   Check findings remain data. Geometry errors identify the operation and affected parts. `run()` adds the file line.

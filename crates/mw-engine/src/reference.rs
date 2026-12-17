@@ -10,6 +10,8 @@ usage: mw ops [--json]
        mw describe <revision> [--part <name>]... [--pair-budget <pairs>]
        mw check <revision> <checks.json> [--before <revision>]
        mw sheet <revision> --to <png> [--options <options.json>] [--before <revision>]
+       mw review <revision> [--before <revision>] [--address <ip:port>] | mw review --stop
+       mw pins <revision> [--wait <seconds>]
        mw compare <revision> --before <revision> [--region <region.json>] [--samples <count>]
        mw export <revision> --to <glb> [--meters-per-unit <scale>] [--smooth-angle <degrees>]
        mw import <file> [--format <glb|obj|stl|ply>] [--units <label>]
