@@ -23,7 +23,33 @@ Report first delivery and revision separately by task, group and language, inclu
 
 ## Grading files
 
-Run `python eval/tools/verify_targets.py` from the repository root to check the target arithmetic, supplied mesh and correspondence between the grading files and the task text. Grading a submission is a separate operation on the reopened GLBs.
+Run `python eval/tools/verify_targets.py` from the repository root to check the target arithmetic, supplied mesh and correspondence between the grading files and the task text.
+
+### Grading a delivery
+
+Use Python 3.11 or later. From the repository root, run
+
+```text
+python -m pip install -r eval/tools/requirements.txt
+python eval/tools/grade.py <checks.json> --initial <first.glb> [--revision <revised.glb>] [--out <result.json>]
+```
+
+The grader reopens each delivery and writes JSON to stdout or atomically replaces `--out`, which must not name an input.
+Omit `--revision` to grade just the initial delivery. A phase is `accepted` if every required check passes.
+
+- `pass` means the entire measurement interval lies inside the inclusive limits.
+- `fail` means it lies outside, or exactly one surface in a preservation comparison is empty.
+- `no_evidence` means missing or ambiguous input, undefined geometry or unresolved uncertainty.
+
+Exit code 0 means a report was produced, even for unreadable or rejected deliveries.
+An unreadable first file only blocks revision checks using `against: initial` or `ratio`.
+Usage errors and missing or malformed checks give exit code 2 and a diagnostic on stderr.
+Use self-contained GLBs. Required extensions other than mesh quantization are unsupported.
+The reader normalizes node quaternions with lengths in [0.995, 1.005]. Other lengths give `no_evidence`.
+The reader limits each accessor to 10 million entries. Surface comparison stops after
+12,000 refinement steps per pair and reports unresolved bounds as `no_evidence`.
+The grader ignores points, lines, skins, morph targets and animations. It measures stored
+triangle surfaces under scene transforms. Visual intent and view delivery require separate review.
 
 Each `checks.json` has three entries.
 
