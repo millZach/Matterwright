@@ -4,7 +4,7 @@ mod offset;
 use crate::{
     Crease, EdgeUse, Mesh, MeshBuilder, Point,
     math::{cross, dot, length, rotate, sin_cos, unit},
-    modify::surviving_creases,
+    modify::{has_nonzero_triangle, surviving_creases},
     topology::edge,
 };
 use mw_core::Params;
@@ -88,13 +88,14 @@ fn check_angle(params: &mut Params) -> Result<f64, String> {
 
 fn exceeds_angle(a: Point, b: Point, threshold: f64) -> bool {
     let degrees = length(cross(a, b)).atan2(dot(a, b)).to_degrees();
-    degrees - threshold > 4. * f64::EPSILON * threshold.max(1.)
+    degrees - threshold > 1e-9
 }
 
-// Sum local offsets with compensation so a distant origin is added only once.
-fn centroid(points: impl Iterator<Item = Point> + Clone) -> Point {
+// Keep the mean offset separate so rounding at a distant origin is never
+// amplified by a subsequent scale or rotation.
+fn local_centroid(points: impl Iterator<Item = Point> + Clone) -> (Point, Point) {
     let mut rest = points.clone();
-    let origin = rest.next().expect("faces and selections are nonempty");
+    let mut origin = rest.next().expect("faces and selections are nonempty");
     let mut sum = [0_f64; 3];
     let mut correction = [0.; 3];
     let mut count = 1_u32;
@@ -108,26 +109,58 @@ fn centroid(points: impl Iterator<Item = Point> + Clone) -> Point {
         count += 1;
     }
     let count = f64::from(count);
-    std::array::from_fn(|i| {
-        let mean = origin[i] + sum[i] / count;
+    let offset = std::array::from_fn(|i| {
+        let mean = sum[i] / count;
         if mean.is_finite() {
             return mean;
         }
         // Opposite extremes can overflow even when taking the first difference.
+        origin[i] = 0.;
         let scale = points.clone().map(|p| p[i].abs()).fold(0., f64::max);
         let scaled = points.clone().map(|p| p[i] / scale).sum::<f64>();
         (scaled / count) * scale
+    });
+    (origin, offset)
+}
+
+fn within_bounds(points: impl Iterator<Item = Point> + Clone, min: Point, max: Point) -> bool {
+    let (origin, offset) = local_centroid(points.clone());
+    (0..3).all(|i| {
+        let mean = origin[i] + offset[i];
+        let bound = mean.clamp(min[i], max[i]);
+        if mean == bound {
+            return true;
+        }
+        let scale = points
+            .clone()
+            .map(|p| p[i].abs())
+            .fold(bound.abs(), f64::max);
+        (mean - bound).abs() <= 4. * f64::EPSILON * scale
     })
 }
 
-// Moves retain vertex IDs and may preserve existing defects. New caps and
-// bridges must have distinct successive positions, including the closing edge.
+fn doubles_back(corner: [u32; 3], positions: &[Point]) -> bool {
+    let [a, b, c] = corner.map(|v| positions[v as usize]);
+    // A straight continuation has b between a and c on every axis.
+    (0..3).any(|i| b[i] < a[i].min(c[i]) || b[i] > a[i].max(c[i]))
+        && !has_nonzero_triangle(&corner, |v| positions[v as usize])
+}
+
+// Only moves can preserve an existing defect at the same edge or corner.
 fn check_edges(face: &[u32], positions: &[Point], before: Option<&[Point]>) -> Result<(), String> {
+    let mut previous = face[face.len() - 1];
     for (&a, &b) in face.iter().zip(face.iter().cycle().skip(1)) {
         let (i, j) = (a as usize, b as usize);
         if positions[i] == positions[j] && before.is_none_or(|old| old[i] != old[j]) {
             return Err(format!("edit collapses edge [{a}, {b}]"));
         }
+        let corner = [previous, a, b];
+        if doubles_back(corner, positions) && before.is_none_or(|old| !doubles_back(corner, old)) {
+            return Err(format!(
+                "edit collapses corner at vertex {a}: edge doubles back"
+            ));
+        }
+        previous = a;
     }
     Ok(())
 }
@@ -179,17 +212,18 @@ pub(crate) fn select(mut p: Params, inputs: &[Arc<Mesh>]) -> Result<Mesh, String
         return Err("angle requires a nonzero normal".into());
     }
     let mut faces = Vec::new();
+    let mut corners = Vec::new();
     for (i, keep) in mask.into_iter().enumerate() {
         if !keep {
             continue;
         }
         if let Some((min, max)) = bounds {
-            let c = centroid(
-                mesh.polygon(i)
-                    .iter()
-                    .map(|&v| mesh.positions()[v as usize]),
-            );
-            if (0..3).any(|j| c[j] < min[j] || c[j] > max[j]) {
+            // Sum in vertex order even at the edge of the rounding band.
+            corners.clear();
+            corners.extend_from_slice(mesh.polygon(i));
+            corners.sort_unstable();
+            let points = corners.iter().map(|&v| mesh.positions()[v as usize]);
+            if !within_bounds(points, min, max) {
                 continue;
             }
         }
@@ -222,33 +256,68 @@ pub(crate) fn move_faces(mut p: Params, inputs: &[Arc<Mesh>]) -> Result<Mesh, St
     let axis = unit(p.take_vec3("axis")?).ok_or("axis must have nonzero length")?;
     let angle = p.take_float("angle")? % 360.;
     let rotation = sin_cos(angle);
-    let pivot = match p.take_points("pivot")?.as_slice() {
-        [] if factors == [1.; 3] && angle == 0. => [0.; 3],
-        [] => centroid(
+    let (origin, pivot) = match p.take_points("pivot")?.as_slice() {
+        [] if factors == [1.; 3] && angle == 0. => ([0.; 3], [0.; 3]),
+        [] => local_centroid(
             mesh.positions()
                 .iter()
                 .zip(&vertices)
                 .filter_map(|(&v, &yes)| yes.then_some(v)),
         ),
-        &[point] => point,
+        &[point] => (point, [0.; 3]),
         _ => return Err("pivot expects a single point or [] for the group centroid".into()),
     };
+    let original = |v: u32| mesh.positions()[v as usize];
+    if factors.contains(&0.) {
+        // Only the zero factors can remove a dimension. Check that projection
+        // before the invertible part of the transform can round a line into a sliver.
+        let projected = |v| {
+            let point = original(v);
+            std::array::from_fn(|i| if factors[i] == 0. { 0. } else { point[i] })
+        };
+        for (i, face) in mesh.faces().enumerate() {
+            if face.iter().all(|&v| vertices[v as usize])
+                && !has_nonzero_triangle(face, projected)
+                && has_nonzero_triangle(face, original)
+            {
+                return Err(format!("move collapses face {i}"));
+            }
+        }
+    }
+    // A coordinate parallel to the rotation axis contributes nothing to the
+    // turn. Keep it out of the rotation even for a very distant supplied pivot.
+    let turns: [bool; 3] = std::array::from_fn(|i| {
+        angle != 0. && (axis[(i + 1) % 3] != 0. || axis[(i + 2) % 3] != 0.)
+    });
     let mut positions = mesh.positions().to_vec();
     for (point, selected) in positions.iter_mut().zip(vertices) {
-        if selected {
-            let v: Point = if angle == 0. {
-                // Avoid a round trip through a distant pivot on unchanged axes.
-                std::array::from_fn(|i| match factors[i] {
-                    1. => point[i],
-                    0. => pivot[i],
-                    factor => pivot[i] + (point[i] - pivot[i]) * factor,
-                })
-            } else {
-                let scaled = std::array::from_fn(|i| (point[i] - pivot[i]) * factors[i]);
-                let turned = rotate(scaled, axis, rotation);
-                std::array::from_fn(|i| pivot[i] + turned[i])
-            };
-            *point = std::array::from_fn(|i| v[i] + offset[i]);
+        if !selected {
+            continue;
+        }
+        let local: Point = std::array::from_fn(|i| (point[i] - origin[i]) - pivot[i]);
+        let turned = if angle == 0. {
+            [0.; 3]
+        } else {
+            let scaled = std::array::from_fn(|i| {
+                if turns[i] && factors[i] != 0. {
+                    local[i] * factors[i]
+                } else {
+                    0.
+                }
+            });
+            rotate(scaled, axis, rotation)
+        };
+        for i in 0..3 {
+            if turns[i] {
+                point[i] += turned[i] - local[i];
+            } else if factors[i] == 0. {
+                point[i] = origin[i] + pivot[i];
+            } else if factors[i] != 1. {
+                point[i] += (factors[i] - 1.) * local[i];
+            }
+            if offset[i] != 0. {
+                point[i] += offset[i];
+            }
         }
     }
     let moved = mesh.with_positions(positions)?;
@@ -259,8 +328,11 @@ pub(crate) fn move_faces(mut p: Params, inputs: &[Arc<Mesh>]) -> Result<Mesh, St
         {
             continue;
         }
-        check_edges(face, moved.positions(), Some(mesh.positions()))?;
-        if moved.face_area_vector(face).0 == [0.; 3] && mesh.face_area_vector(face).0 != [0.; 3] {
+        check_edges(face, moved.positions(), Some(mesh.positions()))
+            .map_err(|e| format!("face {i}: {e}"))?;
+        if !has_nonzero_triangle(face, |v| moved.positions()[v as usize])
+            && has_nonzero_triangle(face, original)
+        {
             return Err(format!("move collapses face {i}"));
         }
     }

@@ -34,14 +34,14 @@ See the [recess recipe](../../examples/recess.recipe.json) and [face editing dec
 | `select` | Make or replace `group` in face order. Union comma-separated names in `from` (empty means all faces), then remove `subtract` names. Other groups and creases stay intact. |
 | `extrude_faces` | Move by signed nonzero `distance` along the normalized sum of selected unit normals at each connected vertex. Set `individual` for separate faces and walls on every side. |
 | `inset_faces` | Offset boundary edges inward by positive `distance` with mitered corners. Interior vertices stay put. Requires a boundary. Both inward projections at each corner must match the width within one part per million, using local polygon normals on warped faces. |
-| `move_faces` | Apply XYZ `factors`, rotate by `angle` around `axis`, then add `offset`. Pivot at the mean of distinct selected vertices or supply `pivot=[[x,y,z]]`. Shared vertices move once. Reject newly collapsed edges or faces, including unselected neighbors. Groups and creases stay intact. |
+| `move_faces` | Apply XYZ `factors`, rotate by `angle` around `axis`, then add `offset`. Pivot at the mean of distinct selected vertices or supply `pivot=[[x,y,z]]`. Shared vertices move once. Reject moves that cause an edge or face to collapse or a corner to double back, even on unselected neighbors. Groups and creases stay intact. |
 | `delete_faces` | Leave a hole. Remove unused vertices and remap groups and surviving creases. At least one face must remain. |
 | `crease` | Set `sharpness` in [0, 1] for subdivision. Zero clears. Use `mode` of `boundary` (one selected use), `all`, or `angle` (two faces meeting above the threshold, at least one selected). Keep groups and other creases. |
 
 - Combine `select` filters by intersection. A nonzero `normal` selects within `angle` degrees, inclusive. Use `bounds=[min,max]` for inclusive XYZ limits on the mean of each face's corners. Pass zero-based `face_ids` as one row, e.g. `[[2,5]]`. Empty arrays disable those filters.
-- Angles within `4 × f64::EPSILON × max(1, angle)` degrees of the threshold count as equal. The selection cone includes them and the angle rule leaves those edges unmarked.
+- Regardless of the starting corner, a centroid counts as inside if it misses a bound by at most `4 × f64::EPSILON` times the largest magnitude among that bound and the face's coordinates on the same axis. Angles within `1e-9` degrees of the threshold count as equal, so the cone includes those faces and the angle rule leaves those edges unmarked.
 - Inset and extrusion keep all cap memberships. Name new quads with a fresh `rim` or `walls` group (defaults match the keys). Open edges get quads too, leaving the original base open. Surviving and moved edges inherit creases. Connecting edges start smooth.
-- Use consistently wound regions for inset and extrusion. Caps, rims and walls must have nonzero edges. Normal-based rules need defined normals. Check for intersections separately, especially with large offsets or coincident walls from individual extrusion.
+- Use consistently wound regions for inset and extrusion. Edges on caps, rims and walls must have nonzero length and cannot double back at a corner. Normal-based rules need defined normals. Check for intersections separately, especially with large offsets or coincident walls from individual extrusion.
 
 ## Limits
 

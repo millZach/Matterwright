@@ -3,6 +3,139 @@ use mw_geom::Crease;
 use serde_json::{Value, json};
 
 #[test]
+fn inset_and_move_refuse_new_reversals_at_a_corner() {
+    let mut nodes = json!({
+        "m":{"op":"mesh","params":{
+            "vertices":[[0,0,0],[3,0,0],[2,1,0],[0,4,0],[0,2,0],[5,0,0],[5,4,0]],
+            "faces":[[1,2,3,4,0],[1,5,6,3,2]]}},
+        "g":{"op":"select","inputs":["m"],"params":{"group":"patch"}},
+        "out":{"op":"inset_faces","inputs":["g"],"params":{"group":"patch","distance":0.875}}
+    });
+    evaluate(nodes.clone()).unwrap().triangulate().unwrap();
+    nodes["out"]["params"]["distance"] = json!(1);
+    let inset = evaluate(nodes.clone());
+
+    // Move only the attached quad. The first corner of face 0 doubles back.
+    let mesh = &mut nodes["m"]["params"];
+    mesh["vertices"]
+        .as_array_mut()
+        .unwrap()
+        .extend([json!([0, -2, 0]), json!([3, -2, 0])]);
+    mesh["faces"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!([0, 7, 8, 1]));
+    nodes["g"]["params"]["face_ids"] = json!([[2]]);
+    nodes["out"] =
+        json!({"op":"move_faces","inputs":["g"],"params":{"group":"patch","offset":[0,1,0]}});
+    let moved = evaluate(nodes.clone());
+    for result in [inset, moved] {
+        let err = result.unwrap_err();
+        assert!(err.contains("doubles back"), "{err}");
+    }
+
+    // Translating an existing reversal is allowed.
+    nodes["m"]["params"]["vertices"][0][1] = json!(1);
+    nodes["m"]["params"]["vertices"][1][1] = json!(1);
+    nodes["g"]["params"]["face_ids"] = json!([]);
+    evaluate(nodes).unwrap();
+}
+
+#[test]
+fn move_restores_a_warped_face_with_cancelling_area_vectors() {
+    let vertices = [
+        [0., 0., 0.],
+        [-2., -1., 0.],
+        [-2., -2., 2.],
+        [-2., 0., 1.],
+        [-1., -1., -2.],
+        [-2., 2., 1.],
+        [-2., 0., 0.],
+    ];
+    let restored = evaluate(json!({
+        "m":{"op":"mesh","params":{"vertices":vertices,"faces":[[0,1,2,3,4,5,6]]}},
+        "g":{"op":"select","inputs":["m"],"params":{"group":"patch"}},
+        "away":{"op":"move_faces","inputs":["g"],"params":{"group":"patch","offset":[0.1,0,0]}},
+        "out":{"op":"move_faces","inputs":["away"],"params":{"group":"patch","offset":[-0.1,0,0]}}
+    }))
+    .unwrap();
+    assert_eq!(restored.positions(), vertices);
+}
+
+#[test]
+fn rotation_cannot_hide_a_face_collapsed_by_scale() {
+    let err = evaluate(json!({
+        "m":{"op":"mesh","params":{"vertices":[[0,0,0],[1,1,0],[3,0,0]],"faces":[[0,1,2]]}},
+        "g":{"op":"select","inputs":["m"],"params":{"group":"patch"}},
+        "out":{"op":"move_faces","inputs":["g"],"params":{"group":"patch","factors":[1,0,1],"angle":30}}
+    })).unwrap_err();
+    assert!(err.contains("collapses face 0"), "{err}");
+}
+
+#[test]
+fn inclusive_centroid_bounds_are_independent_of_the_first_corner() {
+    for bounds in [[[0, 0, 0], [1, 2, 0]], [[-1, 0, 0], [0, 2, 0]]] {
+        let m = evaluate(json!({
+            "m":{"op":"mesh","params":{"vertices":[[0.1,0,0],[0.1,3,0],[-0.2,0,0]],"faces":[[0,1,2],[1,2,0],[2,0,1]]}},
+            "out":{"op":"select","inputs":["m"],"params":{"group":"patch","bounds":bounds}}
+        })).unwrap();
+        assert_eq!(m.group_faces("patch").unwrap(), [0, 1, 2]);
+    }
+}
+
+#[test]
+fn scale_keeps_a_distant_centroid_local_until_the_move() {
+    let k = 1_000_000_000.;
+    let mut nodes = json!({
+        "m":{"op":"mesh","params":{"vertices":[[k,0,0],[k+1.,0,0],[k,3,0],[k-1.,0,0],[k-1.,3,0]],"faces":[[0,1,2],[2,4,3,0]]}},
+        "g":{"op":"select","inputs":["m"],"params":{"group":"patch","face_ids":[[0]]}},
+        "out":{"op":"move_faces","inputs":["g"],"params":{"group":"patch","factors":[4,1,1]}}
+    });
+    let err = evaluate(nodes.clone()).unwrap_err();
+    assert!(err.contains("collapses edge [2, 4]"), "{err}");
+    nodes["m"]["params"]["faces"] = json!([[0, 1, 2]]);
+    nodes["out"]["params"]["factors"] = json!([1000, 1, 1]);
+    assert_eq!(evaluate(nodes).unwrap().positions()[0][0], k - 333.);
+}
+
+#[test]
+fn shifting_the_pivot_along_the_rotation_axis_preserves_contact() {
+    let mut nodes = json!({
+        "m":{"op":"mesh","params":{"vertices":[[0,0,0.1],[2,0,0.1],[0,1,0.1],[0,2,0.1]],"faces":[[0,1,2],[1,3,2]]}},
+        "g":{"op":"select","inputs":["m"],"params":{"group":"patch","face_ids":[[0]]}},
+        "out":{"op":"move_faces","inputs":["g"],"params":{"group":"patch","angle":90}}
+    });
+    for z in [0., 10., 1e9] {
+        nodes["out"]["params"]["pivot"] = json!([[0, 0, z]]);
+        let err = evaluate(nodes.clone()).unwrap_err();
+        assert!(err.contains("collapses edge [1, 3]"), "{err}");
+    }
+    nodes["out"]["params"]["angle"] = json!(30);
+    assert!(
+        evaluate(nodes)
+            .unwrap()
+            .positions()
+            .iter()
+            .all(|p| p[2].to_bits() == 0.1_f64.to_bits())
+    );
+}
+
+#[test]
+fn coplanar_faces_pass_a_zero_cone_and_do_not_crease() {
+    let mut nodes = json!({
+        "m":{"op":"mesh","params":{"vertices":[[0,0,0],[1,4,-5],[-1.1,2.2,-1.1],[1,0,-1]],"faces":[[0,1,2],[0,3,1]]}},
+        "out":{"op":"select","inputs":["m"],"params":{"group":"pair","normal":[1,1,1]}}
+    });
+    let pair = evaluate(nodes.clone()).unwrap();
+    nodes["g"] = json!({"op":"select","inputs":["m"],"params":{"group":"pair"}});
+    nodes["out"] =
+        json!({"op":"crease","inputs":["g"],"params":{"group":"pair","mode":"angle","angle":0}});
+    let crease = evaluate(nodes);
+    assert_eq!(pair.group_faces("pair").unwrap(), [0, 1]);
+    assert!(crease.unwrap_err().contains("no edges"));
+}
+
+#[test]
 fn offsets_refuse_collapsed_edges_even_when_the_cap_has_area() {
     for (op, distance, mesh) in [
         (

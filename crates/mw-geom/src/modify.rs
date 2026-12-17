@@ -271,16 +271,16 @@ pub(crate) fn surviving_creases(
     surviving
 }
 
+// A spatial polygon can have cancelling triangle normals without collapsing.
+pub(crate) fn has_nonzero_triangle(corners: &[u32], point: impl Fn(u32) -> Point) -> bool {
+    corners.len() >= 3
+        && corners[1..]
+            .windows(2)
+            .any(|pair| area_vector(&[corners[0], pair[0], pair[1]], &point).0 != [0.; 3])
+}
+
 fn keep_welded_loop(out: &mut MeshBuilder, corners: &[u32]) {
-    // A spatial polygon can have cancelling triangle normals without collapsing.
-    if corners.len() >= 3
-        && corners[1..].windows(2).any(|pair| {
-            area_vector(&[corners[0], pair[0], pair[1]], |i| {
-                out.positions[i as usize]
-            })
-            .0 != [0.; 3]
-        })
-    {
+    if has_nonzero_triangle(corners, |i| out.positions[i as usize]) {
         out.face(corners);
     }
 }
