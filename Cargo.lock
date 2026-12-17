@@ -147,6 +147,13 @@ dependencies = [
 [[package]]
 name = "mw-inspect"
 version = "0.1.0"
+dependencies = [
+ "mw-core",
+ "mw-geom",
+ "robust",
+ "serde",
+ "serde_json",
+]
 
 [[package]]
 name = "mw-io"

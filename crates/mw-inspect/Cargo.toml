@@ -7,3 +7,12 @@ license.workspace = true
 
 [lints]
 workspace = true
+
+[dependencies]
+mw-geom.workspace = true
+robust = "1.2"
+serde.workspace = true
+
+[dev-dependencies]
+mw-core.workspace = true
+serde_json.workspace = true
