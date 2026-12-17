@@ -103,8 +103,11 @@ fn command(args: Vec<OsString>) -> Result<()> {
             } else {
                 io::stdin().read_to_end(&mut bytes)?;
             }
-            let mut engine = Engine::open(project, Options::default())?;
-            return respond(&mut engine, &bytes);
+            // A host reading one reply per request gets one even when the project cannot open.
+            return match Engine::open(project, Options::default()) {
+                Ok(mut engine) => respond(&bytes, |request| engine.handle(request)),
+                Err(e) => respond(&bytes, |request| Response::new(request.id, Err(e.into()))),
+            };
         }
         ("reference", []) => {}
         ("run", [file]) => {
@@ -187,9 +190,9 @@ fn print_result(name: &str, response: Response) -> Result<()> {
     Ok(())
 }
 
-fn respond(engine: &mut Engine, input: &[u8]) -> Result<()> {
+fn respond(input: &[u8], handle: impl FnOnce(Request) -> Response) -> Result<()> {
     let response = match serde_json::from_slice::<Request>(input) {
-        Ok(request) => engine.handle(request),
+        Ok(request) => handle(request),
         Err(e) => Response::invalid(input, e),
     };
     let encoded = serde_json::to_vec(&response);
@@ -213,7 +216,7 @@ fn write_response(
 
 fn serve(mut engine: Engine) -> Result<()> {
     for line in io::stdin().lock().split(b'\n') {
-        respond(&mut engine, &line?)?;
+        respond(&line?, |request| engine.handle(request))?;
     }
     Ok(())
 }

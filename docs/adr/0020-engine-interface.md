@@ -21,7 +21,10 @@ sibling, close it, reopen GLBs for verification and publish by rename. Return th
 byte length and BLAKE3 digest. Keep destinations outside the project folder to protect stored
 revisions and geometry from replacement. The rule protects the resolved project folder and does
 not support stores with internal folders linked elsewhere. Reject directories and require a file
-name without a trailing separator. The host and helper need a shared filesystem.
+name without a trailing separator. Refuse an existing file whose digest matches an input
+recorded by a revision in the request, so exporting an imported revision cannot replace its
+source. The host and helper need a shared filesystem. A host serving a model without file
+access reads the sheet at the returned path and attaches the image to the agent's tool result.
 
 A small recipe can expand into a large mesh. Inspection, preview and export allocate
 their own buffers, and a native abort could end the host. In `mw serve` keep only

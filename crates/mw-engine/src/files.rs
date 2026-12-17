@@ -1,5 +1,5 @@
 use crate::{Engine, Failure, Outcome};
-use mw_core::{Recipe, Settings};
+use mw_core::{Id, Recipe, Settings};
 use mw_io::{Export, ExportOptions, Format, Part};
 use serde_json::{Value as Json, json};
 use std::{
@@ -79,7 +79,39 @@ fn save_glb(
 }
 
 impl Engine {
-    pub(crate) fn check_destination(&self, path: &Path) -> Result<(), String> {
+    /// Refuse a destination that would replace project files or an input that `revisions` record.
+    pub(crate) fn check_destination(&self, path: &Path, revisions: &[Id]) -> Result<(), Failure> {
+        self.check_location(path)?;
+        // An input is recorded by digest alone, so compare contents instead of paths.
+        let mut recorded = Vec::new();
+        for &revision in revisions {
+            let inputs = self.session.store().revision(revision)?.inputs;
+            recorded.extend(
+                inputs
+                    .into_iter()
+                    .map(|(name, id)| (id.to_string(), name, revision)),
+            );
+        }
+        if recorded.is_empty() || !path.is_file() {
+            return Ok(());
+        }
+        let failed = |e: std::io::Error| format!("{}: {e}", path.display());
+        let mut hasher = blake3::Hasher::new();
+        hasher
+            .update_reader(File::open(path).map_err(failed)?)
+            .map_err(failed)?;
+        let held = hasher.finalize().to_string();
+        match recorded.iter().find(|(digest, ..)| *digest == held) {
+            Some((_, name, revision)) => Err(format!(
+                "destination '{}' holds input '{name}' of revision {revision}. Choose another path.",
+                path.display()
+            )
+            .into()),
+            None => Ok(()),
+        }
+    }
+
+    fn check_location(&self, path: &Path) -> Result<(), String> {
         // Path::file_name ignores trailing separators, which a rename may also strip.
         let spelling = path.to_str().ok_or("expected a UTF-8 output path")?;
         if path.file_name().is_none() || spelling.ends_with(std::path::is_separator) {
@@ -124,7 +156,7 @@ impl Engine {
         options: ExportOptions,
     ) -> Outcome {
         let (id, scene) = self.scene(revision)?;
-        self.check_destination(path)?;
+        self.check_destination(path, &[id])?;
         let meshes = self.meshes(&scene)?;
         let nodes = scene.parts();
         let parts: Vec<_> = meshes
@@ -199,7 +231,6 @@ impl Engine {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use mw_core::Id;
     use mw_geom::Mesh;
 
     #[test]

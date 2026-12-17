@@ -48,7 +48,7 @@ Use the same terms for measured objects and imaginary ones.
 | Check | Named measurement with a selector, target, units and required or advisory status. |
 | Evidence | Value, scope and available witness points supporting a finding. Distinguish direct measurements from sampled estimates and missing evidence. |
 | Surface distance | Smallest distance between the evaluated surfaces, even when one encloses the other. |
-| Clearance | Surface distance for separate parts, or negative estimated depth when solid overlap is detected. |
+| Clearance | Surface distance for separate parts, or negative estimated depth when solid overlap is detected. Evidence is missing while containment is unresolved, as with open surfaces that share bounds. |
 | Section | Open paths and closed loops where a plane cuts a surface. |
 | Review sheet | A compact set of views that helps an agent or a person judge a particular revision. |
 | Review camera | Saved pose, projection and aspect used to hold framing across revisions. |

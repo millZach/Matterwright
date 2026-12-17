@@ -120,7 +120,9 @@ impl Engine {
     ) -> Outcome {
         let (id, scene) = self.scene(revision)?;
         let earlier = before.map(|s| self.earlier_scene(s, &scene)).transpose()?;
-        self.check_destination(path)?;
+        let mut shown = vec![id];
+        shown.extend(earlier.iter().map(|(old, _)| *old));
+        self.check_destination(path, &shown)?;
         let parts = self.meshes(&scene)?;
         let mut previous = None;
         let sheet = if let Some((old, earlier)) = earlier {

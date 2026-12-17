@@ -77,6 +77,7 @@ unknown up axis in the script. Check the report for omitted data. Keep the origi
 Paths resolve from the host's working directory. Sheet and export destinations must name files outside
 the project folder. The rule protects the resolved project folder and does not support stores with internal folders linked elsewhere.
 The engine rejects directories and trailing separators before writing.
+It also refuses an existing file whose digest matches an input recorded by a revision in the request.
 It writes a temporary sibling, closes it, reopens GLBs for independent
 verification and renames only on success. Export and verification use the same optional
 `meters_per_unit` (`--meters-per-unit`) and `smooth_angle_degrees` (`--smooth-angle`) settings.

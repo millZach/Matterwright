@@ -231,6 +231,46 @@ fn output_paths_must_name_files() {
 }
 
 #[test]
+fn destinations_cannot_replace_recorded_inputs() {
+    let mut p = Project::new("inputs", false);
+    p.write("cube.mw", "units m\na=box\npart cube=a");
+    let run = p.step(&["run", "cube.mw", "--project", "store"], Value::Null);
+    let cube = run["revision"].as_str().unwrap();
+    let source = ["--to", "model.glb", "--project", "store"];
+    p.step(&[&["export", cube], &source[..]].concat(), Value::Null);
+    let original = fs::read(p.dir.join("model.glb")).unwrap();
+    let import = p.step(&["import", "model.glb", "--project", "store"], Value::Null);
+    let imported = import["revision"].as_str().unwrap();
+    for request in [
+        &["export", imported][..],
+        &["sheet", imported],
+        &["sheet", cube, "--before", imported],
+    ] {
+        let output = p.output(&[request, &source[..]].concat());
+        assert!(!output.status.success(), "{request:?}");
+        assert!(String::from_utf8_lossy(&output.stderr).contains("holds input 'source'"));
+        assert_eq!(fs::read(p.dir.join("model.glb")).unwrap(), original);
+    }
+    // Other files remain replaceable by a revision with inputs.
+    for _ in 0..2 {
+        let copy = ["export", imported, "--to", "copy.glb", "--project", "store"];
+        p.step(&copy, Value::Null);
+    }
+}
+
+#[test]
+fn request_replies_when_the_project_cannot_open() {
+    let p = Project::new("blocked", false);
+    p.write("blocked", "a file where the project folder belongs");
+    p.write("request.json", r#"{"request":"reference","id":[7]}"#);
+    let output = p.output(&["request", "request.json", "--project", "blocked"]);
+    let reply: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(reply["id"], json!([7]));
+    assert_eq!(reply["ok"], false);
+    assert!(!reply["error"]["message"].as_str().unwrap().is_empty());
+}
+
+#[test]
 fn export_options_apply_to_custom_units_and_disk_verification() {
     let mut p = Project::new("scale", true);
     let script = "units spans\na=box\npart cube=a";

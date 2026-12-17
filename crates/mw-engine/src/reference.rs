@@ -27,7 +27,8 @@ Commands
 {USAGE}
 Give run the file first. A literal .json suffix selects a recipe. Other files are scripts.
 Paths resolve from the working directory. Use the same project (default {project}) across calls.
-Write sheets and exports outside the project folder. Success replaces any existing output file.
+Write sheets and exports outside the project folder. Success replaces an existing output file.
+A file matching an input recorded by the revision or before is kept. Choose another path.
 Named commands print the result or diagnose on stderr. mw reference prints this text.
 
 JSON requests

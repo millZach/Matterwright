@@ -44,6 +44,7 @@ The rule protects the resolved project folder and does not support stores with i
 Use `--meters-per-unit` for an explicit positive
 export scale and `--smooth-angle` for smoothing from 0 to 180 degrees. The default uses flat normals.
 Only verified GLBs replace the destination. Import records `inputs.source` and stores mesh calls.
+A destination whose contents match an input recorded by `revision` or `before` is refused.
 GLB decoding yields meters and +Z up. OBJ, STL and PLY need a unit label and report an unknown up axis.
 No additional rotation, scaling, welding or repair is applied. Keep the source for omitted data.
 
