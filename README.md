@@ -14,7 +14,7 @@ With Rust, Git, CMake and a C++17 compiler installed, run the [plug gauge](examp
 cargo run -p mw-cli -- run examples/gauge.mw --stats
 ```
 
-Repeat the command to see disk hits. Copy the returned revision ID into `cargo run -p mw-cli -- sheet <revision> --to gauge.png` for a four-view review. Try the [leaning bud](examples/bud.mw) or [floating echo trap](examples/echo.mw) with the same commands.
+Repeat the command to see `measurements` hits for the unchanged parts. Copy the returned revision ID into `cargo run -p mw-cli -- sheet <revision> --to gauge.png` for a four-view review. Try the [leaning bud](examples/bud.mw) or [floating echo trap](examples/echo.mw) with the same commands.
 
 [Read the plan](docs/plan.md) · [Explore the research](docs/research.md) · [Download the visual study](https://github.com/millZach/Matterwright/archive/refs/tags/prototype/visual-feedback.zip)
 

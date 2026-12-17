@@ -9,6 +9,33 @@ use std::{
 const MW: &str = env!("CARGO_BIN_EXE_mw");
 
 #[test]
+fn server_reuses_measurements_across_helpers() {
+    let mut p = Project::new("measurements", true);
+    let server = p.server.as_mut().unwrap();
+    let script = "a=sphere radius=0.73\nb=grid\npart bead=a\npart web=b";
+    let mut run = json!({"request":"run","script":script});
+    let first = server.exchange(&run.to_string());
+    assert_eq!(server.exchange(&run.to_string()), first);
+    let first: Value = serde_json::from_str(&first).unwrap();
+    assert_eq!(first["ok"], true);
+    run["stats"] = json!(true);
+    run["parent"] = first["result"]["revision"].clone();
+    run["parts"] = json!(["bead"]);
+    let warm = server.send(&run.to_string());
+    let result = &warm["result"];
+    assert_eq!(
+        result["parts"],
+        json!({"bead":first["result"]["parts"]["bead"]})
+    );
+    assert_eq!(result["stats"]["computed"], 0);
+    assert_eq!(result["stats"]["cache_hits"], 1);
+    let visits = result["stats"]["operations"].as_array().unwrap();
+    assert_eq!(visits.len(), 1);
+    assert_eq!(visits[0]["source"], "measurements");
+    assert_eq!(visits[0]["node"], result["parts"]["bead"]["id"]);
+}
+
+#[test]
 fn server_recovers_and_preserves_diagnostics_and_ids() {
     let mut p = Project::new("protocol", true);
     let typo = "units m\nx=boz\npart p=x";
@@ -507,7 +534,7 @@ fn journey(name: &str, script: &str, changed: &str, old: &str, edit: &str, mut p
             .as_array()
             .unwrap()
             .iter()
-            .all(|op| op["source"] == "disk")
+            .all(|op| op["source"] == "measurements")
     );
 
     let before = first["revision"].as_str().unwrap();

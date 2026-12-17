@@ -181,9 +181,21 @@ impl Engine {
         let ids = scene.parts();
         let mut results = Map::new();
         for name in selected(&scene, parts) {
-            let mesh = self.session.evaluate(&scene, &name)?;
+            let cached = self
+                .session
+                .cached_measurements(&scene, &name, valid_measurements);
+            let measurements = match cached {
+                Some(stored) => stored,
+                None => {
+                    let mesh = self.session.evaluate(&scene, &name)?;
+                    let measured = json!(mesh.measure());
+                    self.session
+                        .save_measurements(&scene, &name, &mesh, &measured)?;
+                    measured
+                }
+            };
             let id = ids[&name];
-            results.insert(name, json!({"id":id,"measurements":mesh.measure()}));
+            results.insert(name, json!({"id":id,"measurements":measurements}));
         }
         let revision = self.session.save_revision(&scene, parent)?;
         Ok(json!({"revision":revision, "units":scene.settings().units, "parts":results}))
@@ -205,4 +217,25 @@ impl Engine {
 
 fn selected(scene: &Scene, parts: Option<Vec<String>>) -> Vec<String> {
     parts.unwrap_or_else(|| scene.outputs().keys().cloned().collect())
+}
+
+// Validate the reply form before recording a hit. A missing field differs from an
+// explicit null (unknown volume or a magnitude outside the JSON number range).
+fn valid_measurements(value: &Json) -> bool {
+    let (Some(fields), Some(bounds)) = (value.as_object(), value["bounds"].as_object()) else {
+        return false;
+    };
+    fields.len() == 5
+        && bounds.len() == 2
+        && ["min", "max"].into_iter().all(|key| {
+            bounds
+                .get(key)
+                .and_then(Json::as_array)
+                .is_some_and(|xyz| xyz.len() == 3 && xyz.iter().all(Json::is_f64))
+        })
+        && value["vertex_count"].is_u64()
+        && value["face_count"].is_u64()
+        && ["surface_area", "volume"]
+            .into_iter()
+            .all(|key| fields.get(key).is_some_and(|n| n.is_null() || n.is_f64()))
 }

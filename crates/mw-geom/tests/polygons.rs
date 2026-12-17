@@ -2,6 +2,32 @@ use mw_core::Artifact;
 use mw_geom::{Crease, Mesh};
 
 #[test]
+fn topology_matches_a_full_sort_including_repeated_and_reversed_edges() {
+    for offset in [0, 100] {
+        let mut faces = [vec![5, 2, 5, 5, 0], vec![2, 5, 3], vec![5, 2, 1]];
+        for index in faces.iter_mut().flatten() {
+            *index += offset;
+        }
+        let vertices = 6 + offset as usize;
+        let mesh = Mesh::from_faces(vec![[0.; 3]; vertices], &faces).unwrap();
+        let mut expected = Vec::new();
+        for (face, polygon) in faces.iter().enumerate() {
+            for (i, &from) in polygon.iter().enumerate() {
+                let to = polygon[(i + 1) % polygon.len()];
+                expected.push(([from.min(to), from.max(to)], face as u32, from, to));
+            }
+        }
+        expected.sort_unstable();
+        let topology = mesh.edge_topology();
+        let actual: Vec<_> = topology
+            .edges()
+            .flat_map(|(key, uses)| uses.iter().map(move |u| (key, u.face, u.from, u.to)))
+            .collect();
+        assert_eq!(actual, expected);
+    }
+}
+
+#[test]
 fn area_weighted_normals_and_nonmanifold_edge_uses() {
     let vertices = vec![
         [0., 0., 0.],

@@ -39,7 +39,7 @@ Use the same terms for measured objects and imaginary ones.
 | Subdivision level | One refinement step that splits faces and computes new vertex positions. |
 | Limit surface | Surface approached by continued subdivision, sampled at a requested resolution. |
 | Artifact | An immutable result that the core can store, reload and count against its cache budget, such as the mesh returned by `box`. |
-| Store | The project folder's collection of objects, literals, recipes and revisions, each addressed by identity. |
+| Store | The project folder's collection of objects, measurements, literals, recipes and revisions, each addressed by identity. |
 | Session | A host's registry, store and object cache for one project folder, shared across edits. |
 | Engine | Shared request handler for one project, including the core and its helpers. |
 | Core | Rust library that validates recipes, manages sessions, stores revisions and reuses unchanged artifacts. |

@@ -147,7 +147,7 @@ fn edited_branch_reuses_unchanged_disk_objects_across_processes() {
             ("box", "disk"),
             ("translate", "computed"),
             ("rotate", "computed"),
-            ("box", "disk")
+            ("box", "measurements")
         ]
     );
     for (i, event) in events.iter().enumerate() {

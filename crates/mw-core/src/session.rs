@@ -108,13 +108,54 @@ impl<T: Artifact> Session<T> {
         &self.stats
     }
 
-    /// Evaluate only the requested part. A hit skips the entire input subgraph.
-    pub fn evaluate(&mut self, scene: &Scene, part: &str) -> Result<Arc<T>> {
+    fn output<'a>(&self, scene: &'a Scene, part: &str) -> Result<&'a String> {
         self.check_scene(scene)?;
-        let label = scene
+        scene
             .outputs
             .get(part)
-            .ok_or_else(|| Error::new(format!("unknown part {part}")))?;
+            .ok_or_else(|| Error::new(format!("unknown part {part}")))
+    }
+
+    fn visit(&mut self, node: &Node, source: CacheSource, start: Instant) {
+        self.stats.record(OperationStats {
+            operation: node.op.clone(),
+            node: node.id,
+            source,
+            elapsed_ns: start.elapsed().as_nanos() as u64,
+        });
+    }
+
+    /// Record a visit only on a hit. A miss goes through normal evaluation.
+    pub fn cached_measurements(
+        &mut self,
+        scene: &Scene,
+        part: &str,
+        valid: impl FnOnce(&serde_json::Value) -> bool,
+    ) -> Option<serde_json::Value> {
+        let node = &scene.nodes[self.output(scene, part).ok()?];
+        let start = Instant::now();
+        let measurements = self.store.measurements(node.id).filter(valid)?;
+        self.visit(node, CacheSource::Measurements, start);
+        Some(measurements)
+    }
+
+    /// Remember a part's measurements. Fail only if its artifact cannot be kept on disk.
+    pub fn save_measurements(
+        &self,
+        scene: &Scene,
+        part: &str,
+        artifact: &T,
+        measurements: &serde_json::Value,
+    ) -> Result<()> {
+        let label = self.output(scene, part)?;
+        self.store
+            .save_measurements(scene.nodes[label].id, artifact, measurements)
+            .map_err(|e| scene.error(label, e.to_string()))
+    }
+
+    /// Evaluate only the requested part. A hit skips the entire input subgraph.
+    pub fn evaluate(&mut self, scene: &Scene, part: &str) -> Result<Arc<T>> {
+        let label = self.output(scene, part)?;
         let mut stack = vec![(label, false)];
         let mut values = Vec::new();
         while let Some((name, ready)) = stack.pop() {
@@ -139,16 +180,12 @@ impl<T: Artifact> Session<T> {
             {
                 self.cache.insert(node.id, value.clone());
             }
-            self.stats.record(OperationStats {
-                operation: node.op.clone(),
-                node: node.id,
-                source: if value.is_err() {
-                    CacheSource::Failed
-                } else {
-                    source
-                },
-                elapsed_ns: start.elapsed().as_nanos() as u64,
-            });
+            let source = if value.is_err() {
+                CacheSource::Failed
+            } else {
+                source
+            };
+            self.visit(node, source, start);
             values.push(value.map_err(|e| scene.error(name, e))?);
         }
         Ok(values.pop().unwrap())
