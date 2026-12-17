@@ -62,6 +62,8 @@ or encoding error fails that request. See the
 [decision and measured cost](adr/0020-engine-interface.md). One-shot commands use the engine in process.
 
 The [Python host](adr/0021-python-host.md) generates methods on `Scene` and `Node` from the registry.
+These two Python classes record calls before validation. The engine prepares the validated
+[scene and nodes](../CONTEXT.md) at `run()`.
 Each call checks argument names and types and records a versioned node with its Python file and line.
 `Scene.run()` sends one `run` request for value checks and evaluation and returns a revision.
 Reopening a revision reads part IDs with `show`. Call `describe()` for measurements.

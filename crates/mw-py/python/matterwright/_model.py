@@ -15,7 +15,7 @@ from ._engine import (
     Path,
     Record,
     Revision,
-    identity,
+    revision_id,
     open_engine,
     request,
 )
@@ -23,8 +23,13 @@ from ._engine import (
 CATALOG: dict[str, Record] = json.loads(_native.catalog())
 
 
+def _integer(value: Any) -> bool:
+    # A Boolean is an int in Python and a different kind in the catalog.
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
 def _number(value: Any) -> bool:
-    return type(value) in (int, float)
+    return _integer(value) or isinstance(value, float)
 
 
 def _vector(value: Any) -> bool:
@@ -36,7 +41,7 @@ def _valid(kind: str, value: Any) -> bool:
         case "float":
             return _number(value)
         case "integer":
-            return type(value) is int
+            return _integer(value)
         case "boolean":
             return type(value) is bool
         case "text":
@@ -51,7 +56,7 @@ def _valid(kind: str, value: Any) -> bool:
             if kind == "points":
                 return all(map(_vector, value))
             return all(
-                isinstance(face, (list, tuple)) and all(type(i) is int for i in face)
+                isinstance(face, (list, tuple)) and all(map(_integer, face))
                 for face in value
             )
     return False
@@ -101,7 +106,7 @@ class Scene(_Operations):
         self._declared = set()
 
     def _label(self, node: Node, operation: str) -> str:
-        if not isinstance(node, Node) or node._scene is not self:
+        if not isinstance(node, Node) or node._scene is not self or node._label not in self._nodes:
             raise Error(f"{operation}: expected a node from this scene")
         return node._label
 
@@ -127,7 +132,7 @@ class Scene(_Operations):
             "outputs": self._outputs,
         }
         result = request(
-            self._engine, "run", recipe=recipe, parent=identity(parent), parts=parts, stats=stats
+            self._engine, "run", recipe=recipe, parent=revision_id(parent), parts=parts, stats=stats
         )
         return Revision(self._engine, result)
 

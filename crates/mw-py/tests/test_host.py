@@ -1,5 +1,6 @@
 """Exercise the installed wheel, including both recipe front ends in fresh stores."""
 
+import enum
 import importlib
 import inspect
 import json
@@ -27,6 +28,10 @@ def check(part, kind, value, units="", **fields):
         "units": units,
         "required": True,
     }
+
+
+class Half(float):
+    pass
 
 
 class Host(unittest.TestCase):
@@ -157,6 +162,9 @@ class Host(unittest.TestCase):
         changed = "\n".join(lines)
         with patch.object(_reference, "request", return_value={"text": changed}):
             self.assertIn('scene.part("mat", scene.grid())', mw.reference())
+        lines[first] = json.dumps({"request": "run", "script": 'a=grid\npart "red=box"=a'})
+        with patch.object(_reference, "request", return_value={"text": "\n".join(lines)}):
+            self.assertIn('scene.part("red=box", scene.grid())', mw.reference())
 
     def test_twins(self):
         for path in EXAMPLES.glob("*.mw"):
@@ -326,7 +334,7 @@ class Host(unittest.TestCase):
                 s.part("mat", build(s))
                 with self.assertRaisesRegex(mw.Error, reason):
                     s.run()
-        # Every recorded call is checked again, so a corrected part needs a new scene.
+        # The form of every recorded call is checked again, so a corrected part needs a new scene.
         s = mw.Scene(project=self.store)
         s.part("mat", s.box(size=[1, 2]))
         for _ in range(2):
@@ -334,8 +342,13 @@ class Host(unittest.TestCase):
                 s.run()
             s.part("mat", s.box(size=[1, 2, 3]))
         fresh = mw.Scene(project=self.store)
+        unused = fresh.box(size=[-1, 1, 1])
         fresh.part("mat", fresh.box(size=[1, 2, 3]))
         self.assertEqual(fresh.run().parts["mat"]["measurements"]["volume"], 6)
+        # Only evaluation refuses a well-formed value, and only when a part needs the call.
+        fresh.part("bad", unused)
+        with self.assertRaisesRegex(mw.Error, "box.*bad"):
+            fresh.run()
 
     def test_arguments_fail_at_call(self):
         s = self.scene
@@ -354,13 +367,18 @@ class Host(unittest.TestCase):
             (lambda: s.part(12, cube), "part.*name.*str"),
             (lambda: cube.difference(), "difference.*at least 2"),
             (lambda: s.box([1, 2, 3]), "box.*positional"),
+            (lambda: s.flip(_model.Node(s, "absent")), "flip.*node from this scene"),
         ]:
             with self.subTest(reason=reason), self.assertRaisesRegex(mw.Error, reason):
                 call()
         s.part("a", cube.select(group="top", from_="z_max"))
         s.part("b", cube.select(group="top", **{"from": "z_max"}))
+        # Subclasses of int and float are the kinds they extend. A Boolean is not an integer.
+        s.part("c", s.sphere(rings=enum.IntEnum("Count", {"FOUR": 4}).FOUR, radius=Half(0.5)))
+        s.part("d", s.sphere(rings=4, radius=0.5))
         parts = s.run().parts
         self.assertEqual(parts["a"], parts["b"])
+        self.assertEqual(parts["c"], parts["d"])
 
     def test_diagnostics_and_recovery(self):
         s = self.scene

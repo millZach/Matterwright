@@ -56,7 +56,9 @@ def text() -> str:
     start, run, check, reply = map(json.loads, example.splitlines()[1:])
     assignment, output = start["script"].splitlines()
     operation = _model.spelling(assignment.split("=", 1)[1])
-    part = output.removeprefix("part ").split("=", 1)[0]
+    name = output.removeprefix("part ")
+    # The script quotes a part name as JSON when it is not a plain word.
+    part = json.JSONDecoder().raw_decode(name)[0] if name[:1] == '"' else name.split("=", 1)[0]
     operations = "\n".join(map(_operation, _model.CATALOG.values()))
     aliases = ", ".join(f"{alias} for {name}" for name, alias in _model.ALIASES.items())
     spellings = f" Use {aliases}." if aliases else ""
@@ -64,7 +66,7 @@ def text() -> str:
 scene = mw.Scene({_args(_model.Scene)})
 scene.part({_args(_model.Scene.part)}) names an output (at least one). scene.inputs[name] = '64hex' records provenance.
 Each part name can be declared once, then reused after scene.run() succeeds or fails.
-run() checks every call made on the scene, used or not. After a bad value, start a new Scene.
+run() checks the form of every recorded call, used or not. After a malformed argument, start a new Scene.
 Each call below returns a mesh node. Pass mesh nodes positionally, then keyword parameters.
 mesh.op(...) means scene.op(mesh, ...). *more repeats the last mesh zero or more times.
 Replace bare type names with required arguments. Other values show defaults and types.

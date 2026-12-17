@@ -74,19 +74,19 @@ class Revision:
         return self._send("describe", parts=parts, pair_budget=pair_budget)
 
     def check(self, checks: list[Record], before: "Revision | str | None" = None) -> Record:
-        return self._send("check", checks=checks, before=identity(before))
+        return self._send("check", checks=checks, before=revision_id(before))
 
     def sheet(
         self, path: Path, before: "Revision | str | None" = None, options: Record | None = None
     ) -> Record:
         return self._send(
-            "sheet", path=_path("sheet", path), before=identity(before), options=options
+            "sheet", path=_path("sheet", path), before=revision_id(before), options=options
         )
 
     def compare(
         self, before: "Revision | str", region: Record | None = None, samples: int | None = None
     ) -> Record:
-        return self._send("compare", before=identity(before), region=region, samples=samples)
+        return self._send("compare", before=revision_id(before), region=region, samples=samples)
 
     def export(
         self,
@@ -102,7 +102,7 @@ class Revision:
         )
 
 
-def identity(value: Revision | str | None) -> str | None:
+def revision_id(value: Revision | str | None) -> str | None:
     return value.id if isinstance(value, Revision) else value
 
 

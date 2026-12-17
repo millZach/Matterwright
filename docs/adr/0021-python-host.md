@@ -8,6 +8,10 @@ JSON and an engine with one JSON request method. Release the interpreter lock wh
 store and handling requests. Maturin builds a stable ABI wheel for CPython 3.11 and later on
 each system. Leave ordinary Cargo builds with their usual linking for Rust tests.
 
+PyO3's build script depends on `target-lexicon`, licensed `Apache-2.0 WITH LLVM-exception`.
+The exception only adds permissions to Apache-2.0, and the crate runs at build time.
+Following [the license check](0011-license-check.md), allow it for that crate and version only.
+
 Generate scene methods at import and node methods for operations with inputs. Use the same
 trailing underscore in methods and the guide for Python keywords and names reserved by the
 builder or mesh inputs. Chaining supplies the first input. Check argument names, types and
