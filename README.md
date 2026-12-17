@@ -4,7 +4,7 @@
 
 The goal is to keep system RAM use low while agents model, inspect and revise scenes. Agents will be able to build, rig, animate, light and render a scene from a text brief alone. Photographs, drawings and dimensions can guide the work. Blender will be needed only to export an editable `.blend` file.
 
-**Status** · The [stage 1 engine](docs/architecture.md) accepts scripts, [Python calls](crates/mw-py/README.md) and JSON recipes, saves revisions, checks geometry, makes CPU review sheets and verifies GLB exports. This project counted 30 operations with `mw ops`. Comparative benchmarks remain open.
+**Status** · The [stage 1 engine](docs/architecture.md) accepts scripts, [Python calls](crates/mw-py/README.md) and JSON recipes, saves revisions, checks geometry, makes CPU review sheets and verifies GLB exports. This project counted 30 operations with `mw ops`. In [this project's benchmark](crates/mw-bench/README.md) on one Windows laptop, modeling half-million-face meshes peaked at an estimated 19% to 28% of headless Blender's RAM, and Blender revised them about ten times faster.
 
 ## Try a script
 
@@ -67,9 +67,9 @@ Use `mw reference` or `python -m matterwright reference` to read the correspondi
 
 This project [measured the server](crates/mw-engine/README.md#process-measurements) on one Windows laptop. In release mode it stayed below 5.39 MiB while a helper peaked near 402 MiB during subdivision.
 
-To finish [stage 1](docs/plan.md#stages), build the benchmark harness. Test the core on three unfamiliar inputs. Revise a measured assembly, a deforming organic form and an invention described only in words. Check both the intended change and what should have stayed fixed.
+To finish [stage 1](docs/plan.md#stages), test the core on three unfamiliar inputs. Revise a measured assembly, a deforming organic form and an invention described only in words. Check both the intended change and what should have stayed fixed.
 
-Measure RAM use and edit speed against headless Blender at equivalent geometric accuracy. Compare a Python library and a compact command language on the same briefs using the same operations. Choose between them based on accuracy, token use and retries.
+Compare a Python library and a compact command language on the same briefs using the same operations. Choose between them based on accuracy, token use and retries.
 
 The broader evaluation will repeat at least three tasks per group. In each group, at least two independently authored briefs will stay hidden from developers until the interface is frozen. See [How to avoid designing for a single example](docs/plan.md#how-to-avoid-designing-for-a-single-example) for the full evaluation plan.
 

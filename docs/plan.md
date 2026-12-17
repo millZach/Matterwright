@@ -90,7 +90,9 @@ Selective detail reduced measured RAM by 29%. After restoring full detail, all 2
 
 **Our estimate.** Flat position and index arrays for the same 2.06 million faces would take roughly 60 MB. This covers only the arrays.
 
-**Proposed targets.** We have yet to measure these capabilities. Keep idle engine RAM under 50 MiB. With no helpers running, this is the core’s RAM alone. Use at least 50% less RAM than headless Blender on equivalent modeling workloads. Complete routine geometry revisions in under 100 ms at equivalent geometric accuracy. Run the core workflow without Blender.
+**Proposed targets.** Keep idle engine RAM under 50 MiB. With no helpers running, this is the core’s RAM alone. Use at least 50% less RAM than headless Blender on equivalent modeling workloads. Complete routine geometry revisions in under 100 ms at equivalent geometric accuracy. Run the core workflow without Blender.
+
+**Measured against the targets.** This project ran [mw-bench](../crates/mw-bench/README.md) once on a Windows laptop with no other build or test running. It compared the median server tree peak, an estimate, with the lower Blender median at matching geometry. Idle RAM was 4.82 MiB. Peaks on the three large subdivision workloads were 19% to 28% of Blender's. The reading on the small gauge was incomplete, so its RAM verdict is withheld. Median gauge revisions took 14 ms. Revisions of a 516,096-face mesh took 133 ms to 164 ms and missed the target. Blender completed them in 13 ms to 18 ms.
 
 ## Efficient visual feedback
 
@@ -157,6 +159,6 @@ A generic rule that rejects detached parts would mark a required design feature 
 
 ## Evidence and limits
 
-The standalone engine has yet to be built or measured. Our RAM measurements cover only headless Blender. The [Sculta family’s benchmarks](research.md) are self-reported. We have yet to run those engines.
+One benchmark on one Windows laptop is this project's only measurement of the stage 1 engine against Blender. The earlier RAM table covers only headless Blender. The [Sculta family’s benchmarks](research.md) are self-reported. We have yet to run those engines.
 
 The [desk-lamp study](https://github.com/millZach/Matterwright/archive/refs/tags/prototype/visual-feedback.zip) is a synthetic illustration of visual feedback. It is excluded from the generalization results. Review of the initial design exposed three traps. Test combined errors, check landmarks independently and distinguish anchor alignment from surface contact. The study handles 2D translation with known scale and orientation, supplied landmarks and two coaxial contact faces. It cannot establish automatic photo interpretation, general collision detection or modeling quality.
