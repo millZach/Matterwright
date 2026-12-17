@@ -23,9 +23,10 @@ of one. Idle has no geometry to reduce. Defaults are five repeats at scale one.
 Each repetition uses fresh processes and stores. The OS file cache may stay warm.
 Idle uses a local `reference` request and an empty factory-started Blender scene.
 Each `mw serve` run starts a helper. Edits name their parent. The one-shot column uses `mw run`.
-Both save revisions, reload unchanged outputs from disk (three on a Four edit) and measure each
-selected mesh. Blender retains unchanged evaluated objects in memory. Data reads the evaluated
-mesh directly. Copy uses `to_mesh()` and clears it after each object.
+Both save revisions and measure each changed selected mesh. They answer unchanged selected
+parts from [stored measurements](../../docs/adr/0024-stored-measurements.md) without loading
+them (three on a Four edit). Blender retains unchanged evaluated objects in memory. Data reads
+the evaluated mesh directly. Copy uses `to_mesh()` and clears it after each object.
 Both warm clocks stop at a complete reply line, before JSON decoding. Every peak includes idle RAM.
 
 - **One** subdivides a closed 6 × 6 × 18 box grid of 504 quads at level 5. The revision moves

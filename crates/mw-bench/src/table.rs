@@ -135,7 +135,7 @@ pub fn render(r: &Results) -> Result<String> {
     );
     writeln!(
         out,
-        "Median (minimum–maximum). Start is cold to ready. Build and edit use warm processes except for **mw run**, which includes launch and exit on every call. Its start cell is OS spawn time only. Edit pools all revisions.\n\nEvery peak includes idle memory. Modeled **mw serve** peaks are tree estimates. Each modeling request in mw (a fresh helper for serve) saves a revision, reloads unchanged outputs from disk and measures selected parts, while Blender retains unchanged evaluated meshes in memory.\n"
+        "Median (minimum–maximum). Start is cold to ready. Build and edit use warm processes except for **mw run**, which includes launch and exit on every call. Its start cell is OS spawn time only. Edit pools all revisions.\n\nEvery peak includes idle memory. Modeled **mw serve** peaks are tree estimates. Each modeling request in mw (a fresh helper for serve) saves a revision, measures changed selected parts and answers unchanged ones from stored measurements without loading them, while Blender retains unchanged evaluated meshes in memory.\n"
     )?;
     if legacy {
         writeln!(

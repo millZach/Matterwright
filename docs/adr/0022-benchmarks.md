@@ -6,8 +6,9 @@
 revise a model. Use a fresh project and processes for each repetition. Time startup to a
 ready response separately from the first build and each edit. In the persistent comparison
 both hosts are ready when the timer starts. Stop both clocks at receipt of a complete
-reply line, before decoding JSON. Matterwright starts a fresh helper, reloads unchanged
-outputs from disk, measures selected meshes and saves a revision. Blender retains unchanged
+reply line, before decoding JSON. Matterwright starts a fresh helper, measures changed
+selected meshes, answers unchanged ones from
+[stored measurements](0024-stored-measurements.md) and saves a revision. Blender retains unchanged
 evaluated objects in memory. Check the build and edit counts per trial before pooling.
 Show one-shot commands separately because each includes a new process. Keep both Blender
 paths, direct access to the evaluated mesh and a temporary mesh copy.
