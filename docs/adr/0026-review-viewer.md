@@ -28,6 +28,13 @@ original mesh or the distance to that part in the new revision.
 
 ## Consequences
 
+Each redraw casts at most one visibility ray per pin. A pin viewed from behind its
+saved face needs no ray. For earlier pins the page also checks once per revision
+whether the named part still touches the spot. Bounds over runs of 256 triangles
+let rays skip whole regions of a large mesh. With ten pins, this project measured
+the median redraw callback increasing by 0.3 ms on the plug gauge and 1.0 ms on
+Benchmark One. The bounds on One cost an estimated 94.5 KiB.
+
 The browser holds the GLB buffers and graphics resources for both versions during comparison.
 Changes to the exporter layout need corresponding reader tests. The project keeps generated
 GLBs, pictures and a mutable record of notes and answers. They do not participate in geometry

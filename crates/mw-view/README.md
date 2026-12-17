@@ -1,9 +1,12 @@
 # mw-view
 
-A person opens a link, turns a model and taps a surface. The page saves each note and
-picture immediately. On a comparison link, Before and After share the view. Earlier
-pins keep their original coordinates. Choose a note to recall the view, answer Fixed
-or Still wrong, or tap the newer version to add a note.
+Open a link, turn the model and tap a surface. Zoom keeps the spot under your pointer
+or between your fingers. The page saves each note and picture immediately. Tap a pin
+or anywhere on its note card to return to the saved view. Covered pins look faint
+but still respond to a tap. Before and After share the view and keep earlier pins in
+place. In After, a pin under its own part's new surface stays solid from the side you
+marked unless another part blocks it. Answer Fixed or Still wrong, or tap the newer
+version to add a note.
 
 ```sh
 mw review <revision>
@@ -33,6 +36,7 @@ These are design choices. See [the engine](../mw-engine/README.md) and
   The request returns the full current lists in save order, including on timeout.
   Pin numbers increase across the project. A new answer replaces the previous answer
   for that pin and newer revision. Removing a note removes its picture and answers.
+  Removal still works if the picture is already gone.
 - A pin has `number`, `revision`, `part`, `point`, `normal`, `camera`, `note` and the
   project-relative `picture`. Camera fields are `eye`, `target`, `up`, `vertical_fov_degrees`
   and canvas `size` in pixels. Positions use scene units and +Z up. The engine adds
@@ -41,8 +45,9 @@ These are design choices. See [the engine](../mw-engine/README.md) and
   and `missing`. A missing part has null distance. Only notes made on the requested
   revision appear in its `pins` list.
 - Keep the project private. Under `review/`, `pins.json` and the numbered PNGs are durable.
-  Writes replace the JSON by rename after the picture is closed. A crash can leave an
-  orphan picture. Each write reads and replaces the complete list. The generated GLBs
+  The server writes or deletes the picture before replacing the JSON by rename. A crash
+  during creation can leave an orphan picture. A crash during removal can leave a note
+  without its picture. Each write reads and replaces the complete list. The generated GLBs
   and descriptions persist on disk. Server state contains live tokens until shutdown.
 - The page uses relative URLs. GET routes are the page, `scene`, `model`, `before`,
   `pins` and `picture?pin=<number>`. POST `pin` takes one UTF-8 note JSON line, LF and
@@ -72,3 +77,11 @@ after drawing, an estimate of time to first picture. Reading ten distinct pins t
 1,041.9 ms wall time including process launch. The highest observed process peak working
 set was 58.27 MiB. These are individual runs. Browser memory and startup vary with
 graphics backend, viewport and prior activity.
+
+This project measured three fresh Edge launches before and three after adding covered
+pins and pointer zoom. Median browser working sets changed from 453.53 to 453.58 MiB
+for the empty tab, 519.46 to 503.08 MiB for the gauge and 680.46 to 679.45 MiB for One.
+Each change was smaller than the spread between runs. In the same tests, median
+redraw time in the page script while turning with ten pins rose from 1.1 to 1.4 ms
+on the gauge and from 1.2 to 2.2 ms on One. The block bounds on One use an estimated
+94.5 KiB.

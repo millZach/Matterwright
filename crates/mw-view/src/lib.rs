@@ -226,10 +226,14 @@ impl Records {
 
     fn remove(&mut self, root: &Path, pair: Pair, number: u64) -> io::Result<()> {
         self.find(pair, number)?;
+        if let Err(e) = fs::remove_file(root.join(picture(number)))
+            && e.kind() != io::ErrorKind::NotFound
+        {
+            return Err(e);
+        }
         self.pins.retain(|p| p.number != number);
         self.answers.retain(|a| a.pin != number);
-        self.save(root)?;
-        fs::remove_file(root.join(picture(number)))
+        self.save(root)
     }
 
     fn visible(mut self, pair: Pair) -> Self {
