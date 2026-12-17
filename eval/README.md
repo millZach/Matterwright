@@ -23,7 +23,7 @@ Report first delivery and revision separately by task, group and language, inclu
 
 ## Grading files
 
-Run `python eval/tools/verify_targets.py` from the repository root. It checks recorded arithmetic, stated tolerances and verbatim source sentences. It also checks the regions it can derive from a brief: the stamp's pads and clipped edge, the choir's treads, the molar's two sides and the city's tower lines. A reviewer still checks every other region and whether each sentence supports the measurement, its thresholds and its interpretation in context.
+Run `python eval/tools/verify_targets.py` from the repository root. It checks recorded arithmetic, stated tolerances, verbatim source sentences and the stamp's input digest. It also checks the stamp's pads and clipped edge, the choir's treads, the molar's two sides, the manatee's paddle sections and the city's tower lines. A reviewer still checks every other region and whether each sentence supports the measurement, its thresholds and its interpretation in context.
 
 ### Grading a delivery
 
@@ -92,6 +92,7 @@ Only the following kinds are used. Fields in the middle column supplement the co
 | --- | --- | --- |
 | `extent` | `axis`, `stat`, optional `region` and `against` | Minimum coordinate (`min`), maximum (`max`) or their difference (`span`) across selected surfaces along `x`, `y` or `z`. With `against: initial`, report the absolute difference between that statistic in the revision and the first GLB, using the same parts and region in both. An empty selection is undefined. |
 | `extent` with `compare` | `axis`, `stat`, optional `region`, `compare` | Count nonempty selections whose extent satisfies the comparison in this delivery. |
+| `extent` with `section` | `axis`, `stat`, optional `region`, `section` | Greatest span at a single station (`span`), or least absolute midpoint offset among stations attaining that span (`center_error`), in mm or cm. |
 | `shells` | None | Number of edge-connected triangle components within the named part. |
 | `handles` | One part | Sum of `1 − (V − E + F) / 2` over the part's shells, in `count`. |
 | `boundaries` | None | Number of simple loops of free edges across that part's shells. Zero means closed. |
@@ -102,6 +103,11 @@ Only the following kinds are used. Fields in the middle column supplement the co
 | `radial_error` | `plane`, `select`, `radius` | Worst absolute difference between the prescribed radius and distance to the coordinate axis normal to the section, over the full axial span defined below. |
 | `occupied` | `plane`, `at` | Count holes in the first part's section that each wholly contain exactly one outer contour of the second part. The entire contour must lie strictly inside the hole's loop and strictly outside every island of the first part within it. |
 | `surface_error` | `against`, optional `region`, plus `plane` and `at` for reflection | Symmetric surface distance as defined below. |
+| `surface_error` against an input | `against: "input"`, `obj`, `sha256`, optional `region` | Symmetric surface distance from one named part to the entire supplied OBJ, in mm or cm. Use `min: 0` and `max: 0`. |
+
+For `extent` with `section`, set `section.select` to `widest` and `section.plane` to a coordinate axis different from `axis`. Omit `compare` and `against`. Clip the named surfaces first. At each coordinate along the plane axis, take the minimum and maximum along the measurement axis at that same station. A point has span zero. Ignore empty stations. An entirely empty selection is undefined. Open surfaces and stations on the clipping boundary count. The row's `station` names a station that attains the result, for either statistic, as an exact rational string in the check's units. When several do, it is the one with the lowest coordinate.
+
+For `center_error` only, supply a numeric `section.center` in the check's units. Compare it with the midpoint of the two extrema at a widest station. Any tied widest station may give the best center, including one between vertices on a plateau. Ties are exact. Rounding in a delivered file usually leaves a single widest station, so a plateau whose midpoint drifts is judged at whichever station the stored numbers make widest. The grader merges exact piecewise linear envelopes of projected edges and checks their crossings, isolated stations and constant-width intervals.
 
 For `extent` with `compare`, use `count` and omit `against`. The first part supplies the left statistic in the stated region. Set `compare.op` to `lt`, `gt` or `ge` for <, > or ≥. Compare stored values exactly, without a margin.
 
@@ -132,7 +138,12 @@ For `radial_error`, take the supremum over every section strictly between the pa
 For `surface_error`, take the maximum of the two directed Hausdorff distances. Each direction uses the supremum over the entire source surface of the nearest distance to the other triangle surface. Vertex order, density and face indices need not match. Two empty clips have zero distance. If only one is empty the comparison fails.
 
 - With `against: initial`, compare each listed part to the same name in the first GLB. Apply the same region to both surfaces and take the largest per-part error.
+- With `against: input`, clip the part and the supplied surface to the same region. Only the export allowance applies, using the delivered part alone before clipping. This check is independent of the first delivery. An unreadable, changed, malformed or empty reference gives `no_evidence` only for its dependent rows.
 - With `against: mirror`, reflect the first listed part across the specified plane, then clip both surfaces to the region and compare them in the same delivery. Reflection maps the chosen coordinate to twice `at` minus that coordinate.
 - For `ratio`, divide the distance by the diagonal of the axis-aligned bounding box of all listed initial parts together before clipping. A zero diagonal is undefined.
+
+Set `obj` to one sibling file name ending in `.obj` in the checks directory. On every platform the name must also be usable on Windows: no `\ / : * ? " < > |` or control characters, no device name such as `CON.obj`, and at least one character before `.obj`. Paths, drives, streams, folders, links that leave the directory or form a circle and aliases of `--out` are invalid. An invalid name is an error in the check file and nothing is graded. These rules cover every record of both phases, also when only the first delivery is given. Set `sha256` to the 64 lowercase hexadecimal digits of the file's SHA-256 after replacing CRLF with LF and changing nothing else. The row's `input` records the file name (`obj`), raw byte count (`bytes`), raw `sha256`, `normalized_sha256` and any discarded triangles in `notes`.
+
+The grader reads UTF-8 OBJ with lines ended by LF or CRLF, fields separated by spaces or tabs, blank lines, `#` comments, ignored `o` labels, `v` followed by three finite decimal coordinates and `f` followed by three positive one-based indices into preceding vertices. Other records, external references and a carriage return elsewhere are unsupported. Coordinates are exact in the check's frame and units. At least one triangle must have nonzero area before clipping.
 
 A numerical pass establishes only the measured requirements. In particular, a view-only edit is checked for unchanged geometry here. Delivery of the new view is separate review evidence.

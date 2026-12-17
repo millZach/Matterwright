@@ -25,6 +25,21 @@
       "source": "Keep that solid blank exactly as supplied, including its clipped front left corner, in both editions."
     },
     {
+      "name": "supplied stock",
+      "kind": "surface_error",
+      "parts": [
+        "Stock"
+      ],
+      "against": "input",
+      "obj": "blank.obj",
+      "sha256": "a3bb5001d5ed0a7c8eaffe6e1c0eb94fb96fd60beef5df079c4684735af70865",
+      "min": 0,
+      "max": 0,
+      "units": "mm",
+      "required": true,
+      "source": "Keep that solid blank exactly as supplied, including its clipped front left corner, in both editions."
+    },
+    {
       "name": "Code shells",
       "kind": "shells",
       "parts": [

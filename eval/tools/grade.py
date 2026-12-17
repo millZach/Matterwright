@@ -19,15 +19,17 @@ if __name__ == "__main__":
 from distance import gap2, hausdorff2
 from geometry import Undefined, bounds, clip, norm2, require, sqrt_bounds, sub
 from glb import Delivery, parse
+from obj import read_inputs, validate_input
 from sections import occupied, radial
 from topology import Part
+from widest import closest, lowest, widest
 
 VERSION = "1.0"
 COMMON = ("name", "kind", "parts", "units", "required")
 PER_METER = {"mm": 1000, "cm": 100}
 OPERATORS = {"lt": operator.lt, "gt": operator.gt, "ge": operator.ge}
 FIELDS = {
-    "extent": ({"axis", "stat"}, {"region", "against", "compare"}),
+    "extent": ({"axis", "stat"}, {"region", "against", "compare", "section"}),
     "shells": (set(), set()),
     "handles": (set(), set()),
     "boundaries": (set(), set()),
@@ -69,6 +71,22 @@ def validate_compare(c):
         validate_region(rhs.get("region", {}))
 
 
+def validate_section(c):
+    section = c["section"]
+    require(isinstance(section, dict) and not {"compare", "against"} & c.keys(),
+            "invalid section or comparison")
+    require(section.get("plane") in ("x", "y", "z") and section["plane"] != c["axis"],
+            "section plane must differ from extent axis")
+    require(section.get("select") == "widest", "expected widest section")
+    fields = {"plane", "select"}
+    if c["stat"] == "center_error":
+        fields.add("center")
+        require(number(section.get("center")), "expected numeric section center")
+    else:
+        require(c["stat"] == "span", "expected span or center_error")
+    require(section.keys() == fields, "invalid section fields")
+
+
 def validate(c, revision):
     kind, parts, units = c["kind"], c["parts"], c["units"]
     require(kind in FIELDS, "unknown kind")
@@ -76,9 +94,11 @@ def validate(c, revision):
     against = c.get("against")
     if "against" in c:
         require((against == "initial" and revision) or
-                (against == "mirror" and kind == "surface_error"), "invalid comparison")
+                (against in ("mirror", "input") and kind == "surface_error"), "invalid comparison")
     if against == "mirror":
         need = need | {"plane", "at"}
+    if against == "input":
+        need = need | {"obj", "sha256"}
     fields = set(COMMON) | {"source"} | need
     if "target" in c:
         fields |= {"target", "tolerance"}
@@ -91,7 +111,10 @@ def validate(c, revision):
     require(fields <= c.keys() <= fields | optional, f"invalid fields for {kind}")
     require(isinstance(parts, list) and parts and all(isinstance(p, str) and p for p in parts)
             and (against == "mirror" or len(parts) == len(set(parts))), "invalid parts")
-    if kind in ("clearance", "occupied") or against == "mirror":
+    if against == "input":
+        require(len(parts) == 1, "input comparison needs one part")
+        validate_input(c)
+    elif kind in ("clearance", "occupied") or against == "mirror":
         require(len(parts) == 2, "expected two parts")
     elif kind not in ("contacts", "extent", "surface_error"):
         require(len(parts) == 1, "expected one part")
@@ -104,7 +127,7 @@ def validate(c, revision):
         validate_compare(c)
     elif kind in ("extent", "surface_error", "radial_error", "clearance"):
         valid = {"mm", "cm"}
-        if kind == "surface_error":
+        if kind == "surface_error" and against != "input":
             valid.add("ratio")
     require(units in valid, "incorrect units")
     if "compare" in c or kind == "handles" or (kind == "contours" and "region" in c):
@@ -114,7 +137,9 @@ def validate(c, revision):
     for k in ("axis", "plane"):
         if k in c:
             require(c[k] in ("x", "y", "z"), "invalid axis")
-    if "stat" in c:
+    if "section" in c:
+        validate_section(c)
+    elif "stat" in c:
         require(c["stat"] in ("min", "max") or (kind == "extent" and c["stat"] == "span"),
                 "unknown statistic")
     if "select" in c:
@@ -236,7 +261,12 @@ class EmptyMismatch(Undefined):
 def surface(c, parts, current, first, factor, reference, limits):
     mirror = c["against"] == "mirror"
     pairs = [parts] if mirror else zip(parts, reference)
-    common = current.grid if mirror else math.lcm(current.grid, first.grid)
+    if c["against"] == "input":
+        # OBJ axes already match. Convert its grid from steps per unit to steps per meter.
+        other_grid = reference[0].grid * factor
+    else:
+        other_grid = current.grid if mirror else first.grid
+    common = math.lcm(current.grid, other_grid)
     scale = Q(factor, common)
     box = region(c, scale)
     unit2 = scale**2
@@ -260,7 +290,7 @@ def surface(c, parts, current, first, factor, reference, limits):
     low = high = 0
     for a, b in pairs:
         left = list(selected(a, common//current.grid, mirror))
-        right = list(selected(b, common//(current.grid if mirror else first.grid)))
+        right = list(selected(b, common//other_grid))
         if not left or not right:
             if left or right:
                 raise EmptyMismatch("only one clipped surface is empty")
@@ -332,12 +362,31 @@ def decimal_interval(x):
     return Q(n, k), Q(n+1, k)
 
 
-def result(c, current, first, default):
+def section_extent(c, parts, scale, profiles):
+    section = c["section"]
+    plane, axis = "xyz".index(section["plane"]), "xyz".index(c["axis"])
+    box = region(c, scale)
+    key = tuple(parts), plane, axis, tuple(sorted(box.items()))
+    if key not in profiles:
+        profiles[key] = widest(parts, plane, axis, box)
+    width, stations = profiles[key]
+    if c["stat"] == "center_error":
+        value, station = closest(stations, section["center"]/scale)
+    else:
+        value, station = width, lowest(stations)
+    return value*scale, str(station*scale)
+
+
+def result(c, current, first, default, inputs, profiles):
     row = {key: c[key] for key in COMMON}
     row.update(status="no_evidence", value=None, uncertainty=None, accepted=accepted(c)[0],
                reason=None)
     reference = first if c.get("against") == "initial" or c["units"] == "ratio" else None
     try:
+        if c.get("against") == "input":
+            obj = inputs[c["obj"]]
+            row["input"] = dict(obj=c["obj"], **obj.file)
+            obj.verify(c)
         delivery = "revised" if reference is not None and reference is not current else None
         parts = [current.part(name, delivery) for name in c["parts"]]
         factor = PER_METER.get(c["units"].removesuffix("3"), default)
@@ -347,7 +396,12 @@ def result(c, current, first, default):
         reported = (decimal_interval(limits[0])[0],
                     None if limits[1] is None else decimal_interval(limits[1])[1])
         row["accepted"] = reported
-        if "compare" in c:
+        if c.get("against") == "input":
+            low, high = surface(c, parts, current, None, factor, [obj], limits)
+        elif "section" in c:
+            low, row["station"] = section_extent(c, parts, scale, profiles)
+            high = low
+        elif "compare" in c:
             low, row["operands"] = compare_extents(c, parts, scale, factor)
             high = low
         else:
@@ -372,8 +426,9 @@ def result(c, current, first, default):
     return row
 
 
-def phase(checks, current, first, default):
-    rows = [result(c, current, first, default) for c in checks]
+def phase(checks, current, first, default, inputs):
+    profiles = {}
+    rows = [result(c, current, first, default, inputs, profiles) for c in checks]
     counts = Counter(row["status"] for row in rows)
     return dict(file=current.file, accepted=all(not r["required"] or r["status"] == "pass"
                                                for r in rows),
@@ -381,11 +436,12 @@ def phase(checks, current, first, default):
                 notes=sorted(current.notes), results=rows)
 
 
-def grade(path, initial, revision=None):
+def grade(path, initial, revision=None, *, out=None):
     facts, doc, edits = read_checks(path)
     start, rev = doc["initial"], doc["revision"]
     # Replacing by name can put the replacements in a different order.
     records = start + rev["replace"] + rev["preserve"]
+    inputs = read_inputs(path, records, out)
     # Resolve the assignment's complete name set in both files, even for a single phase.
     names = {name for c in records for name in c["parts"]}
     # Count and ratio checks inherit the assignment's length unit, defaulting to mm.
@@ -395,10 +451,10 @@ def grade(path, initial, revision=None):
             default = PER_METER[c["units"].removesuffix("3")]
             break
     first = Delivery(initial, names)
-    document = dict(grader=VERSION, checks=facts, initial=phase(start, first, first, default),
+    document = dict(grader=VERSION, checks=facts, initial=phase(start, first, first, default, inputs),
                     revision=None, intentional=doc["intentional"])
     if revision is not None:
-        document["revision"] = phase(edits, Delivery(revision, names), first, default)
+        document["revision"] = phase(edits, Delivery(revision, names), first, default, inputs)
     return document
 
 
@@ -430,7 +486,7 @@ def main():
                 and os.path.samefile(given, args.out):
             parser.error(f"--out would replace the input {given}")
     try:
-        data = encode(grade(args.checks, args.initial, args.revision)) + "\n"
+        data = encode(grade(args.checks, args.initial, args.revision, out=args.out)) + "\n"
         if args.out is None:
             sys.stdout.write(data)
         else:
