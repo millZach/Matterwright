@@ -237,7 +237,7 @@ pub(crate) fn mirror(mut params: Params, inputs: &[Arc<Mesh>]) -> Result<Mesh, S
 
 // Keep only surviving edges. When several creases collapse onto the same edge,
 // use the strongest sharpness, in first surviving face-edge order.
-fn keep_creases(out: &mut MeshBuilder, creases: impl Iterator<Item = Crease>) {
+pub(crate) fn keep_creases(out: &mut MeshBuilder, creases: impl Iterator<Item = Crease>) {
     let mut pending = BTreeMap::new();
     for Crease {
         edge: [a, b],

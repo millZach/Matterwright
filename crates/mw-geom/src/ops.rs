@@ -1,5 +1,5 @@
 use crate::{
-    Mesh, Point,
+    Mesh, Point, faces,
     math::{cross, dot},
     modify, primitives, sweep,
 };
@@ -48,6 +48,22 @@ fn points(name: &'static str) -> Parameter {
         kind: Kind::Points,
         unit: "scene",
         default: None,
+    }
+}
+
+fn text(name: &'static str, default: Option<&str>) -> Parameter {
+    Parameter {
+        name,
+        kind: Kind::Text,
+        unit: "",
+        default: default.map(|s| Value::Text(s.into())),
+    }
+}
+
+fn optional_points(name: &'static str) -> Parameter {
+    Parameter {
+        default: Some(Value::Points(vec![])),
+        ..points(name)
     }
 }
 
@@ -290,6 +306,85 @@ pub fn register(registry: &mut Registry<Mesh>) -> Result<(), String> {
         "Split simple polygons into triangles with the same winding.",
         vec![],
         modify::triangulate,
+    ))?;
+    let group = || text("group", None);
+    let distance = || Parameter {
+        name: "distance",
+        kind: Kind::Float,
+        unit: "scene",
+        default: None,
+    };
+    registry.register(modifier(
+        "select",
+        1,
+        "Name faces filtered by groups, normal cone, centroid bounds and zero-based IDs.",
+        vec![
+            group(),
+            text("from", Some("")),
+            text("subtract", Some("")),
+            vector("normal", "", [0.; 3]),
+            number("angle", "deg", 0.),
+            optional_points("bounds"),
+            Parameter {
+                name: "face_ids",
+                kind: Kind::Faces,
+                unit: "",
+                default: Some(Value::Faces(vec![])),
+            },
+        ],
+        faces::select,
+    ))?;
+    registry.register(modifier(
+        "extrude_faces",
+        1,
+        "Offset a region or individual faces along normals and name the walls.",
+        vec![
+            group(),
+            distance(),
+            switch("individual", false),
+            text("walls", Some("walls")),
+        ],
+        faces::extrude,
+    ))?;
+    registry.register(modifier(
+        "inset_faces",
+        1,
+        "Offset the region boundary inward and name the rim.",
+        vec![group(), distance(), text("rim", Some("rim"))],
+        faces::inset,
+    ))?;
+    registry.register(modifier(
+        "move_faces",
+        1,
+        "Scale and rotate shared vertices about the group centroid or one pivot, then translate.",
+        vec![
+            group(),
+            vector("offset", "scene", [0.; 3]),
+            vector("factors", "", [1.; 3]),
+            vector("axis", "", [0., 0., 1.]),
+            number("angle", "deg", 0.),
+            optional_points("pivot"),
+        ],
+        faces::move_faces,
+    ))?;
+    registry.register(modifier(
+        "delete_faces",
+        1,
+        "Remove grouped faces and unused vertices, leaving openings.",
+        vec![group()],
+        faces::delete,
+    ))?;
+    registry.register(modifier(
+        "crease",
+        1,
+        "Set edge sharpness (zero clears) in boundary, all or angle mode.",
+        vec![
+            group(),
+            text("mode", Some("boundary")),
+            number("angle", "deg", 30.),
+            number("sharpness", "", 1.),
+        ],
+        faces::crease,
     ))
 }
 

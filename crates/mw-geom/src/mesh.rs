@@ -13,15 +13,15 @@ pub struct Crease {
 struct Topology {
     indices: Box<[u32]>,
     offsets: Box<[u32]>,
-    groups: FaceGroups,
-    creases: Box<[Crease]>,
 }
 
-/// Immutable polygons. Transforms allocate positions and share the topology.
-#[derive(Debug, PartialEq)]
+/// Immutable polygons. Edits can share unchanged buffers with their input.
+#[derive(Clone, Debug, PartialEq)]
 pub struct Mesh {
-    positions: Box<[Point]>,
+    positions: Arc<Vec<Point>>,
     topology: Arc<Topology>,
+    groups: Arc<FaceGroups>,
+    creases: Arc<Vec<Crease>>,
 }
 
 fn check_positions(positions: &[Point]) -> Result<(), String> {
@@ -61,13 +61,13 @@ impl Mesh {
             }
         }
         let mesh = Self {
-            positions: positions.into_boxed_slice(),
+            positions: Arc::new(positions.into_boxed_slice().into_vec()),
             topology: Arc::new(Topology {
                 indices: indices.into_boxed_slice(),
                 offsets: offsets.into_boxed_slice(),
-                groups,
-                creases: creases.into_boxed_slice(),
             }),
+            groups: Arc::new(groups),
+            creases: Arc::new(creases.into_boxed_slice().into_vec()),
         };
         mesh.check_creases()?;
         Ok(mesh)
@@ -136,19 +136,46 @@ impl Mesh {
     }
 
     pub fn face_groups(&self) -> &FaceGroups {
-        &self.topology.groups
+        &self.groups
     }
 
     pub fn creases(&self) -> &[Crease] {
-        &self.topology.creases
+        &self.creases
     }
 
     pub fn transform(&self, f: impl Fn(Point) -> Point) -> Result<Self, String> {
-        let positions: Box<[_]> = self.positions.iter().copied().map(f).collect();
+        self.with_positions(self.positions.iter().copied().map(f).collect())
+    }
+
+    pub(crate) fn with_positions(&self, positions: Vec<Point>) -> Result<Self, String> {
+        debug_assert_eq!(positions.len(), self.vertex_count());
         check_positions(&positions)?;
         Ok(Self {
-            positions,
-            topology: self.topology.clone(),
+            positions: Arc::new(positions),
+            ..self.clone()
         })
+    }
+
+    pub(crate) fn with_group(&self, name: String, faces: Vec<u32>) -> Self {
+        let mut groups = FaceGroups::new();
+        for (key, ids) in self.face_groups() {
+            if *key != name {
+                groups.insert(key.clone(), ids.clone());
+            }
+        }
+        groups.insert(name, faces);
+        Self {
+            groups: Arc::new(groups),
+            ..self.clone()
+        }
+    }
+
+    pub(crate) fn with_creases(&self, creases: Vec<Crease>) -> Result<Self, String> {
+        let mesh = Self {
+            creases: Arc::new(creases),
+            ..self.clone()
+        };
+        mesh.check_creases()?;
+        Ok(mesh)
     }
 }

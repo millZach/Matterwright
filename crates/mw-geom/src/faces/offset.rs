@@ -1,0 +1,351 @@
+//! Extrusion and inset both replace a patch in place and bridge its old
+//! boundary to its new boundary. Only the displacement rule differs.
+use super::group_name;
+use crate::{
+    Crease, Mesh, MeshBuilder, Point,
+    builder::check_size,
+    math::{area_vector, cross, dot, sub, unit},
+    modify::keep_creases,
+    primitives::positive,
+    topology::{edge, unite},
+};
+use mw_core::Params;
+use std::{collections::BTreeMap, sync::Arc};
+
+pub(crate) fn extrude(mut p: Params, inputs: &[Arc<Mesh>]) -> Result<Mesh, String> {
+    let distance = p.take_float("distance")?;
+    if distance == 0. {
+        return Err("extrusion distance must be nonzero".into());
+    }
+    offset(
+        &inputs[0],
+        &p.take_text("group")?,
+        group_name(&mut p, "walls")?,
+        distance,
+        Offset::Extrude {
+            individual: p.take_boolean("individual")?,
+        },
+    )
+}
+
+pub(crate) fn inset(mut p: Params, inputs: &[Arc<Mesh>]) -> Result<Mesh, String> {
+    offset(
+        &inputs[0],
+        &p.take_text("group")?,
+        group_name(&mut p, "rim")?,
+        positive(&mut p, "distance")?,
+        Offset::Inset,
+    )
+}
+
+enum Offset {
+    Extrude { individual: bool },
+    Inset,
+}
+
+// Store corner offsets, so the same side identifies both the old and new edge.
+#[derive(Clone, Copy)]
+struct Side {
+    face: u32,
+    start: u32,
+    end: u32,
+}
+
+impl Side {
+    fn vertices(self, indices: &[u32]) -> [u32; 2] {
+        [indices[self.start as usize], indices[self.end as usize]]
+    }
+
+    fn key(self, indices: &[u32]) -> [u32; 2] {
+        let [a, b] = self.vertices(indices);
+        edge(a, b)
+    }
+}
+
+fn corners(mesh: &Mesh, face: usize) -> std::ops::Range<usize> {
+    let offsets = mesh.face_offsets();
+    offsets[face] as usize..offsets[face + 1] as usize
+}
+
+fn sides(mesh: &Mesh, selected: &[bool]) -> impl Iterator<Item = Side> {
+    selected
+        .iter()
+        .enumerate()
+        .filter(|&(_, &yes)| yes)
+        .flat_map(|(face, _)| {
+            let range = corners(mesh, face);
+            range
+                .clone()
+                .zip(range.cycle().skip(1))
+                .map(move |(a, b)| Side {
+                    face: face as u32,
+                    start: a as u32,
+                    end: b as u32,
+                })
+        })
+}
+
+// Connect corners across paired edges only. Two patches can touch at a
+// vertex without sharing a single edge or a displacement direction.
+fn split(
+    mesh: &Mesh,
+    selected: &[bool],
+    individual: bool,
+) -> Result<(MeshBuilder, Vec<Side>), String> {
+    let count = selected
+        .iter()
+        .enumerate()
+        .filter(|&(_, &yes)| yes)
+        .map(|(i, _)| corners(mesh, i).len())
+        .sum();
+    let mut sides_by_edge = Vec::with_capacity(count);
+    sides_by_edge.extend(sides(mesh, selected));
+    let mut parents = Vec::new();
+    let boundary = if individual {
+        sides_by_edge
+    } else {
+        parents = (0..mesh.indices().len()).collect();
+        let key = |side: &Side| side.key(mesh.indices());
+        sides_by_edge.sort_unstable_by_key(key);
+        let mut boundary = Vec::new();
+        for uses in sides_by_edge.chunk_by(|a, b| key(a) == key(b)) {
+            match uses {
+                [a] => boundary.push(*a),
+                [a, b]
+                    if a.face != b.face
+                        && a.vertices(mesh.indices()) != b.vertices(mesh.indices()) =>
+                {
+                    unite(&mut parents, a.start as usize, b.end as usize);
+                    unite(&mut parents, a.end as usize, b.start as usize);
+                }
+                _ => {
+                    return Err(format!(
+                        "selected edge {:?} needs one use or two oppositely wound faces",
+                        key(&uses[0])
+                    ));
+                }
+            }
+        }
+        drop(sides_by_edge);
+        boundary.sort_unstable_by_key(|side| side.start);
+        boundary
+    };
+    check_size(
+        mesh.vertex_count() + boundary.len(),
+        mesh.indices().len() + 4 * boundary.len(),
+    )?;
+    let mut reserved = vec![false; mesh.vertex_count()];
+    for (face, &yes) in mesh.faces().zip(selected) {
+        if !yes {
+            for &v in face {
+                reserved[v as usize] = true;
+            }
+        }
+    }
+    for side in &boundary {
+        let [a, _] = side.vertices(mesh.indices());
+        reserved[a as usize] = true;
+    }
+    let mut out = MeshBuilder {
+        positions: Vec::with_capacity(mesh.vertex_count() + boundary.len()),
+        indices: Vec::with_capacity(mesh.indices().len() + 4 * boundary.len()),
+        offsets: Vec::with_capacity(mesh.face_offsets().len() + boundary.len()),
+        groups: mesh.face_groups().clone(),
+        ..MeshBuilder::default()
+    };
+    out.positions.extend_from_slice(mesh.positions());
+    out.indices.extend_from_slice(mesh.indices());
+    out.offsets.extend_from_slice(mesh.face_offsets());
+    for (i, &yes) in selected.iter().enumerate() {
+        if !yes {
+            continue;
+        }
+        for j in corners(mesh, i) {
+            // Union always points to an earlier corner, already remapped.
+            if !individual && parents[j] != j {
+                out.indices[j] = out.indices[parents[j]];
+                continue;
+            }
+            // Reuse an interior vertex unless another fan still needs it.
+            let v = mesh.indices()[j] as usize;
+            if reserved[v] {
+                check_size(out.positions.len() + 1, 0)?;
+                out.indices[j] = out.positions.len() as u32;
+                out.positions.push(mesh.positions()[v]);
+            }
+            reserved[v] = true;
+        }
+    }
+    Ok((out, boundary))
+}
+
+fn displaced(point: Point, delta: Point, distance: f64) -> Result<Point, String> {
+    let moved: Point = std::array::from_fn(|i| point[i] + distance * delta[i]);
+    if !moved.iter().all(|x| x.is_finite()) {
+        return Err("distance produces a non-finite vertex".into());
+    }
+    if moved == point {
+        return Err("distance is too small to move a vertex at this scale".into());
+    }
+    Ok(moved)
+}
+
+fn push(
+    mesh: &Mesh,
+    selected: &[bool],
+    distance: f64,
+    out: &mut MeshBuilder,
+) -> Result<(), String> {
+    // Accumulate incident unit normals in the destination positions. Read
+    // original coordinates from the immutable input until the last pass.
+    let mut pending = vec![false; out.positions.len()];
+    for (i, &yes) in selected.iter().enumerate() {
+        if yes {
+            let n = mesh.normal(i)?;
+            for &v in &out.indices[corners(mesh, i)] {
+                let sum = &mut out.positions[v as usize];
+                if !pending[v as usize] {
+                    *sum = [0.; 3];
+                    pending[v as usize] = true;
+                }
+                for j in 0..3 {
+                    sum[j] += n[j];
+                }
+            }
+        }
+    }
+    for (i, &yes) in selected.iter().enumerate() {
+        if yes {
+            for j in corners(mesh, i) {
+                let v = out.indices[j] as usize;
+                if pending[v] {
+                    let original = mesh.indices()[j];
+                    let n = unit(out.positions[v])
+                        .ok_or_else(|| format!("selected normals cancel at vertex {original}"))?;
+                    out.positions[v] = displaced(mesh.positions()[original as usize], n, distance)?;
+                    pending[v] = false;
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn shrink(
+    mesh: &Mesh,
+    boundary: &[Side],
+    distance: f64,
+    out: &mut MeshBuilder,
+) -> Result<(), String> {
+    if boundary.is_empty() {
+        return Err("inset requires a region with a boundary".into());
+    }
+    let mut first = BTreeMap::<u32, Point>::new();
+    for run in boundary.chunk_by(|a, b| a.face == b.face) {
+        let n = mesh.normal(run[0].face as usize)?;
+        for side in run {
+            let [a, b] = side
+                .vertices(mesh.indices())
+                .map(|i| mesh.positions()[i as usize]);
+            let tangent = unit(sub(b, a)).ok_or("inset needs finite nonzero boundary edges")?;
+            let inward = unit(cross(n, tangent)).ok_or("undefined inward direction at boundary")?;
+            for v in side.vertices(&out.indices) {
+                if let Some(previous) = first.remove(&v) {
+                    // Miter: the displacement projects to distance on each
+                    // inward unit direction, including at a straight corner.
+                    let bisector: Point = std::array::from_fn(|i| previous[i] + inward[i]);
+                    let denominator = 0.5 * dot(bisector, bisector);
+                    if denominator == 0. {
+                        return Err("inset boundary doubles back at a corner".into());
+                    }
+                    let point = &mut out.positions[v as usize];
+                    *point = displaced(*point, bisector.map(|x| x / denominator), distance)?;
+                } else {
+                    first.insert(v, inward);
+                }
+            }
+        }
+    }
+    if !first.is_empty() {
+        return Err("inset needs complete boundary loops".into());
+    }
+    for side in boundary {
+        let [a, b] = side
+            .vertices(mesh.indices())
+            .map(|i| mesh.positions()[i as usize]);
+        let [c, d] = side
+            .vertices(&out.indices)
+            .map(|i| out.positions[i as usize]);
+        if unit(sub(d, c)).is_none_or(|dir| dot(dir, sub(b, a)) <= 0.) {
+            return Err("inset distance collapses or reverses a boundary edge".into());
+        }
+    }
+    Ok(())
+}
+
+fn transfer_creases(mesh: &Mesh, selected: &[bool], out: &mut MeshBuilder) {
+    if mesh.creases().is_empty() {
+        return;
+    }
+    let weights: BTreeMap<_, _> = mesh
+        .creases()
+        .iter()
+        .map(|c| (edge(c.edge[0], c.edge[1]), c.sharpness))
+        .collect();
+    let mut copies = Vec::new();
+    for side in sides(mesh, selected) {
+        let original = side.key(mesh.indices());
+        if let Some(&sharpness) = weights.get(&original) {
+            let edge = side.key(&out.indices);
+            if edge != original {
+                copies.push(Crease { edge, sharpness });
+            }
+        }
+    }
+    keep_creases(out, mesh.creases().iter().copied().chain(copies));
+}
+
+fn offset(
+    mesh: &Mesh,
+    group: &str,
+    band: String,
+    distance: f64,
+    mode: Offset,
+) -> Result<Mesh, String> {
+    let selected = mesh.selection(group)?;
+    if mesh.face_groups().contains_key(&band) {
+        return Err(format!(
+            "face group '{band}' already exists, choose a fresh group for the new faces"
+        ));
+    }
+    let individual = matches!(mode, Offset::Extrude { individual: true });
+    let (mut out, boundary) = split(mesh, &selected, individual)?;
+    match mode {
+        Offset::Extrude { .. } => push(mesh, &selected, distance, &mut out)?,
+        Offset::Inset => shrink(mesh, &boundary, distance, &mut out)?,
+    }
+    for (i, &yes) in selected.iter().enumerate() {
+        if yes {
+            let face = &out.indices[corners(mesh, i)];
+            let n = area_vector(face, |v| out.positions[v as usize]).0;
+            if dot(n, mesh.normal(i)?) <= 0. {
+                return Err(format!("distance collapses or reverses face {i}"));
+            }
+        }
+    }
+    let start = out.face_count();
+    for side in boundary {
+        let [a, b] = side.vertices(mesh.indices());
+        let [c, d] = side.vertices(&out.indices);
+        let wall = [a, b, d, c];
+        if area_vector(&wall, |v| out.positions[v as usize]).0 == [0.; 3] {
+            return Err(format!(
+                "distance collapses the new face along edge [{a}, {b}]"
+            ));
+        }
+        out.face(&wall);
+    }
+    out.region(&band, start);
+    transfer_creases(mesh, &selected, &mut out);
+    out.finish()
+}
