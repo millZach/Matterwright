@@ -1,0 +1,311 @@
+use mw_core::{Registry, Session};
+use mw_geom::{Crease, Mesh, MeshBuilder};
+use mw_preview::*;
+use serde_json::{Value, json};
+use std::{
+    fs,
+    io::Cursor,
+    path::PathBuf,
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
+};
+
+fn shape(op: &str, params: Value) -> Arc<Mesh> {
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    let path = PathBuf::from("target").join(format!(
+        "preview-{}-{}",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    ));
+    fs::create_dir_all(&path).unwrap();
+    let mut registry = Registry::default();
+    mw_geom::register(&mut registry).unwrap();
+    let mut session = Session::open(&path, registry, 0).unwrap();
+    let scene = session
+        .prepare(
+            serde_json::from_value(json!({
+                "nodes":{"geometry":{"op":op,"params":params}},"outputs":{"test":"geometry"}
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+    let mesh = session.evaluate(&scene, "test").unwrap();
+    fs::remove_dir_all(path).unwrap();
+    mesh
+}
+
+fn top(pass: Pass) -> Options {
+    Options {
+        size: [216, 288],
+        cameras: vec![Camera {
+            name: "Top".into(),
+            aspect: None,
+            eye: [0., 0., 4.],
+            target: [0.; 3],
+            up: [0., 1., 0.],
+            projection: Projection::Orthographic { height: 4. },
+        }],
+        pass,
+        ..Options::default()
+    }
+}
+
+fn pixels(sheet: &Sheet, panel: usize) -> Vec<Rgb> {
+    let desc = &sheet.description;
+    let mut reader = png::Decoder::new(Cursor::new(&sheet.png))
+        .read_info()
+        .unwrap();
+    let mut bytes = vec![0; reader.output_buffer_size().unwrap()];
+    let info = reader.next_frame(&mut bytes).unwrap();
+    assert_eq!([info.width as usize, info.height as usize], desc.size);
+    assert_eq!(info.color_type, png::ColorType::Rgb);
+    let [x, y] = desc.panels[panel].origin;
+    let [w, h] = desc.viewport;
+    let mut rgb = Vec::new();
+    for row in y..y + h {
+        let start = (row * desc.size[0] + x) * 3;
+        rgb.extend_from_slice(bytes[start..start + 3 * w].as_chunks::<3>().0);
+    }
+    rgb
+}
+
+#[test]
+fn sphere_area_exact_pole_depth_and_perspective() {
+    let sphere = shape("sphere", json!({"segments":96,"rings":48}));
+    let mut o = top(Pass::Shaded);
+    o.size = [217, 289];
+    let parts = [("orb", &*sphere)];
+    let image = render(&parts, &o).unwrap();
+    let [w, h] = image.description.viewport;
+    let area = image.samples[0].iter().filter(|s| s.hit()).count() as f64;
+    let expected = std::f64::consts::PI * (h as f64 / 4.).powi(2);
+    assert!((area / expected - 1.).abs() < 0.01);
+    assert_eq!(image.samples[0][w * h / 2].depth, 3.);
+    o.smooth = true;
+    let smooth = render(&parts, &o).unwrap();
+    assert_eq!(image.samples, smooth.samples);
+    assert_ne!(image.png, smooth.png);
+    o.cameras[0].projection = Projection::Perspective {
+        vertical_fov_degrees: 60.,
+    };
+    let perspective = render(&parts, &o).unwrap();
+    assert_eq!(perspective.samples[0][w * h / 2].depth, 3.);
+    assert!(
+        perspective.description.panels[0].visible["orb"]
+            < image.description.panels[0].visible["orb"]
+    );
+}
+
+#[test]
+fn two_parts_have_exact_colors_shares_and_legend() {
+    let cube = shape("box", json!({}));
+    let left = cube.transform(|[x, y, z]| [x - 1., y, z]).unwrap();
+    let right = cube.transform(|[x, y, z]| [x + 1., y, z]).unwrap();
+    let mut o = top(Pass::Parts);
+    o.size[1] += 42; // One row of swatches, keeping a 200 x 200 viewport.
+    let sheet = render(&[("west", &left), ("east", &right)], &o).unwrap();
+    let desc = &sheet.description;
+    assert_eq!(desc.viewport, [200, 200]);
+    let rgb = pixels(&sheet, 0);
+    assert_ne!(desc.legend[0].color, desc.legend[1].color);
+    for (i, name) in ["west", "east"].into_iter().enumerate() {
+        let key = &desc.legend[i];
+        assert_eq!(key.name, name);
+        assert_eq!(desc.panels[0].visible[name], 1. / 16.);
+        assert_eq!(rgb.iter().filter(|&&c| c == key.color).count(), 2500);
+    }
+}
+
+#[test]
+fn boundaries_crease_tags_wire_and_back_faces_are_distinct() {
+    let grid = shape("grid", json!({"x_divisions":2,"width":2.}));
+    let cube = shape("box", json!({}));
+    let o = top(Pass::Lines);
+    let draw = |m: &Mesh| pixels(&render(&[("sample", m)], &o).unwrap(), 0);
+    let boundary = [214, 75, 30];
+    let ink = [39, 57, 72];
+    let closed = draw(&cube);
+    assert!(!closed.contains(&boundary));
+    assert!(closed.contains(&ink));
+    let grid_color = draw(&grid);
+    assert!(grid_color.contains(&boundary));
+    assert!(!grid_color.contains(&ink));
+    let creased = Mesh::new(
+        grid.positions().to_vec(),
+        grid.indices().to_vec(),
+        grid.face_offsets().to_vec(),
+        Default::default(),
+        vec![Crease {
+            edge: [1, 4],
+            sharpness: 1.,
+        }],
+    )
+    .unwrap();
+    let creased_color = draw(&creased);
+    let wire = render(
+        &[("sample", &grid)],
+        &Options {
+            all_edges: true,
+            ..o.clone()
+        },
+    )
+    .unwrap();
+    assert_eq!(pixels(&wire, 0), creased_color);
+    assert_eq!(creased_color[100 * 200 + 100], ink);
+    assert_ne!(creased_color[100 * 200 + 80], ink);
+    let faces: Vec<_> = cube
+        .faces()
+        .map(|f| f.iter().copied().rev().collect())
+        .collect();
+    let inside = Mesh::from_faces(cube.positions().to_vec(), &faces).unwrap();
+    let [r, g, b] = draw(&inside)[100 * 200 + 100];
+    assert!(r > b && b > g);
+}
+
+#[test]
+fn camera_json_roundtrip_and_workers_keep_pixels_identical() {
+    let cube = shape("box", json!({"size":[2.,1.,0.5]}));
+    let parts = [("a", &*cube)];
+    let mut o = Options {
+        size: [448, 400],
+        threads: 1,
+        ..Options::default()
+    };
+    let first = render(&parts, &o).unwrap();
+    assert_eq!(first.description.cameras.len(), 4);
+    let json = serde_json::to_string(&first.description.cameras).unwrap();
+    o.cameras = serde_json::from_str(&json).unwrap();
+    o.threads = 4;
+    let again = render(&parts, &o).unwrap();
+    assert_eq!(first.png, again.png);
+    assert_eq!(first.samples, again.samples);
+    // A taller layout adds padding without changing the saved field of view.
+    o.size[1] += 80;
+    let taller = render(&parts, &o).unwrap();
+    let width = first.description.viewport[0];
+    let start = 20 * width;
+    assert_eq!(
+        &taller.samples[0][start..start + first.samples[0].len()],
+        first.samples[0]
+    );
+    let moved = cube.transform(|[x, y, z]| [x + 10., y, z]).unwrap();
+    let locked = render(&[("a", &moved)], &o).unwrap();
+    assert!(locked.samples[1].iter().all(|s| !s.hit()));
+}
+
+#[test]
+fn comparison_uses_names_and_only_visible_depth_or_identity_changes() {
+    let cube = shape("box", json!({}));
+    let moved = cube.transform(|[x, y, z]| [x + 1.2, y, z]).unwrap();
+    let fixed = cube.transform(|[x, y, z]| [x - 1.2, y, z]).unwrap();
+    let mut o = top(Pass::Shaded);
+    o.size[0] *= 3;
+    let first = [("movable", &*cube), ("fixed", &fixed)];
+    let same = compare(&first, &first, &o).unwrap();
+    assert_eq!(same.description.panels[2].changed_fraction, Some(0.));
+    let second = [("fixed", &fixed), ("movable", &moved)];
+    let diff = compare(&first, &second, &o).unwrap();
+    let mask = &diff.samples[2];
+    assert_eq!(diff.description.panels[2].changed_fraction, Some(0.125));
+    let colors = pixels(&diff, 2);
+    for (k, s) in mask.iter().enumerate() {
+        let moved = diff.samples[0][k].part == 0 || diff.samples[1][k].part == 0;
+        assert_eq!(s.hit(), moved);
+        assert_eq!(colors[k] != colors[0], moved);
+    }
+    let raised = cube.transform(|[x, y, z]| [x, y, z + 0.25]).unwrap();
+    let depth = compare(&first, &[("movable", &raised), ("fixed", &fixed)], &o).unwrap();
+    assert_eq!(depth.description.panels[2].changed_fraction, Some(0.0625));
+    let renamed = compare(&first, &[("new", &cube), ("fixed", &fixed)], &o).unwrap();
+    assert_eq!(renamed.description.panels[2].changed_fraction, Some(0.0625));
+}
+
+#[test]
+fn hidden_parts_groups_and_clipped_box_preserve_source_faces() {
+    let cube = shape("box", json!({}));
+    let lid = shape("box", json!({"size":[2.,2.,1.]}))
+        .transform(|[x, y, z]| [x, y, z + 1.5])
+        .unwrap();
+    let p = [("bottom", &*cube), ("lid", &lid)];
+    let mut o = top(Pass::Normal);
+    let mid = 100 * 200 + 100;
+    let normal = render(&p, &o).unwrap();
+    assert_eq!(normal.description.not_visible, ["bottom"]);
+    assert_eq!(pixels(&normal, 0)[mid], [128, 128, 255]);
+    o.focus = Some(Focus::Part {
+        part: "bottom".into(),
+    });
+    let only = render(&p, &o).unwrap();
+    assert_eq!(only.description.not_visible, ["lid"]);
+    assert_eq!(only.samples[0][mid].face, 1);
+    o.ghost = true;
+    let ghost = render(&p, &o).unwrap();
+    assert!(ghost.description.not_visible.is_empty());
+    assert_eq!(ghost.samples[0][mid], only.samples[0][mid]);
+    assert_eq!(pixels(&ghost, 0)[100 * 200 + 65], [205, 214, 219]);
+    o.ghost = false;
+    o.pass = Pass::Depth;
+    o.focus = Some(Focus::Box {
+        min: [-0.25, -0.25, -0.5],
+        max: [0.25, 0.25, 0.5],
+    });
+    let cut = render(&p, &o).unwrap();
+    assert_eq!(cut.samples[0][mid].depth, 3.5);
+    assert!(!cut.samples[0][100 * 200 + 80].hit());
+    assert_eq!(cut.description.not_visible, ["lid"]);
+    o.focus = Some(Focus::Group {
+        part: "bottom".into(),
+        group: "z_max".into(),
+    });
+    o.pass = Pass::Groups {
+        part: "bottom".into(),
+    };
+    let group = render(&p, &o).unwrap();
+    let swatch = group
+        .description
+        .legend
+        .iter()
+        .find(|s| s.name == "z_max")
+        .unwrap();
+    let k = group.samples[0].iter().position(|s| s.hit()).unwrap();
+    assert_eq!(group.samples[0][k].face, 1);
+    assert_eq!(pixels(&group, 0)[k], swatch.color);
+}
+
+#[test]
+fn disconnected_unequal_shells_retain_their_gap_and_asymmetry() {
+    let cube = shape("box", json!({}));
+    let mut builder = MeshBuilder::default();
+    builder
+        .append(&cube.transform(|[x, y, z]| [x - 1., y, z]).unwrap())
+        .unwrap();
+    builder
+        .append(
+            &cube
+                .transform(|[x, y, z]| [x / 2. + 1., y / 2. + 1., z])
+                .unwrap(),
+        )
+        .unwrap();
+    let pair = builder.finish().unwrap();
+    let sheet = render(&[("together", &pair)], &top(Pass::Lines)).unwrap();
+    let sample = |x: usize, y: usize| sheet.samples[0][y * 200 + x];
+    assert_eq!(sample(50, 100).face, 1);
+    assert_eq!(sample(150, 50).face, 7);
+    assert!(!sample(100, 100).hit() && !sample(150, 100).hit());
+}
+
+#[test]
+fn invalid_camera_and_selection_return_specific_errors() {
+    let grid = shape("grid", json!({}));
+    let p = [("patch", &*grid)];
+    let mut o = top(Pass::Normal);
+    o.cameras[0].up = [0., 0., 1.];
+    assert!(render(&p, &o).unwrap_err().contains("camera up"));
+    o.focus = Some(Focus::Group {
+        part: "patch".into(),
+        group: "absent".into(),
+    });
+    assert!(render(&p, &o).unwrap_err().contains("group 'absent'"));
+}
