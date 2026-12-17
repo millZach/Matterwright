@@ -1,0 +1,108 @@
+<!-- Three variants of a review viewer, switchable via `?variant=`, on a new throwaway page
+1. Which way of pointing at a 3D model feels right to a person who wants to guide an agent?
+2. What should the agent receive for one pointed spot, and can a person see at a glance that the agent got it right?
+-->
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<title>Matterwright · Model review</title>
+<link rel="icon" href="data:,">
+<!-- {{LICENSE}} -->
+<style>
+{{STYLE}}
+</style>
+<script type="importmap">{{IMPORTS}}</script>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="cube" viewBox="0 0 24 24"><path d="m12 2 10 5.5V17L12 22 2 17V7.5zM2 7.5 12 13l10-5.5M12 13v9M7 5l10 5v4"/></symbol>
+  <symbol id="left" viewBox="0 0 24 24"><path d="m14 6-6 6 6 6"/></symbol>
+  <symbol id="right" viewBox="0 0 24 24"><path d="m10 6 6 6-6 6"/></symbol>
+  <symbol id="reset" viewBox="0 0 24 24"><path d="M4 4v6h6M4 10a8.3 8.3 0 1 1 1 6"/></symbol>
+  <symbol id="close" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></symbol>
+  <symbol id="notes" viewBox="0 0 24 24"><path d="M4 3h16v14H9l-5 4zM8 8h8m-8 4h5"/></symbol>
+  <symbol id="pen" viewBox="0 0 24 24"><path d="m4 15 12-12 5 5L9 20l-6 1zM13 6l5 5"/></symbol>
+  <symbol id="circle" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/></symbol>
+  <symbol id="arrow" viewBox="0 0 24 24"><path d="M4 20 20 4H8m12 0v12"/></symbol>
+  <symbol id="scribble" viewBox="0 0 24 24"><path d="M3 16C16-5 17 3 10 14s2 6 11-5"/></symbol>
+  <symbol id="undoIcon" viewBox="0 0 24 24"><path d="M10 3 3 10l7 7M3 10h10q8 0 8 10"/></symbol>
+  <symbol id="check" viewBox="0 0 24 24"><path d="m4 12 5 5L20 6"/></symbol>
+</svg>
+<header>
+  <div class="brand"><svg><use href="#cube"/></svg><span>Matterwright</span></div>
+  <select id="subject" aria-label="Subject">
+    <option value="gauge">Plug gauge</option>
+    <option value="bud">Leaning bud</option>
+    <option value="echo">Echo trap</option>
+  </select>
+  <div class="stepper">
+    <button id="prev" title="Previous version" aria-label="Previous version"><svg><use href="#left"/></svg></button>
+    <span id="version" aria-live="polite"></span>
+    <button id="next" title="Next version" aria-label="Next version"><svg><use href="#right"/></svg></button>
+  </div>
+  <button id="toggle" aria-controls="panel"><svg><use href="#notes"/></svg><span>Notes</span><b id="count">0</b></button>
+</header>
+<main>
+  <section id="stage" aria-label="3D model">
+    <canvas id="view"></canvas>
+    <div id="pins"></div>
+    <canvas id="ink" hidden></canvas>
+    <div id="guide">
+      <div id="prompt"></div>
+      <button id="home" aria-label="Reset view" title="Reset view"><svg><use href="#reset"/></svg><span>Reset view</span></button>
+    </div>
+    <div id="compare" class="bar" hidden>
+      <button id="before">Before</button><button id="after">After</button>
+    </div>
+    <span id="touchHelp">Drag to turn · Pinch to zoom · Two fingers to move</span>
+    <div id="inspect" hidden></div>
+    <button id="mark" class="primary" hidden><svg><use href="#pen"/></svg>Mark this view</button>
+    <div class="bar" id="tools" hidden>
+      <button data-tool="circle" title="Circle"><svg><use href="#circle"/></svg>Circle</button>
+      <button data-tool="arrow" title="Arrow"><svg><use href="#arrow"/></svg>Arrow</button>
+      <button data-tool="scribble" title="Scribble"><svg><use href="#scribble"/></svg>Scribble</button>
+      <button id="undo" title="Undo"><svg><use href="#undoIcon"/></svg>Undo</button>
+    </div>
+    <div id="editorSlot"></div>
+  </section>
+  <aside id="panel" hidden>
+    <div class="panelHead">
+      <div>
+        <h1 id="heading"></h1>
+        <div id="subheading"></div>
+      </div>
+      <button aria-label="Close notes" id="closeNotes"><svg><use href="#close"/></svg></button>
+    </div>
+    <div id="chatSlot"></div>
+    <div id="records"></div>
+    <div id="checkLine" role="status"></div>
+  </aside>
+</main>
+<form id="editor" hidden>
+  <label for="note" id="noteLabel"></label>
+  <textarea id="note" rows="2" placeholder="What needs to change?" required></textarea>
+  <div class="actions">
+    <button type="button" id="cancel">Cancel</button>
+    <button type="submit" class="primary" id="submit">Add note</button>
+  </div>
+</form>
+<footer>
+  <span id="gestures">Drag to turn · Scroll to zoom · Right-drag to move</span>
+  <span>Nothing is saved. Reload clears notes.</span>
+</footer>
+<nav aria-label="Review styles">
+  <button id="back" aria-label="Previous style">←</button>
+  <b id="variant" aria-live="polite"></b>
+  <button id="forward" aria-label="Next style">→</button>
+</nav>
+<div id="testResult" hidden></div>
+<noscript>This viewer needs JavaScript.</noscript>
+<script type="module">
+const models = {{MODELS}};
+{{SCRIPT}}
+</script>
+</body>
+</html>

@@ -1,0 +1,10 @@
+# A rectangular plug gauge. Leave 0.20 mm (+/- 0.01 mm) on each side of the plug.
+units mm
+blank=box size=[48,32,6]
+window=box size=[22,14,12]
+frame=difference blank window
+plug=box size=[21.6,13.6,10]
+grip=box size=[8,6,12] | translate offset=[0,0,16]
+part frame=frame
+part plug=plug
+part grip=grip
