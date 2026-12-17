@@ -13,8 +13,12 @@ Use the same terms for measured objects and imaginary ones.
 | Blockout | A low-cost first representation of the main shapes, volumes and relationships. |
 | Rig | An optional set of controls and relationships that drives pose, deformation or motion. A rigid assembly may use only joints. |
 | Revision | A reproducible state of the source, inputs and settings. A revision should identify what changed and what should remain intact. |
+| Engine | Matterwright as a whole, including the core and its helpers. |
+| Core | The Rust process that stays running. It manages the scene and named parts, stores operation history and revisions on disk, and loads geometry on demand. When an agent widens the ceramic bird’s wings, the core reuses the unchanged ring geometry. |
+| Helper | A separate process that starts on demand and exits when its work is done, freeing its memory. Examples include Cycles for final renders and Blender for optional `.blend` export. |
 | Verifier | The tool that measures relevant properties of a revision and prepares evidence for review. A check can pass, fail, be inapplicable or lack evidence. |
 | Review sheet | A compact set of views that helps an agent or a person judge a particular revision. |
+| Stage | A step in the build plan. For example, the Light stage adds the Cycles helper, materials and lights. Before moving on, test each stage on a measured assembly, a deforming organic form and an invention described only in words. |
 | Held-out task | An independently defined brief kept unseen while a capability is designed. Its result tests whether that capability transfers. |
 
 Separate judgments about **fidelity** to supplied material, **intent** in an open brief, **technical correctness** for the intended use and **appearance** under the intended lighting. Success on one does not establish success on the others.
