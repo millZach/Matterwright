@@ -23,7 +23,7 @@ Report first delivery and revision separately by task, group and language, inclu
 
 ## Grading files
 
-Run `python eval/tools/verify_targets.py` from the repository root. The verifier checks recorded arithmetic, stated tolerances, selected regions and verbatim source sentences. A reviewer still checks whether each sentence supports the measurement, its thresholds and its interpretation in context.
+Run `python eval/tools/verify_targets.py` from the repository root. It checks recorded arithmetic, stated tolerances and verbatim source sentences. It also checks the regions it can derive from a brief: the stamp's pads and clipped edge, the choir's treads, the molar's two sides and the city's tower lines. A reviewer still checks every other region and whether each sentence supports the measurement, its thresholds and its interpretation in context.
 
 ### Grading a delivery
 
@@ -116,6 +116,8 @@ Two closed shells that meet only at a point remain separate, keep their volumes,
 For `handles`, every shell must be closed and orientable with exactly two triangles per edge. Otherwise the result is missing evidence. Count one vertex V per connected fan at a position, each split edge E once and each triangle F once. A point of self-contact leaves the count unchanged. This measures the stored surface without testing crossings or passage direction. A ring has one handle, a sphere has none and a blind pocket adds none.
 
 Only a `handles` range may use `"max": null` to require at least the integer `min` with no upper limit.
+
+A `handles` check, an `extent` check with `compare` and a `contours` check with a `region` need whole-number limits and zero tolerance. A check file that gives them anything else is malformed.
 
 For solid measurements, infer consistent winding within each shell. Report missing evidence if no consistent orientation exists.
 

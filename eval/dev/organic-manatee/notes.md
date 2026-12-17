@@ -1,6 +1,6 @@
 ## Capability
 
-A localized change to a continuous animal silhouette should survive evaluation at full detail. Use a dorsal view for the waist and an oblique side view for thickness and the muzzle.
+A localized change to a continuous animal silhouette should survive evaluation at full detail. Use a dorsal view with a guide line at Y = 45 cm for the waist and an oblique side view for thickness and the muzzle.
 
 ## What the edit exposes
 

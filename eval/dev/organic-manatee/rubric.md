@@ -1,6 +1,6 @@
 Advisory review
 
-Use a dorsal view with a guide at Y = 45 cm. If the waist is hidden, record missing visual evidence.
+If the image hides the waist, record missing visual evidence.
 
 - Does the silhouette read as a manatee, with a weighty muzzle and tucked flippers?
 - Does the trunk narrow at Y = 45 and then widen into the paddle?
