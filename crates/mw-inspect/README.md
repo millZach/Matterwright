@@ -7,7 +7,7 @@ Use scene coordinates, zero-based polygon and vertex IDs, and planes given by `o
 ## Measurements
 
 - `describe(mesh, pair_budget)` returns `Mesh::measure` fields, edge and shell counts, closedness,
-  boundary paths with lengths, face group sizes and bounds, and indexed topology findings.
+  boundary paths with lengths, face group sizes (each face once) and bounds, and indexed topology findings.
   Coincident vertices have identical coordinates. Winding conflicts traverse a shared edge in the same direction.
   A branched or inconsistently wound boundary has null loops and a reason. Empty groups have null bounds.
   `None` skips self-intersection. `Some(limit)` bounds triangle pairs and the estimated cubic work of
@@ -27,8 +27,8 @@ Use scene coordinates, zero-based polygon and vertex IDs, and planes given by `o
   Use `None` for the whole part. `directional_distance(a, group_a, b, group_b, direction)`
   gives the gap between projected intervals, zero when they intersect.
   `normal_angle(a, group_a, b, group_b)` uses area-weighted normals in degrees and rejects unresolved cancellation.
-- `wall_thickness(mesh, samples)` casts against the authored normal and skips the source polygon.
-  Use outward winding. The minimum and endpoints are null if all rays miss. Other shells can intercept rays.
+- `wall_thickness(mesh, samples)` casts against the authored normal and skips the source polygon. Use outward
+  winding. Only a hit that leaves through the back of a face counts. The minimum and endpoints are null if none does.
 - `section(mesh, plane)` returns world paths without repeating the first point, plane axes, local bounds,
   perimeters and areas. It traces coplanar patch boundaries and splits paths at branches.
   Total area uses even-odd fill between vertex heights. Coincident edges cancel. Open paths or
@@ -39,7 +39,7 @@ Use scene coordinates, zero-based polygon and vertex IDs, and planes given by `o
   Use `None`, `Region::Group` or `Region::Box`. Regions retain intersecting groups and ignore unused
   vertices and creases. An enclosing region borrows the mesh. Box cuts separate planar islands
   and reject ambiguous crossings. Warped faces retain corner order and use triangles for cuts.
-  Distances are null for identity or a missing surface.
+  Distances are null for identity or a missing surface. An edge split without moving is a change at zero distance.
 
 Thickness, symmetry and comparison stratify samples by triangle index. Symmetry and comparison
 start with triangle corners. Interior samples start at centroids, then vary barycentric coordinates.
@@ -69,8 +69,8 @@ or average of both means. Exact means direct evaluation on the supplied geometry
 
 Build `RayScene::build(parts)` once. Share it immutably across threads. `cast_ray(origin, direction)` and
 `closest_point(point)` return an optional hit with part, source polygon, point, distance and geometric normal.
-Rays are two-sided, normalize direction and include distance zero. Parts without faces are skipped.
-`index_bytes()` counts reserved heap buffers, excluding borrowed inputs and allocator overhead.
+Rays are two-sided, normalize direction and include distance zero. A ray lying in a face's plane misses that face.
+Parts without faces are skipped. `index_bytes()` counts reserved heap buffers, excluding borrowed inputs and overhead.
 
 This project measured three release runs of [one workload](examples/million.rs) on one Windows laptop at
 commit `358ee6c`. Building the [index](../../docs/adr/0015-inspection-and-checks.md) for 1,000,000 triangles

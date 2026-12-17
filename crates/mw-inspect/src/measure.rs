@@ -26,6 +26,17 @@ pub(crate) fn group_faces<'a>(mesh: &'a Mesh, name: &str) -> Result<&'a [u32], S
         .ok_or_else(|| format!("unknown face group '{name}'"))
 }
 
+/// A group may list one face more than once. Count each face once.
+pub(crate) fn distinct_faces(faces: &[u32]) -> usize {
+    if faces.windows(2).all(|pair| pair[0] < pair[1]) {
+        return faces.len();
+    }
+    let mut sorted = faces.to_vec();
+    sorted.sort_unstable();
+    sorted.dedup();
+    sorted.len()
+}
+
 #[derive(Debug, Serialize)]
 pub struct Extent {
     pub min: f64,
@@ -172,7 +183,11 @@ pub fn wall_thickness(mesh: &Mesh, count: usize) -> Result<Thickness, String> {
     samples(&s, count, false, |p, t| {
         let ray = Ray::new(p, mul(unit(normal(s.points(t)))?, -1.));
         let mut distance = f64::MAX;
-        if s.cast(&ray, Some(t.face), &mut distance).is_some() {
+        // A wall ends where the ray leaves through the back of a face. A
+        // front-facing hit is another surface, not the far side of this wall.
+        if let Some(hit) = s.cast(&ray, Some(t.face), &mut distance)
+            && dot(ray.direction, normal(s.points(&hit))) > 0.
+        {
             out.hits += 1;
             if out.minimum.is_none_or(|d| distance < d) {
                 out.minimum = Some(distance);

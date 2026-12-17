@@ -243,7 +243,7 @@ fn evaluate(
     let evidence = match &check.measure {
         VertexCount => exact(mesh.vertex_count() as f64),
         FaceCount { group } => exact(match group {
-            Some(name) => crate::group_faces(mesh, name)?.len(),
+            Some(name) => crate::measure::distinct_faces(crate::group_faces(mesh, name)?),
             None => mesh.face_count(),
         } as f64),
         SurfaceArea => exact(mesh.measure().surface_area),

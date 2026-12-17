@@ -147,7 +147,7 @@ pub fn describe(mesh: &Mesh, pair_budget: Option<usize>) -> Result<Description, 
             (
                 name.clone(),
                 Group {
-                    face_count: faces.len(),
+                    face_count: crate::measure::distinct_faces(faces),
                     bounds,
                 },
             )

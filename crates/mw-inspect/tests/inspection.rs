@@ -939,3 +939,73 @@ fn coplanar_edges_with_odd_multiplicity_survive_sectioning() {
     assert_eq!(cut.area, Some(0.5));
     assert_eq!(cut.loops.len(), 1);
 }
+
+#[test]
+fn a_front_facing_hit_is_not_the_far_side_of_a_wall() {
+    // Two open sheets that both face up enclose no material between them.
+    let sheets = Mesh::from_faces(
+        vec![
+            [0.; 3],
+            X,
+            [0., 1., 0.],
+            [0., 0., 1.],
+            [1., 0., 1.],
+            [0., 1., 1.],
+        ],
+        &[vec![0, 1, 2], vec![3, 4, 5]],
+    )
+    .unwrap();
+    let t = wall_thickness(&sheets, 2).unwrap();
+    assert_eq!((t.minimum, t.hits), (None, 0));
+}
+
+#[test]
+fn a_group_listing_a_face_twice_counts_it_once() {
+    let m = Mesh::new(
+        vec![[0.; 3], X, [0., 1., 0.]],
+        vec![0, 1, 2],
+        vec![0, 3],
+        [("twice".into(), vec![0, 0])].into(),
+        vec![],
+    )
+    .unwrap();
+    assert_eq!(describe(&m, None).unwrap().groups["twice"].face_count, 1);
+    let checks: Vec<Check> = serde_json::from_value(json!([
+        {"name":"one face","part":"m","measure":{"kind":"face_count","group":"twice"},"target":{"min":1,"max":1},"units":"","required":true}
+    ]))
+    .unwrap();
+    assert_eq!(
+        run_checks([("m", &m)], "mm", &checks)[0].status,
+        Status::Pass
+    );
+}
+
+#[test]
+fn splitting_a_shared_edge_changes_an_enclosing_region() {
+    let corners = vec![[0.; 3], X, [1., 1., 0.], [0., 1., 0.]];
+    let joined = Mesh::from_faces(corners.clone(), &[vec![0, 1, 2], vec![0, 2, 3]]).unwrap();
+    // The same two triangles, numbered differently, still share the edge.
+    let renumbered = Mesh::from_faces(
+        vec![X, [0.; 3], [1., 1., 0.], [0., 1., 0.]],
+        &[vec![1, 0, 2], vec![1, 2, 3]],
+    )
+    .unwrap();
+    // Duplicate both ends of the shared edge. Nothing moves. One shell becomes two.
+    let mut split_corners = corners;
+    split_corners.extend([[0.; 3], [1., 1., 0.]]);
+    let split = Mesh::from_faces(split_corners, &[vec![0, 1, 2], vec![4, 5, 3]]).unwrap();
+    let region = Region::Box {
+        min: [-1.; 3],
+        max: [2.; 3],
+    };
+    assert!(
+        compare(&joined, &renumbered, Some(&region), 8)
+            .unwrap()
+            .unchanged
+    );
+    let c = compare(&joined, &split, Some(&region), 8).unwrap();
+    assert!(!c.unchanged);
+    assert!(c.changed_groups.is_empty());
+    assert_eq!(c.forward.unwrap().maximum, 0.);
+    assert_eq!(c.reverse.unwrap().maximum, 0.);
+}

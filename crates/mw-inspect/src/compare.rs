@@ -55,16 +55,24 @@ fn distances(
     })
 }
 
+// Clipping may change which corner comes first. Find the corner of `y` that
+// corresponds to the first corner of `x`.
+fn first_corner(a: &Mesh, x: &[u32], b: &Mesh, y: &[u32], cyclic: bool) -> usize {
+    if !cyclic {
+        return 0;
+    }
+    let first = a.positions()[x[0] as usize];
+    y.iter()
+        .position(|&i| b.positions()[i as usize] == first)
+        .unwrap_or(0)
+}
+
 fn same_face(a: &Mesh, x: &[u32], b: &Mesh, y: &[u32], cyclic: bool) -> bool {
     let p = |i: u32| a.positions()[i as usize];
     let q = |i: u32| b.positions()[i as usize];
-    // Clipping may change which corner comes first. Keep winding and
-    // compare the entire boundary, independent of the distance samples.
-    let start = if cyclic {
-        y.iter().position(|&i| q(i) == p(x[0])).unwrap_or(0)
-    } else {
-        0
-    };
+    // Keep winding and compare the entire boundary, independent of the
+    // distance samples.
+    let start = first_corner(a, x, b, y, cyclic);
     // Rotating a warped polygon can change its evaluated diagonals.
     if start != 0 && x.len() > 3 {
         let tri = [p(x[0]), p(x[1]), p(x[2])];
@@ -76,6 +84,25 @@ fn same_face(a: &Mesh, x: &[u32], b: &Mesh, y: &[u32], cyclic: bool) -> bool {
         && x.iter()
             .enumerate()
             .all(|(k, &i)| p(i) == q(y[(k + start) % y.len()]))
+}
+
+// Two selections can hold the same polygons while one shares vertices that
+// the other keeps apart, as when an edge is split without moving. Call this
+// after every face has matched. It requires one consistent pairing of vertices.
+fn same_sharing(a: &Mesh, b: &Mesh, cyclic: bool) -> bool {
+    let mut forward = vec![u32::MAX; a.vertex_count()];
+    let mut backward = vec![u32::MAX; b.vertex_count()];
+    a.faces().zip(b.faces()).all(|(x, y)| {
+        let start = first_corner(a, x, b, y, cyclic);
+        x.iter().enumerate().all(|(k, &i)| {
+            let j = y[(k + start) % y.len()];
+            let (to, from) = (&mut forward[i as usize], &mut backward[j as usize]);
+            if *to == u32::MAX && *from == u32::MAX {
+                (*to, *from) = (j, i);
+            }
+            *to == j && *from == i
+        })
+    })
 }
 
 fn same_group(a: &Mesh, b: &Mesh, name: &str, cyclic: bool) -> bool {
@@ -140,7 +167,8 @@ pub fn compare(
                 && a.face_count() == b.face_count()
                 && a.faces()
                     .zip(b.faces())
-                    .all(|(x, y)| same_face(a, x, b, y, cyclic));
+                    .all(|(x, y)| same_face(a, x, b, y, cyclic))
+                && same_sharing(a, b, cyclic);
             if !unchanged {
                 let a = Surface::new(a)?;
                 let b = Surface::new(b)?;
