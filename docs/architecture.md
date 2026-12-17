@@ -41,7 +41,8 @@ For valid JSON, a reply echoes any `id` unchanged, including large integers and 
 even if the request fields are wrong. Invalid JSON gets an error without an ID. Match it by line order.
 Read `result` on `ok: true` or `error.message` on `ok: false`.
 Script errors carry line, column, found and expected text and a possible suggestion.
-Operation errors include the local label, operation, node ID when available, affected parts and source location.
+Operation errors include the local label, operation, node ID when available and affected parts.
+During `run` they also include the script position or the JSON call's `location` when supplied.
 Named commands print just the result and send errors to stderr. `mw ops [--json]` lists registered operations.
 `mw reference` prints the contents of `result.text` directly, including command usage and a worked exchange.
 
@@ -77,7 +78,7 @@ as `mw serve`. Run `python -m matterwright reference` for Python calls and the s
 2. `mw run` takes the file first, even when its name starts with a dash. A literal `.json` suffix selects a recipe and every other file is a script. The wire request names `script` or `recipe` explicitly. `mw_lang::parse` resolves chains and checks the registry. For example, [the bud](../examples/bud.mw) moves a named face group before subdivision.
 3. `session.prepare(recipe)` resets counters, validates the graph, binds defaults and computes identities in dependency order. Iterative traversal accepts forward references and rejects cycles. Only the preparing session can evaluate or save a scene.
 4. `session.evaluate(&scene, part)` returns an immutable `Arc<Mesh>`. It checks memory, then disk. A hit skips all inputs of that node. A miss evaluates inputs in order and publishes the result on disk before caching it. `--part` can limit evaluation to selected outputs.
-5. `session.save_revision(&scene, parent)` records the whole prepared recipe and returns the revision ID. `session.reopen(id)` prepares it again. `show` prints `scene.recipe()` as a script with pinned versions, explicit defaults and stored array references. Keep the store to resolve those references.
+5. `session.save_revision(&scene, parent)` saves every prepared call without source locations and returns the revision ID. `session.reopen(id)` verifies the stored bytes and discards any locations in older recipes before preparation. `show` prints `scene.recipe()` as a script with pinned versions, explicit defaults and stored array references. Keep the store to resolve those references.
 
 `import` turns each input part into a `mesh` call and records the file digest as `inputs.source`.
 Scene parts form a named set and all ordered engine outputs list them by name, while the import report lists parts in file order.
@@ -105,7 +106,7 @@ The [recipe types](../crates/mw-core/src/recipe.rs) define the envelope. The reg
 - Recipes reject unknown fields, parameters, operations, versions and mismatched input kinds. The registry checks defaults at registration and supplied values during recipe preparation.
 - `box` is centered. `translate` adds an offset. `scale` uses XYZ factors about the origin. `rotate` uses right-handed axis-angle rotation about the origin in degrees, defaulting to +Z.
 - `mesh` accepts vertices and polygon faces. An array with at least 4096 bytes of numeric payload including face lengths becomes `{"literal":"<hex ID>"}`. The store streams typed JSON on a miss and verifies the digest.
-- Operation errors carry the local name, affected output names, source location when supplied and the digest once defined. Malformed JSON can fail before a call exists.
+- An operation error after reopening a revision still identifies the failed call but has no source location. Malformed JSON can fail before a call exists.
 
 The Rust `Kind` and `Value` variants use the names in the first column. JSON descriptors use lowercase kind names.
 
@@ -121,9 +122,14 @@ The Rust `Kind` and `Value` variants use the names in the first column. JSON des
 
 ## Identities, storage and measurements
 
-The BLAKE3 input is the length-prefixed operation name, u32 version, parameter count, sorted length-prefixed names and typed value digests, then ordered 32-byte input IDs. Lengths and counts use u64. All numbers use little-endian bytes.
+For a node ID, the BLAKE3 input is the length-prefixed operation name, u32 version, parameter count, sorted length-prefixed names and typed value digests, then ordered 32-byte input IDs. Lengths and counts use u64. All numbers use little-endian bytes.
 Hash every input occurrence, including repeated IDs. Each value starts with a distinct type tag. Hash floats by bits, integers as i64, booleans as a single 0 or 1 byte, text as length-prefixed UTF-8 and faces with a length before each polygon's indices.
 Inline and stored values have the same identity. Labels, provenance, locations and unit labels do not change geometry IDs.
+
+The revision ID is the BLAKE3 digest of the JSON record containing the recipe ID, named part IDs, recorded inputs, settings and optional parent.
+The recipe ID hashes the normalized recipe JSON, including node labels and unused calls, with source locations omitted.
+With the same parent, changing only script layout or a JSON call's `location` preserves both IDs.
+Older revisions keep their original IDs on disk. Saving an older recipe that contained locations gives it a new ID.
 
 The project defaults to `.matterwright/` in the current directory. Use `--project <folder>` to select another store.
 Files use 64 hexadecimal digits as names. Writers flush a temporary sibling and rename it into place.
@@ -132,7 +138,7 @@ Files use 64 hexadecimal digits as names. Writers flush a temporary sibling and 
 | --- | --- |
 | `objects/` | Versioned mesh bytes keyed by node ID |
 | `literals/` | Large arrays keyed by typed value digest |
-| `recipes/` | Normalized recipes keyed by JSON digest |
+| `recipes/` | Normalized recipes without source locations, keyed by JSON digest |
 | `revisions/` | Records of recipe, parts, inputs, settings and parent, keyed by JSON digest |
 
 Runs save independent revisions by default. Use `mw run <file> --parent <revision>` to record an edit.

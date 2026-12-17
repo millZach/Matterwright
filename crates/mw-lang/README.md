@@ -48,9 +48,11 @@ Operation-specific constraints such as positive lengths belong to evaluation.
 
 `Error` gives the line, column, offending spelling (`found`, empty at EOF),
 `expected` and an optional `suggestion`. Coordinates start at one and columns
-count Unicode scalar values. Every call's `location` is the operation's
-`line:column`. Unknown operations and keys suggest the nearest registered
-name by edit distance, breaking ties lexically.
+count Unicode scalar values. The parser sets each call's `location` to the
+operation's `line:column` for errors during the current request. The core
+omits locations when saving a revision, so reformatting a script preserves
+its revision ID with the same parent. Unknown operations and keys suggest
+the nearest registered name by edit distance, breaking ties lexically.
 
 The parser keeps one token of lookahead, limits array nesting by parameter
 kind and walks dependencies iteratively. Inline data still occupies memory

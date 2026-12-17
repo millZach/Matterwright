@@ -17,8 +17,8 @@ trailing underscore in methods and the guide for Python keywords and names reser
 builder or mesh inputs. Chaining supplies the first input. Check argument names, types and
 arity when called and pin the catalog version. The engine supplies defaults and checks values
 at `run()`. Allow one declaration per part name between run attempts, including failed runs.
-Save the file name and line for diagnostics and omit the caller's directory.
-Source locations can change revision IDs while geometry IDs stay equal.
+Record each call's file name and line for errors raised by `run()` and omit the caller's directory.
+The position enters neither the revision ID nor geometry IDs.
 The [tests](../../crates/mw-py/tests/test_host.py) compare part identities, descriptions and
 checks for the [gauge](../../examples/gauge.py), [bud](../../examples/bud.py) and
 [echo trap](../../examples/echo.py) against the corresponding scripts.

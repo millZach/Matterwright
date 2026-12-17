@@ -9,8 +9,9 @@ enum and share command usage with the CLI. Named commands unwrap the result for 
 with `mw reference` printing the text directly. A failed check remains a finding,
 so a host can distinguish missing evidence from an engine error.
 
-Name each saved revision explicitly. An edit records its parent and leaves the earlier
-revision available. A second client can branch from the same source without relying on
+Name each saved revision explicitly. Include the optional parent in the revision ID
+and keep earlier revisions available. Use the same parent to replay the script from `show`.
+A second client can branch from the same source without relying on
 the order of requests or on a helper remembering the previous call.
 Combining revisions with `before` requires matching unit labels because geometry IDs omit them.
 Treat scene parts as a named set and list them by name in every ordered engine output so declaration order cannot change colors or GLB node order, while retaining file order in the import report.
