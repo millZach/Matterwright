@@ -2,7 +2,7 @@
 
 **Design stage** · [Overview](../README.md) · [Research](research.md)
 
-Matterwright will be a **[standalone 3D engine for agents only](adr/0001-standalone-engine.md)**. It will have no human interface. An agent should be able to model, inspect, revise, rig, animate, light and render any real or imagined subject. A text brief is enough to start.
+Matterwright will be a **[standalone 3D engine](adr/0001-standalone-engine.md)** in which **[agents model and people review](adr/0025-people-review.md)**. It will have no modeling interface for people. An agent should be able to model, inspect, revise, rig, animate, light and render any real or imagined subject. A text brief is enough to start.
 
 **Low system RAM use during modeling and revision is a primary goal.** The engine will need Blender only to export an optional editable `.blend` file. Modeling and rendering will run without it.
 
@@ -22,6 +22,8 @@ These can coexist in one asset. A measured bicycle frame can grow imaginary wing
 
 **Inspection is built in.** The verifier measures the evaluated scene, produces inexpensive review sheets and runs checks derived from the brief. No asset category, template, joint layout or camera is required up front.
 
+**People review in a light viewer.** A person opens a revision in a browser page, turns it, compares it with an earlier revision and pins notes to its surface. The agent receives each pin as the revision, the part, the surface point, the view, the note and a picture. The viewer never edits the model. It starts from the [prototype's verdict](https://github.com/millZach/Matterwright/issues/40): pins with a before and after switch.
+
 Support Windows and Linux. The full workflow must run on CPU. Use a GPU for final renders when available. Build native components on GitHub Actions and run only focused checks locally.
 
 ### How an agent works
@@ -38,10 +40,10 @@ Test **every stage on three unrelated subjects** before moving on. Use a measure
 
 | Stage | What gets built | What it must prove |
 | --- | --- | --- |
-| 1. Spine | Rust core, Python library and compact command language, meshes, cuts, subdivision, inspection, previews and GLB export | Compare RAM and edit speed with headless Blender at equivalent accuracy. Choose the agent language. |
+| 1. Spine | Rust core, Python library and compact command language, meshes, cuts, subdivision, inspection, previews, GLB export and a review viewer with pins | Compare RAM and edit speed with headless Blender at equivalent accuracy. Choose the agent language. Show that a pin reaches the agent with its part, surface point and view, and measure what the viewer costs in memory. |
 | 2. Light | Cycles helper, materials, lights, environment lighting, cameras, USD export and static `.blend` export | Reopen the exported file and check that the scene matches the render. |
 | 3. Organic and textures | Blended implicit shapes, displacement, UV unwrapping and texture baking | Check that creatures and soft forms hold up from a second angle. |
-| 4. Rig and motion | Skeletons, skin weights, reach-to-target posing and clips | Move the controls after reopening the `.blend` and verify the resulting motion. |
+| 4. Rig and motion | Skeletons, skin weights, reach-to-target posing and clips, with clip playback in the review viewer | Move the controls after reopening the `.blend` and verify the resulting motion. |
 | 5. Hair, fur and cloth | Strand grooms and a cloth solver | Verify static grooms first, then test motion. |
 
 **Stage 1 language test.** Expose the same operations through a Python library and a compact command language. Run both on the same briefs with the same model, examples, feedback, budgets and grader. Compare accuracy, token use and retries before choosing. Count tokens spent on documentation and repeated attempts.

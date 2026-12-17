@@ -1,6 +1,6 @@
 # 0001 · Use a standalone engine for Matterwright
 
-16 December 2026 · Status: Accepted
+16 December 2026 · Status: Accepted · Amended by [0025](0025-people-review.md): people review, agents still do all the modeling
 
 ## Context
 
