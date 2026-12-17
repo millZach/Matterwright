@@ -33,6 +33,32 @@ jobs:
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - run: cargo test --locked --workspace
 
+  python:
+    name: Python (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.14.9"
+      - id: rust
+        shell: bash
+        run: echo "version=$(rustc -V | cut -d' ' -f2)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: cargo-python-${{ runner.os }}-${{ steps.rust.outputs.version }}-${{ hashFiles('Cargo.lock') }}
+      - run: python -m pip install maturin==1.16.0
+      - run: maturin build --release --locked --manifest-path crates/mw-py/Cargo.toml --out wheels
+      - run: python -m pip install --no-index --find-links wheels matterwright
+      - run: python -m unittest discover -s crates/mw-py/tests -v
+
   licenses:
     name: Licenses
     runs-on: ubuntu-latest
@@ -43,3 +69,18 @@ jobs:
           rust-version: stable
           command: check
           command-arguments: licenses
+
+  grader:
+    name: Grader (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.14.9'
+      - run: 'python -m pip install --only-binary=:all: -r eval/tools/requirements.txt'
+      - run: python -m unittest discover -s eval/tools -p "test_*.py"
+      - run: python eval/tools/verify_targets.py
