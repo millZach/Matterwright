@@ -1,0 +1,81 @@
+# Stage 1 development assignments
+
+These nine assignments test whether an agent can deliver a named mesh assembly or surface, then revise it without disturbing accepted geometry. Each group has three independent subjects.
+
+| Group | What varies | Assignments in `dev/` |
+| --- | --- | --- |
+| Measured | Dimensions, fits, layout and fidelity to a supplied mesh | `measured-locator`, `measured-choir-steps`, `measured-code-stamp` |
+| Organic | Local changes to a smooth animal, anatomical form or open surface | `organic-manatee`, `organic-molar`, `organic-poppy` |
+| Invented | Relationships specified in words, with the design left to the agent | `invented-hushmark`, `invented-thunder-comb`, `invented-undercity` |
+
+These are development tasks. Reserve at least two additional independently written tasks per group unseen until the interface is frozen. Keep a view independent of modeling feedback where practical.
+
+## Running a trial
+
+1. Give the agent an isolated copy of `brief.md` and any input it names (`blank.obj` for the stamp). **Never show the agent under test `checks.json`, `rubric.md`, `notes.md`, this evaluator guide or the target verification code.** Keep the repository and grading output outside its workspace. Supply the same file and coordinate conventions to both languages.
+2. Compare the Python library and compact command language on the same tasks with equivalent operations, the same model and settings, the same examples, feedback, budgets and grader. Match documentation coverage across the two languages. Repeat trials with fresh contexts and paired settings. Keep the number of trials and stopping rule fixed across languages.
+3. Provide routine measurements. In trials with images, deliver one compact neutral review sheet at blockout and before acceptance. Include the whole object and a complementary view, section or detail. Confirm the agent received the image. Keep comparison cameras fixed across edits. Add a requested view separately. Run measurements-only trials separately under the same conditions.
+4. Save the source, inputs, settings, first GLB and views. Reopen the GLB and grade the evaluated geometry. Then give the agent `revision.md` and keep the first delivery immutable. For a view-only request, an unchanged GLB can serve as both deliveries. Reopen and grade the revised GLB, including protected areas. Check a clean rebuild within the same tolerances. Record missing evidence and preserve failures in the results.
+5. Have a fresh reviewer answer the four to six yes-or-no questions in `rubric.md` using only the brief and **one** review image, which can be a sheet. Give the reviewer no method, prior scores or evaluator notes. The questions assess visible intent, coherence and readability. Keep ratings advisory and record unresolved judgments when images are unavailable. Compare with user ratings before drawing conclusions from visual scores.
+6. Use `notes.md` to distinguish transferable solutions from task-specific workarounds. Record the latter separately. Repeat inspection without semantic labels as a diagnostic. Retain the part mapping only on the grader side, and report which diagnoses lost precision.
+
+Report first delivery and revision separately by task, group and language, including spread over repeats. Record expected and measured values, accuracy, failures, retries, time, system RAM, cost per verified revision and **all text and image tokens, including documentation and retries**. Separate helper startup from routine edit time. Compare against headless Blender at equivalent accuracy. Check whether removing the strongest task changes the conclusion.
+
+## Grading files
+
+Run `python eval/tools/verify_targets.py` from the repository root to check the target arithmetic, supplied mesh and correspondence between the grading files and the task text. Grading a submission is a separate operation on the reopened GLBs.
+
+Each `checks.json` has three entries.
+
+| Entry | Meaning |
+| --- | --- |
+| `initial` | Array of checks with unique names for the first GLB. |
+| `revision` | `request` repeats the follow-up. Start with all initial checks, substitute each `replace` record by matching `name`, then add all `preserve` records. An empty replacement list keeps every check. |
+| `intentional` | Authored features to preserve and exclude from defect reports. These exceptions apply only to the stated parts and relationships. |
+
+Targets describe the requested designs. Tolerances are grading allowances for polygon approximation and export precision unless the brief specifies them. No value here reports engine performance.
+
+Every check has a unique `name` within its phase, a measurement `kind`, an ordered `parts` array of case-sensitive names, `units`, a Boolean `required`, and `source`, a verbatim sentence from the brief. Read the sentence in the context of the full specifications and any supplied input. The follow-up selects the requested change. Each check has either `target` and an absolute `tolerance` or inclusive `min` and `max` bounds. Compare unrounded results. Counts are exact. Required checks must all pass. Advisory results have no effect on acceptance.
+
+### Geometry conventions
+
+Resolve all requested part roots in the default scene before assigning triangles. For each name use the unique matching node. If no node matches, use every node that instances the uniquely named mesh as a root for that part. Two names claiming the same root are ambiguous. Starting at each mesh node and walking toward the scene root, assign its triangles only to the first part root encountered. Apply world transforms, count each triangle instance once and keep distinct named parts separate even where faces coincide.
+
+Work in right-handed coordinates with **+Z up, front toward -Y** and +X to the viewer's right from the front. Convert standard glTF world coordinates in meters from `(x, y, z)` to `(x, -z, y)` and multiply by 1,000 for millimeters or 100 for centimeters. The supplied OBJ is already in the brief's frame and units. Never fit, rescale or realign one delivery to another.
+
+In every assignment, accept an inclusive `min`/`max` length range from `min − ε` through `max + ε`, where `ε = min(4 × 2⁻²⁴ × M, 10⁻⁵ × D)`. `M` is the largest absolute value, in the check's units, among the listed parts' world coordinates, their stored vertex positions and the translations of their nodes and ancestors, because positions round before a node transform is applied. `D` is the diagonal of the box that bounds the listed parts in world coordinates. Float32 rounding can move each coordinate by up to about `2⁻²⁴ × M`. For two endpoints in three dimensions the error factor is at most `2√3`, rounded up to four here. The cap keeps a model stored far from the origin, or behind large canceling offsets, from widening its own limits: parts that span 100 mm never gain more than 0.001 mm. A file whose rounding exceeds the cap is graded on what it stores. Keep counts exact and use stated target tolerances as written.
+
+Distances, coordinates, plane offsets and radii use the brief's `mm` or `cm`. Volumes use `mm3` or `cm3`. Other units are `count` and dimensionless `ratio`. An optional `region` is an intersection of closed axis intervals, for example `{"x":[null,0],"z":[null,-6]}`. A null endpoint is unbounded. Omitted axes are unrestricted. Clip triangles to the region, including points on cut edges, without adding caps. Omission selects the whole surface.
+
+Use exact geometric definitions below. A numerical implementation may bound error adaptively. Refine uncertain results near a threshold. Missing or ambiguous parts, non-finite positions, undefined measurements or unresolved numerical uncertainty cannot earn a pass. Report missing evidence separately from a measured violation. No unrequested symmetry, contact, closure or physical plausibility test may disqualify a design.
+
+### Measurement vocabulary
+
+Only the following kinds are used. Fields in the middle column supplement the common check fields.
+
+| Kind | Fields | Measurement |
+| --- | --- | --- |
+| `extent` | `axis`, `stat`, optional `region` and `against` | Minimum coordinate (`min`), maximum (`max`) or their difference (`span`) across selected surfaces along `x`, `y` or `z`. With `against: initial`, report the absolute difference between that statistic in the revision and the first GLB, using the same parts and region in both. An empty selection is undefined. |
+| `shells` | None | Number of edge-connected triangle components within the named part. |
+| `boundaries` | None | Number of simple loops of free edges across that part's shells. Zero means closed. |
+| `volume` | None | Sum of enclosed volumes of the part's separate solid shells. Use the absolute signed tetrahedral sum per consistently oriented closed shell. |
+| `clearance` | Optional `stat` | For each solid shell of the second part, measure its minimum Euclidean distance to the first solid, including face interiors and edges. Contact, overlap or containment gives zero. Report the smallest gap (`min`, default) or the largest (`max`) to test seating of every shell. |
+| `contacts` | None | Number of unordered pairs of distinct solid shells with zero clearance, including pairs within one listed part. |
+| `contours` | `plane`, `at`, `select` | Count section loops of the selected type. |
+| `radial_error` | `plane`, `select`, `radius` | Worst absolute difference between the prescribed radius and distance to the coordinate axis normal to the section, over the full axial span defined below. |
+| `occupied` | `plane`, `at` | Count holes in the first part's section that each wholly contain exactly one outer contour of the second part, strictly inside the hole. |
+| `surface_error` | `against`, optional `region`, plus `plane` and `at` for reflection | Symmetric surface distance as defined below. |
+
+For topology, join coincident positions within each part across primitive and normal seams. Treat an edge split at an intervening vertex as the same chain on both sides. Do not join nearby distinct surfaces. A free edge belongs to exactly one triangle. Branched boundaries or nonmanifold incidences make the boundary count undefined.
+
+For sections, `plane` names the constant axis and `at` gives its coordinate for a single section. Take the planar boundary of the solid intersected with that plane, ignoring isolated tangencies and internal triangulation. Count closed contours once. From the unbounded exterior, even nesting depth selects `outer` outlines and odd depth selects `inner` holes.
+
+For `radial_error`, take the supremum over every section strictly between the part's measured minimum and maximum along `plane`. Include all points on the selected contours, including chord interiors and one-sided limits at both ends. An empty selection at any interior section makes the measurement undefined. A finite set of sampled sections alone cannot establish a pass.
+
+For `surface_error`, take the maximum of the two directed Hausdorff distances. Each direction uses the supremum over the entire source surface of the nearest distance to the other triangle surface. Vertex order, density and face indices need not match.
+
+- With `against: initial`, compare each listed part to the same name in the first GLB. Apply the same region to both surfaces and take the largest per-part error. Two empty clips agree. If only one is empty the preservation check fails.
+- With `against: mirror`, reflect the first listed part across the specified plane and compare to the second in the same delivery. Reflection maps the chosen coordinate to twice `at` minus that coordinate.
+- For `ratio`, divide the distance by the diagonal of the axis-aligned bounding box of all listed initial parts together before clipping. A zero diagonal is undefined.
+
+A numerical pass establishes only the measured requirements. In particular, a view-only edit is checked for unchanged geometry here. Delivery of the new view is separate review evidence.

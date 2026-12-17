@@ -1,0 +1,89 @@
+{
+  "initial": [
+    {
+      "name": "Jaw shells",
+      "kind": "shells",
+      "parts": [
+        "Jaw"
+      ],
+      "target": 1,
+      "tolerance": 0,
+      "units": "count",
+      "required": true,
+      "source": "The jaw is one closed solid named Jaw."
+    },
+    {
+      "name": "Jaw rims",
+      "kind": "boundaries",
+      "parts": [
+        "Jaw"
+      ],
+      "target": 0,
+      "tolerance": 0,
+      "units": "count",
+      "required": true,
+      "source": "The jaw is one closed solid named Jaw."
+    },
+    {
+      "name": "Echoes shells",
+      "kind": "shells",
+      "parts": [
+        "Echoes"
+      ],
+      "target": 4,
+      "tolerance": 0,
+      "units": "count",
+      "required": true,
+      "source": "The sounds are four small, separate solid shapes, grouped under the single name Echoes."
+    },
+    {
+      "name": "Echoes rims",
+      "kind": "boundaries",
+      "parts": [
+        "Echoes"
+      ],
+      "target": 0,
+      "tolerance": 0,
+      "units": "count",
+      "required": true,
+      "source": "The sounds are four small, separate solid shapes, grouped under the single name Echoes."
+    },
+    {
+      "name": "touching pairs",
+      "kind": "contacts",
+      "parts": [
+        "Jaw",
+        "Echoes"
+      ],
+      "target": 0,
+      "tolerance": 0,
+      "units": "count",
+      "required": true,
+      "source": "Let them hang unsupported in the air above the jaw, with clear space between every piece."
+    }
+  ],
+  "revision": {
+    "request": "Can I see it looking up from underneath the jaw? Only change the view. Keep the model exactly as delivered.",
+    "replace": [],
+    "preserve": [
+      {
+        "name": "stone and sounds",
+        "kind": "surface_error",
+        "parts": [
+          "Jaw",
+          "Echoes"
+        ],
+        "against": "initial",
+        "target": 0,
+        "tolerance": 1e-05,
+        "units": "ratio",
+        "required": true,
+        "source": "If I ask to see another angle, keep every surface and every piece in exactly the same place."
+      }
+    ]
+  },
+  "intentional": [
+    "All four echoes float. Empty space between the five solids is part of the sign.",
+    "The follow-up changes only the viewing direction. Identical geometry is correct."
+  ]
+}

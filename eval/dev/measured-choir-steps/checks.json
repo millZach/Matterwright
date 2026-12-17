@@ -1,0 +1,275 @@
+{
+  "initial": [
+    {
+      "name": "Riser shells",
+      "kind": "shells",
+      "parts": [
+        "Riser"
+      ],
+      "target": 1,
+      "tolerance": 0,
+      "units": "count",
+      "required": true,
+      "source": "Deliver one solid, closed piece named Riser in a GLB, in centimeters with +Z up."
+    },
+    {
+      "name": "Riser rims",
+      "kind": "boundaries",
+      "parts": [
+        "Riser"
+      ],
+      "target": 0,
+      "tolerance": 0,
+      "units": "count",
+      "required": true,
+      "source": "Deliver one solid, closed piece named Riser in a GLB, in centimeters with +Z up."
+    },
+    {
+      "name": "x min",
+      "kind": "extent",
+      "parts": [
+        "Riser"
+      ],
+      "axis": "x",
+      "stat": "min",
+      "target": -120,
+      "tolerance": 0.1,
+      "units": "cm",
+      "required": true,
+      "source": "The riser is 240 wide along X, centered about X = 0, and sits flat on Z = 0."
+    },
+    {
+      "name": "x max",
+      "kind": "extent",
+      "parts": [
+        "Riser"
+      ],
+      "axis": "x",
+      "stat": "max",
+      "target": 120,
+      "tolerance": 0.1,
+      "units": "cm",
+      "required": true,
+      "source": "The riser is 240 wide along X, centered about X = 0, and sits flat on Z = 0."
+    },
+    {
+      "name": "y min",
+      "kind": "extent",
+      "parts": [
+        "Riser"
+      ],
+      "axis": "y",
+      "stat": "min",
+      "target": 0,
+      "tolerance": 0.1,
+      "units": "cm",
+      "required": true,
+      "source": "From the front at Y = 0 to the back at Y = 120, give each row 40 of level standing room across the full width."
+    },
+    {
+      "name": "y max",
+      "kind": "extent",
+      "parts": [
+        "Riser"
+      ],
+      "axis": "y",
+      "stat": "max",
+      "target": 120,
+      "tolerance": 0.1,
+      "units": "cm",
+      "required": true,
+      "source": "From the front at Y = 0 to the back at Y = 120, give each row 40 of level standing room across the full width."
+    },
+    {
+      "name": "z min",
+      "kind": "extent",
+      "parts": [
+        "Riser"
+      ],
+      "axis": "z",
+      "stat": "min",
+      "target": 0,
+      "tolerance": 0.1,
+      "units": "cm",
+      "required": true,
+      "source": "The riser is 240 wide along X, centered about X = 0, and sits flat on Z = 0."
+    },
+    {
+      "name": "step at 40",
+      "kind": "extent",
+      "parts": [
+        "Riser"
+      ],
+      "axis": "y",
+      "stat": "min",
+      "region": {
+        "z": [
+          22,
+          null
+        ]
+      },
+      "target": 40,
+      "tolerance": 0.1,
+      "units": "cm",
+      "required": true,
+      "source": "From the front at Y = 0 to the back at Y = 120, give each row 40 of level standing room across the full width."
+    },
+    {
+      "name": "step at 80",
+      "kind": "extent",
+      "parts": [
+        "Riser"
+      ],
+      "axis": "y",
+      "stat": "min",
+      "region": {
+        "z": [
+          37,
+          null
+        ]
+      },
+      "target": 80,
+      "tolerance": 0.1,
+      "units": "cm",
+      "required": true,
+      "source": "From the front at Y = 0 to the back at Y = 120, give each row 40 of level standing room across the full width."
+    },
+    {
+      "name": "front level",
+      "kind": "extent",
+      "parts": [
+        "Riser"
+      ],
+      "axis": "z",
+      "stat": "max",
+      "region": {
+        "y": [
+          0,
+          39.8
+        ]
+      },
+      "target": 15,
+      "tolerance": 0.1,
+      "units": "cm",
+      "required": true,
+      "source": "For the standard hall the successive floor heights are 15, 30 and 45."
+    },
+    {
+      "name": "middle level",
+      "kind": "extent",
+      "parts": [
+        "Riser"
+      ],
+      "axis": "z",
+      "stat": "max",
+      "region": {
+        "y": [
+          40,
+          79.8
+        ]
+      },
+      "target": 30,
+      "tolerance": 0.1,
+      "units": "cm",
+      "required": true,
+      "source": "For the standard hall the successive floor heights are 15, 30 and 45."
+    },
+    {
+      "name": "rear level",
+      "kind": "extent",
+      "parts": [
+        "Riser"
+      ],
+      "axis": "z",
+      "stat": "max",
+      "region": {
+        "y": [
+          80,
+          null
+        ]
+      },
+      "target": 45,
+      "tolerance": 0.1,
+      "units": "cm",
+      "required": true,
+      "source": "For the standard hall the successive floor heights are 15, 30 and 45."
+    },
+    {
+      "name": "filled steps",
+      "kind": "volume",
+      "parts": [
+        "Riser"
+      ],
+      "target": 864000,
+      "tolerance": 6000,
+      "units": "cm3",
+      "required": true,
+      "source": "For the standard hall the successive floor heights are 15, 30 and 45."
+    }
+  ],
+  "revision": {
+    "request": "Adapt the riser to the balcony hall. Only the rear row should get taller.",
+    "replace": [
+      {
+        "name": "rear level",
+        "kind": "extent",
+        "parts": [
+          "Riser"
+        ],
+        "axis": "z",
+        "stat": "max",
+        "region": {
+          "y": [
+            80,
+            null
+          ]
+        },
+        "target": 55,
+        "tolerance": 0.1,
+        "units": "cm",
+        "required": true,
+        "source": "For the balcony hall they are 15, 30 and 55."
+      },
+      {
+        "name": "filled steps",
+        "kind": "volume",
+        "parts": [
+          "Riser"
+        ],
+        "target": 960000,
+        "tolerance": 6000,
+        "units": "cm3",
+        "required": true,
+        "source": "For the balcony hall they are 15, 30 and 55."
+      }
+    ],
+    "preserve": [
+      {
+        "name": "front rows",
+        "kind": "surface_error",
+        "parts": [
+          "Riser"
+        ],
+        "against": "initial",
+        "region": {
+          "y": [
+            null,
+            80.2
+          ],
+          "z": [
+            null,
+            37
+          ]
+        },
+        "target": 0,
+        "tolerance": 0.05,
+        "units": "cm",
+        "required": true,
+        "source": "The first two rows must stay identical between halls."
+      }
+    ]
+  },
+  "intentional": [
+    "The balcony layout deliberately has a larger final rise. Do not equalize the steps."
+  ]
+}

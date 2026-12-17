@@ -503,6 +503,80 @@ fn joined(a: &Mesh, b: &Mesh) -> Mesh {
 }
 
 #[test]
+fn separate_coplanar_quads_with_nearly_parallel_diagonals() {
+    let left = Mesh::from_faces(
+        vec![[-3., -2., 1.], [-1., -2., 1.], [-1., 0., 1.], [-3., 0., 1.]],
+        &[vec![0, 1, 2, 3]],
+    )
+    .unwrap();
+    let x = 0.4999999999999998;
+    let right = Mesh::from_faces(
+        vec![[-0.5, 0.5, 1.], [x, 0.5, 1.], [x, 1.5, 1.], [-0.5, 1.5, 1.]],
+        &[vec![0, 1, 2, 3]],
+    )
+    .unwrap();
+    for (first, second) in [(&left, &right), (&right, &left)] {
+        let r = relate(first, second, 0.).unwrap();
+        close(r.distance, 0.5_f64.sqrt());
+        assert_eq!(r.contact, Contact::Separate { gap: r.distance });
+        let d = describe(&joined(first, second), Some(6)).unwrap();
+        assert!(matches!(
+            d.self_intersection,
+            IntersectionTest::Checked { first_pair: None }
+        ));
+    }
+}
+
+#[test]
+fn coplanar_edges_cross_where_rounding_tilts_the_computed_normal() {
+    // Thin triangles in the plane y = 9x/8. Rounding makes Z, a direction
+    // inside that plane, the largest component of the edges' cross product.
+    let h = 2f64.powi(-53);
+    let f = |x: f64, z: f64| [x, 9. * x / 8., z * h / 16.];
+    let a = Mesh::from_faces(
+        vec![f(-0.25, 0.), f(0.25 + 4. * h, 26.), f(-0.25, -5.)],
+        &[vec![0, 1, 2]],
+    )
+    .unwrap();
+    let b = Mesh::from_faces(
+        vec![
+            f(-0.125 - 2. * h, 0.),
+            f(0.1875 - 4. * h, 29.),
+            f(0.1875 - 4. * h, 24.),
+        ],
+        &[vec![0, 1, 2]],
+    )
+    .unwrap();
+    for (first, second) in [(&a, &b), (&b, &a)] {
+        let r = relate(first, second, 0.).unwrap();
+        assert_eq!(r.distance, 0.);
+        assert_eq!(r.contact, Contact::Touching);
+    }
+}
+
+#[test]
+fn nearly_parallel_coplanar_edges_cross_without_a_rounding_gap() {
+    // Two thin triangles cross without containing any of each other's vertices.
+    let h = 1e-16;
+    let a = Mesh::from_faces(
+        vec![[-3., -h, 0.], [3., -h, 0.], [0., 5. * h, 0.]],
+        &[vec![0, 1, 2]],
+    )
+    .unwrap();
+    let b = a.transform(|[x, y, z]| [x, -y, z]).unwrap();
+    let r = relate(&a, &b, 0.).unwrap();
+    assert_eq!(r.distance, 0.);
+    assert_eq!(r.contact, Contact::Touching);
+    let d = describe(&joined(&a, &b), Some(1)).unwrap();
+    assert!(matches!(
+        d.self_intersection,
+        IntersectionTest::Checked {
+            first_pair: Some([0, 1])
+        }
+    ));
+}
+
+#[test]
 fn two_tangencies_do_not_bound_an_occupied_interval() {
     let base = cube();
     let prism = |cx, cy| {
