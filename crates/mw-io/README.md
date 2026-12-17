@@ -1,0 +1,64 @@
+# mw-io
+
+Exchange evaluated polygons and named scene parts. The host handles paths and storage.
+This library registers no operations. Reports serialize with Serde.
+
+## Export and reopen
+
+- `export_glb(&parts, &settings, revision, options)` returns `Export { bytes, report }`.
+  Borrow each evaluated mesh in a `Part { name, node, mesh }`. Use the node ID from
+  `Scene::parts()` and the revision ID from `Session::save_revision`.
+  Part names must be unique and nonblank. Input order determines node order.
+- `verify_glb(&bytes, &parts, &settings, options)` checks the active scene using
+  the independent `gltf` reader. After writing, read the saved bytes and check
+  `report.matches`. Malformed data returns an error. Missing and unexpected parts,
+  name differences, per-group triangle counts and bounds affect the verdict.
+  Export already runs this check in memory and fails on a mismatch.
+
+These are design choices for [GLB 2.0](https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html).
+
+- Map scene XYZ to (X, Z, −Y) in meters. Recognize `m`, `mm`, `cm`, `km`, `in`, `ft`.
+  A positive finite `ExportOptions::meters_per_unit` overrides the label.
+  Asset extras hold source units, scale, up axis and revision. Node extras hold the node ID.
+- Use the nearest float32 bounds center as the node translation. Store float32 offsets
+  from that translation. The reported error is the largest Euclidean displacement
+  after reconstruction in float64 scene units. Bounds tolerance adds eight float64
+  epsilons times the largest absolute source coordinate. A viewer that flattens world
+  positions to float32 can lose additional detail.
+- `Mesh::triangulate` supplies the triangles. Each nonempty group gets a primitive
+  with `extras.face_group`. The first group in lexical order owns an overlapping face.
+  Unassigned triangles use a separate primitive with a null group. Groups without
+  triangles survive in `mesh.extras.empty_groups`. All share a neutral two-sided material.
+- `ExportOptions::default()` uses flat triangle normals. Set `smooth_angle_degrees`
+  in [0, 180] to average unit polygon normals across consistently wound manifold
+  neighbors. Positive creases and bends above the limit stop smoothing.
+  Normal seams can duplicate vertices. Crease tags are absent from the file.
+- Export requires faces, referenced vertices, nondegenerate triangles at file
+  precision, defined normals and a file that fits the GLB 32-bit length field.
+
+## Import
+
+`import(format, &bytes)` returns ordered `ImportedPart { name, call }` values and a report.
+Insert each `mesh` call into `Recipe::nodes`, map output names to labels and put
+`report.source` (BLAKE3 of the original bytes) into `Recipe::inputs` under the source name.
+Keep the original file. Check `dropped` and `notes` before accepting the conversion.
+Duplicate names gain suffixes starting at `.2`. The following limits are design choices.
+
+| Format | Geometry and naming |
+| --- | --- |
+| `Format::Glb` | Default or first scene, otherwise root nodes or bare meshes. Prefer node names over mesh names. Bake nested transforms, reverse winding for reflections and rotate to +Z up in meters. Accept triangles, strips and fans in one embedded buffer. No sparse accessors, compression or external resources. Limit expanded coordinates plus indices to 16 million scalar values and expanded node names to 16 MiB. |
+| `Format::Obj` | UTF-8 polygon faces, including negative references. Object and group directives start parts. An empty group restores the object name. Each part numbers its used vertices in first-use order. |
+| `Format::Stl` | Standard binary records or line-based ASCII solids. Exact equality shares vertices within each solid, including both signs of zero. |
+| `Format::Ply` | ASCII or binary little-endian PLY 1.0. Read scalar XYZ and polygon lists named `vertex_indices` or `vertex_index`. |
+
+OBJ, STL and PLY coordinates stay unchanged. Their units and up axis are unknown
+(`None`). Resolve both before assigning scene settings. Calls contain only positions
+and polygons. GLB groups, materials, normals, UVs, skins and animation do not enter them.
+
+## Release measurement
+
+This project measured a 1,000 × 500 quad grid on one Windows laptop. Export and
+in-memory reopen of 1,000,000 triangles took 161 ms and produced 24,037,260 bytes.
+The test process peaked at 94.9 MiB including grid creation. Timing excludes grid
+creation, compilation and disk output. Reproduce with
+`cargo test --release -p mw-io --test exchange million_triangles -- --ignored --exact --nocapture`.
