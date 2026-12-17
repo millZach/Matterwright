@@ -10,6 +10,7 @@ use runner::Trial;
 use serde::{Deserialize, Serialize};
 use std::{
     env, fs,
+    io::Read,
     path::{Path, PathBuf},
     process::Command,
 };
@@ -21,6 +22,7 @@ const USAGE: &str = "mw-bench run [--mw PATH] [--blender PATH] [--repeats N] [--
 
 struct Options {
     mw: PathBuf,
+    engine_identity: EngineIdentity,
     blender: Option<PathBuf>,
     scale: f64,
     repeats: usize,
@@ -30,6 +32,7 @@ struct Options {
 
 fn parse(mut args: impl Iterator<Item = String>) -> Result<Options> {
     let mut mw = env::current_exe()?.with_file_name(format!("mw{}", env::consts::EXE_SUFFIX));
+    let mut engine_identity = EngineIdentity::AssumedMatchingBenchmark;
     let mut blender = env::var_os("BLENDER")
         .filter(|s| !s.is_empty())
         .map(PathBuf::from);
@@ -40,7 +43,10 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Options> {
     while let Some(key) = args.next() {
         let value = args.next().ok_or(USAGE)?;
         match key.as_str() {
-            "--mw" => mw = value.into(),
+            "--mw" => {
+                mw = value.into();
+                engine_identity = EngineIdentity::Unknown;
+            }
             "--blender" => blender = Some(value.into()),
             "--repeats" => repeats = value.parse()?,
             "--scale" => scale = value.parse()?,
@@ -70,6 +76,7 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Options> {
     }
     Ok(Options {
         mw,
+        engine_identity,
         blender,
         scale,
         repeats,
@@ -88,6 +95,7 @@ struct Blender {
 struct Sample {
     serve: Trial,
     run: Option<Trial>,
+    artifacts_match: Option<bool>,
     data: Option<Blender>,
     copy: Option<Blender>,
 }
@@ -98,15 +106,28 @@ struct Series {
     samples: Vec<Sample>,
 }
 
+#[derive(Clone, Copy, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum EngineIdentity {
+    AssumedMatchingBenchmark,
+    #[default]
+    Unknown,
+}
+
 #[derive(Serialize, Deserialize)]
 struct Results {
     date_utc: String,
     processor: String,
     ram_class_gib: u64,
     platform: String,
-    commit: String,
-    workspace_version: String,
-    profile: String,
+    #[serde(alias = "commit")]
+    benchmark_checkout: String,
+    #[serde(alias = "workspace_version")]
+    benchmark_version: String,
+    #[serde(alias = "profile")]
+    benchmark_profile: String,
+    #[serde(default)]
+    engine_version_profile_revision: EngineIdentity,
     blender_version: Option<String>,
     memory_method: String,
     tolerance: f64,
@@ -133,17 +154,18 @@ impl Results {
             processor,
             ram_class_gib: bytes.div_ceil(4 << 30) * 4,
             platform: env::consts::OS.into(),
-            commit,
-            workspace_version: env!("CARGO_PKG_VERSION").into(),
-            profile: if cfg!(debug_assertions) {
+            benchmark_checkout: commit,
+            benchmark_version: env!("CARGO_PKG_VERSION").into(),
+            benchmark_profile: if cfg!(debug_assertions) {
                 "debug"
             } else {
                 "release"
             }
             .into(),
+            engine_version_profile_revision: options.engine_identity,
             blender_version: None,
             memory_method: format!(
-                "{}. Single-process peak through evaluation. Tree estimates use simultaneous working sets (1 ms requested interval) and helper peak plus the smallest concurrent server sample, or pre-request server if the helper escaped sampling.",
+                "{}. Read persistent hosts through the last workload reply. Tree estimates use simultaneous working sets (1 ms requested interval) and helper peak plus the smallest concurrent server sample. Without a concurrent sample, pair the exit counter or the engine's earlier peak with pre-request server memory.",
                 memory::METHOD
             ),
             tolerance: geometry::TOLERANCE,
@@ -164,32 +186,49 @@ impl Drop for Scratch {
     }
 }
 
+// Node IDs describe the recipe. Compare the stored bytes in bounded chunks too.
+fn artifacts_match(root: &Path, outputs: &runner::Outputs) -> Result<bool> {
+    let mut left = [0; 16 * 1024];
+    let mut right = [0; 16 * 1024];
+    for id in outputs.values() {
+        let path = Path::new("store/objects").join(id.to_string());
+        let mut server = fs::File::open(root.join("serve").join(&path))?;
+        let mut run = fs::File::open(root.join("run").join(&path))?;
+        if server.metadata()?.len() != run.metadata()?.len() {
+            return Ok(false);
+        }
+        loop {
+            let n = server.read(&mut left)?;
+            if n == 0 {
+                break;
+            }
+            run.read_exact(&mut right[..n])?;
+            if left[..n] != right[..n] {
+                return Ok(false);
+            }
+        }
+    }
+    Ok(true)
+}
+
 fn sample(options: &Options, job: &Job, version: &mut Option<String>) -> Result<Sample> {
     let root = options.out.join(format!(".trial-{}", std::process::id()));
     fs::create_dir(&root)?;
     let _scratch = Scratch(root.clone());
     let (serve, outputs) = runner::matterwright(&options.mw, &root.join("serve"), job, true)?;
-    let run = if job.name == Workload::Idle {
-        None
+    let (run, artifacts_match) = if job.name == Workload::Idle {
+        (None, None)
     } else {
         let (trial, oneshot) = runner::matterwright(&options.mw, &root.join("run"), job, false)?;
         if outputs != oneshot {
             return Err("mw serve and mw run produced different node IDs".into());
         }
-        Some(trial)
+        (Some(trial), Some(artifacts_match(&root, &outputs)?))
     };
-    let expected = match job.name {
-        Workload::Idle => 0,
-        Workload::Small => 3,
-        Workload::Four => 4,
-        _ => 1,
-    };
-    if outputs.len() != expected {
-        return Err("wrong evaluated part count".into());
-    }
     let mut sample = Sample {
         serve,
         run,
+        artifacts_match,
         data: None,
         copy: None,
     };
@@ -226,7 +265,11 @@ fn run(options: Options) -> Result<()> {
         let mut samples = vec![];
         for i in 1..=options.repeats {
             eprintln!("{workload:?} {i}/{}", options.repeats);
-            samples.push(sample(&options, &job, &mut results.blender_version)?);
+            let measured = sample(&options, &job, &mut results.blender_version)?;
+            if measured.serve.parts != workload.parts() {
+                return Err(format!("unexpected evaluated parts for {workload:?}").into());
+            }
+            samples.push(measured);
         }
         results.series.push(Series { workload, samples });
     }
@@ -256,6 +299,42 @@ fn main() -> Result<()> {
         }
         _ => Err(USAGE.into()),
     }
+}
+
+#[test]
+fn equal_ids_require_equal_artifact_bytes() -> Result<()> {
+    let root = env::temp_dir().join(format!("mw-bench-bytes-{}", std::process::id()));
+    fs::create_dir(&root)?;
+    let _scratch = Scratch(root.clone());
+    let id = mw_core::Id::try_from("0".repeat(64)).unwrap();
+    let outputs = runner::Outputs::from([("p0".into(), id)]);
+    let mut bytes = vec![1; 32 * 1024 + 1];
+    for mode in ["serve", "run"] {
+        let dir = root.join(mode).join("store/objects");
+        fs::create_dir_all(&dir)?;
+        fs::write(dir.join(id.to_string()), &bytes)?;
+    }
+    assert!(artifacts_match(&root, &outputs)?);
+    *bytes.last_mut().unwrap() = 0;
+    fs::write(root.join("run/store/objects").join(id.to_string()), bytes)?;
+    assert!(!artifacts_match(&root, &outputs)?);
+    Ok(())
+}
+
+#[test]
+fn engine_override_has_unknown_identity() {
+    let options = parse(
+        ["--mw", "external", "--out", "x"]
+            .into_iter()
+            .map(String::from),
+    )
+    .unwrap();
+    let results = Results::new(&options).unwrap();
+    let json = serde_json::to_value(results).unwrap();
+    assert_eq!(json["engine_version_profile_revision"], "unknown");
+    assert!(json["benchmark_profile"].is_string());
+    assert!(json["benchmark_version"].is_string());
+    assert!(json["benchmark_checkout"].is_string());
 }
 
 #[test]

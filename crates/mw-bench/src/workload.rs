@@ -13,6 +13,25 @@ pub enum Workload {
     Small,
 }
 
+impl Workload {
+    pub fn parts(self) -> &'static [&'static str] {
+        match self {
+            Self::Idle => &[],
+            Self::One | Self::Selective => &["p0"],
+            Self::Four => &["p0", "p1", "p2", "p3"],
+            Self::Small => &["frame", "grip", "plug"],
+        }
+    }
+
+    pub fn edits(self, scale: f64) -> usize {
+        match self {
+            Self::Idle => 0,
+            Self::Small => ((20. * scale) as usize).max(1),
+            _ => 1,
+        }
+    }
+}
+
 pub const ALL: [Workload; 5] = [
     Workload::Idle,
     Workload::One,
@@ -79,17 +98,16 @@ pub struct Job {
 
 impl Job {
     pub fn new(name: Workload, scale: f64) -> Self {
-        let scaled = |n: f64| ((n * scale) as usize).max(1);
+        let steps = name.edits(scale);
         if name == Workload::Idle {
             return Self {
                 name,
-                steps: 0,
+                steps,
                 build: Value::Null,
                 scripts: vec![],
             };
         }
         if name == Workload::Small {
-            let steps = scaled(20.);
             let widths: Vec<_> = (0..=steps).map(|i| 8. + i as f64 / 8.).collect();
             let scripts = widths
                 .iter()
@@ -106,7 +124,7 @@ impl Job {
             };
         }
         let cage = cage();
-        let levels = scaled(5.);
+        let levels = ((5. * scale) as usize).max(1);
         let mut places = vec![[0, 0, 0]];
         if name != Workload::One {
             places.extend([[8, 0, 0], [0, 8, 0], [8, 8, 0]]);
@@ -137,7 +155,7 @@ impl Job {
         let build = json!({"cage":cage,"levels":levels,"places":places,"selective":name==Workload::Selective});
         Self {
             name,
-            steps: 1,
+            steps,
             build,
             scripts: scripts.into(),
         }

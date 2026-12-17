@@ -186,6 +186,9 @@ fn asymmetric_open_mesh_uses_both_directions_and_counts() {
     let shifted = check(points);
     assert_eq!(shifted.fraction, 0.2);
     assert!(!shifted.matches(TOLERANCE));
+    let missing = check(vec![[0.; 3], [3., 0., 0.], [0.; 3]]);
+    assert_eq!(missing.fraction, 0.8);
+    assert!(!missing.matches(TOLERANCE));
     let mut extra = mesh.positions().to_vec();
     extra.push([0., 0., 10.]);
     let longer = check(extra);

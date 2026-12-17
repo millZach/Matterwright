@@ -1,4 +1,4 @@
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::{env, fs, path::PathBuf, process::Command};
 
 fn trial(label: &str, blender: bool, args: &[&str]) -> (String, Value) {
@@ -51,24 +51,56 @@ fn trial(label: &str, blender: bool, args: &[&str]) -> (String, Value) {
 fn real_engine_every_workload_without_blender() {
     let (table, results) = trial("mw", false, &[]);
     assert!(table.contains("engine only"));
+    assert!(table.contains("version, profile and revision assumed"));
+    assert!(table.contains("Every peak includes idle memory"));
+    assert_eq!(
+        results["engine_version_profile_revision"],
+        "assumed_matching_benchmark"
+    );
     assert_eq!(results["scale"], 0.05);
     let rows = results["series"].as_array().unwrap();
-    assert_eq!(rows.len(), 5);
-    for (i, row) in rows.iter().enumerate() {
+    let expected = [
+        ("idle", json!([])),
+        ("one", json!(["p0"])),
+        ("four", json!(["p0", "p1", "p2", "p3"])),
+        ("selective", json!(["p0"])),
+        ("small", json!(["frame", "grip", "plug"])),
+    ];
+    assert_eq!(rows.len(), expected.len());
+    for (row, (workload, parts)) in rows.iter().zip(expected) {
+        assert_eq!(row["workload"], workload);
         let sample = &row["samples"][0];
         assert!(sample["data"].is_null());
         assert!(sample["serve"]["resident_bytes"].as_u64().unwrap() > 0);
-        if i == 0 {
+        if workload == "idle" {
             assert!(sample["run"].is_null());
             continue;
         }
+        assert_eq!(sample["artifacts_match"], true);
         for mode in ["serve", "run"] {
             let t = &sample[mode];
+            assert_eq!(t["parts"], parts, "{workload} in {mode}");
             assert!(t["peak_bytes"].as_u64().unwrap() > 0);
             assert!(t["build_ms"].as_f64().unwrap() > 0.);
             assert_eq!(t["edits_ms"].as_array().unwrap().len(), 1);
         }
-        assert_eq!(sample["serve"]["requests"].as_array().unwrap().len(), 2);
+        let requests = sample["serve"]["requests"].as_array().unwrap();
+        assert_eq!(requests.len(), 2);
+        let missed = requests.iter().any(|r| r["live_samples"] == 0);
+        assert_eq!(sample["run"]["peak_lower_bound"], cfg!(target_os = "linux"));
+        assert_eq!(
+            sample["serve"]["peak_lower_bound"],
+            missed || cfg!(target_os = "linux")
+        );
+        #[cfg(windows)]
+        for r in requests.iter().filter(|r| r["live_samples"] != 0) {
+            let peak = r["exit_peak"].as_u64().unwrap();
+            assert!(peak >= r["helper_peak"].as_u64().unwrap());
+            assert!(
+                sample["serve"]["peak_bytes"].as_u64().unwrap()
+                    >= peak + r["server_min"].as_u64().unwrap()
+            );
+        }
     }
 }
 

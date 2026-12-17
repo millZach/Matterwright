@@ -12,19 +12,21 @@ cargo run --locked --release -p mw-bench -- report output/trial/result.json
 
 Use a fresh output folder for `result.json` and `table.md`. The last command recreates the table
 on stdout. The JSON includes individual revisions and local hardware metadata. Review it before sharing.
-`--mw PATH` overrides the sibling binary. The CLI has no version flag, so the recorded version and
-profile assume a matching workspace build. The commit is checkout HEAD at measurement time.
+The version, profile and checkout HEAD identify the benchmark at run time. We assume the sibling
+`mw` matches them. With `--mw PATH` the engine version, profile and revision are unknown.
 Use `--only one --only small` to select workloads, `--repeats 1` for one pass and `--scale 0.2` for
 a quick trial. Scale multiplies subdivision levels and gauge edit count, rounding down with a minimum
 of one. Idle has no geometry to reduce. Defaults are five repeats at scale one.
 
 ## Method
 
-These are workload choices. Every repetition starts new processes and stores. The OS file cache
-can stay warm. Idle uses a local `reference` request and an empty factory-started Blender scene.
+Each repetition uses fresh processes and stores. The OS file cache may stay warm.
+Idle uses a local `reference` request and an empty factory-started Blender scene.
 Each `mw serve` run starts a helper. Edits name their parent. The one-shot column uses `mw run`.
-Both include mandatory measurements and saving revisions. Blender edits in memory. Data reads
-the evaluated dependency graph mesh directly. Copy uses `to_mesh()` and clears it after each object.
+Both save revisions, reload unchanged outputs from disk (three on a Four edit) and measure each
+selected mesh. Blender retains unchanged evaluated objects in memory. Data reads the evaluated
+mesh directly. Copy uses `to_mesh()` and clears it after each object.
+Both warm clocks stop at a complete reply line, before JSON decoding. Every peak includes idle RAM.
 
 - **One** subdivides a closed 6 × 6 × 18 box grid of 504 quads at level 5. The revision moves
   the top group by (0.5, −0.25, 0.75). Both engines get the same indexed cage.
@@ -33,22 +35,28 @@ the evaluated dependency graph mesh directly. Copy uses `to_mesh()` and clears i
 - **Small** increases the [gauge](../../examples/gauge.mw) grip width by 0.125 mm per edit for
   20 edits. Blender uses a Manifold Boolean for the frame. Both keep its geometry unchanged.
 
-After measurement, compare every revised output with both Blender paths. Use Catmull-Clark limit
+After timing, compare the server and one-shot bytes for each selected part of the final revision.
+Check those parts against both Blender paths in every repetition. Use Catmull-Clark limit
 positions, quality 3, smooth boundaries and no creases. Require equal counts and a worst nearest
 vertex distance in either direction within 5e−7 of the evaluated part’s bounding-box diagonal.
 The Boolean frame allows different flat tessellations with matching vertices, area and volume.
 Use the lower Blender median for the peak RAM target. See [the decision](../../docs/adr/0022-benchmarks.md).
 
-## Shared-machine measurement
+Windows reads one-shot and observed helper peaks after exit. Unseen helpers and Linux have only
+earlier counters. Treat affected mw peaks as lower bounds and withhold the RAM verdict.
+Peak minus idle estimates use independent medians and change no target.
 
-This project measured release builds at engine commit `75ee978` on one Windows laptop.
-Other jobs shared the laptop during this run. Repeat on a quiet machine before drawing conclusions.
+## Provisional shared-machine measurement
+
+This project measured release builds at checkout `75ee978` on a shared Windows laptop.
+These peaks were read before the fix that captures exit counters, so the modeled mw peaks are
+lower bounds. This run checked only server geometry against Blender. Repeat on a quiet machine.
 
 Blender was faster on every warm edit. The gauge met the proposed routine revision target.
 The large subdivision edits exceeded 100 ms. The server evaluates and measures parts in sequence,
 so the four-object peak does not represent keeping four evaluated meshes resident together.
 
-2026-12-17 · windows · release · mw 0.1.0 · repetitions 5 · scale 1 · Blender 5.2.0 LTS
+2026-12-17 · windows · benchmark 0.1.0 release · matching mw assumed · repetitions 5 · scale 1 · Blender 5.2.0 LTS
 
 Median (minimum–maximum). Start is cold to ready. Build and edit use warm processes except for **mw run**, which includes launch and exit on every call. Its start cell is OS spawn time only. Edit pools all revisions.
 
@@ -79,14 +87,13 @@ Median (minimum–maximum). Start is cold to ready. Build and edit use warm proc
 | Small | Edit ms | 10.19 (7.23–79.77) | 10.12 (7.07–17.19) | 0.08 (0.05–0.72) | 0.11 (0.05–0.49) |
 
 - Idle under 50 MiB **met**.
-- **One** Both engines produced 516098 vertices and 516096 faces. Worst distance 1.729e-7 diagonals. Server tree 28.4% of Blender peak, half-RAM target **met**.
-- **Four** Worst distance 2.444e-7 diagonals. Server tree 19.2% of Blender peak, half-RAM target **met**.
-- **Selective** Worst distance 1.729e-7 diagonals. Server tree 28.3% of Blender peak, half-RAM target **met**.
-- **Small** Worst distance 9.840e-9 diagonals. Server tree 6.5% of Blender peak, half-RAM target **met**. Median revision under 100 ms **met**.
+- **One** Both engines produced 516098 vertices and 516096 faces. Worst distance 1.729e-7 diagonals. Server tree lower bound 28.4% of Blender peak.
+- **Four** Worst distance 2.444e-7 diagonals. Server tree lower bound 19.2% of Blender peak.
+- **Selective** Worst distance 1.729e-7 diagonals. Server tree lower bound 28.3% of Blender peak.
+- **Small** Worst distance 9.840e-9 diagonals. Server tree lower bound 6.5% of Blender peak. Median revision under 100 ms **met**.
 
-Windows WorkingSetSize and PeakWorkingSetSize, Toolhelp child lookup. Single-process peak through evaluation. Tree estimates use simultaneous working sets (1 ms requested interval) and helper peak plus the smallest concurrent server sample, or pre-request server if the helper escaped sampling.
-
-Small sampling missed 94 of 105 helpers. Their estimates pair each helper’s own peak with pre-request server memory.
+The sampler requested 1 ms intervals and missed 94 of 105 Small helpers. Their estimates pair
+the helper’s earlier peak with pre-request server memory. See the decision for the tree calculation.
 
 Working sets can count shared pages twice. These timings include communication and OS scheduling.
 They do not isolate subdivision speed or predict rendering, scene quality or sustained throughput.

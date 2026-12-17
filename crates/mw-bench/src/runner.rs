@@ -21,8 +21,17 @@ pub struct Trial {
     pub build_ms: Option<f64>,
     pub edits_ms: Vec<f64>,
     pub peak_bytes: u64,
+    #[serde(default = "legacy_lower_bound")]
+    pub peak_lower_bound: bool,
     pub resident_bytes: Option<u64>,
     pub requests: Vec<memory::Tree>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub parts: Vec<String>,
+}
+
+// Older files never had exit counters for the one-shots or helpers.
+fn legacy_lower_bound() -> bool {
+    true
 }
 
 impl Trial {
@@ -59,13 +68,9 @@ impl Worker {
         Ok(())
     }
 
-    fn mw(&mut self, msg: &[u8]) -> Result<String> {
+    fn mw(&mut self, msg: &[u8], start: Instant) -> Result<(String, f64)> {
         self.write(msg)?;
-        let mut line = String::new();
-        if self.stdout.read_line(&mut line)? == 0 {
-            return Err("mw closed its output before replying".into());
-        }
-        Ok(line)
+        reply_line(&mut self.stdout, "mw", "", start)
     }
 
     fn finish(mut self) -> Result<()> {
@@ -128,8 +133,8 @@ pub fn matterwright(mw: &Path, dir: &Path, job: &Job, serve: bool) -> Result<(Tr
         cmd.arg("serve").arg("--project").arg(&project);
         let start = Instant::now();
         let mut server = Worker::start(&mut cmd)?;
-        let line = server.mw(br#"{"request":"reference"}"#)?;
-        trial.startup_ms = Some(elapsed(start));
+        let (line, ms) = server.mw(br#"{"request":"reference"}"#, start)?;
+        trial.startup_ms = Some(ms);
         result(&line)?;
         Some(server)
     } else {
@@ -146,14 +151,12 @@ pub fn matterwright(mw: &Path, dir: &Path, job: &Job, serve: bool) -> Result<(Tr
                 msg["parts"] = json!(["p0"]);
             }
             let bytes = serde_json::to_vec(&msg)?;
-            let ((line, ms), mut tree) = memory::during(worker.process.id(), || {
-                let start = Instant::now();
-                let line = worker.mw(&bytes)?;
-                Ok((line, elapsed(start)))
-            })?;
+            let ((line, ms), mut tree) =
+                memory::during(worker.process.id(), || worker.mw(&bytes, Instant::now()))?;
             trial.record(ms);
             let reply: Reply = serde_json::from_value(result(&line)?)?;
             tree.helper_peak = tree.helper_peak.max(reply.stats.peak_memory_bytes);
+            trial.peak_lower_bound |= tree.exit_peak.is_none() || tree.live_samples == 0;
             trial.peak_bytes = trial.peak_bytes.max(tree.estimate());
             trial.requests.push(tree);
             reply
@@ -176,14 +179,20 @@ pub fn matterwright(mw: &Path, dir: &Path, job: &Job, serve: bool) -> Result<(Tr
             let start = Instant::now();
             let child = cmd.spawn()?;
             trial.spawn_ms.push(elapsed(start));
+            let process = memory::Process::open(child.id())?;
             let output = child.wait_with_output()?;
             trial.record(elapsed(start));
             if !output.status.success() {
                 return Err(format!("mw run failed: {}", output.status).into());
             }
-            serde_json::from_slice(&output.stdout)?
+            let reply: Reply = serde_json::from_slice(&output.stdout)?;
+            let peak = process.exit_peak()?;
+            trial.peak_lower_bound |= peak.is_none();
+            trial.peak_bytes = trial
+                .peak_bytes
+                .max(peak.unwrap_or(reply.stats.peak_memory_bytes));
+            reply
         };
-        trial.peak_bytes = trial.peak_bytes.max(reply.stats.peak_memory_bytes);
         parent = Some(reply.revision);
         let previous = outputs;
         outputs = reply
@@ -212,21 +221,40 @@ pub fn matterwright(mw: &Path, dir: &Path, job: &Job, serve: bool) -> Result<(Tr
         trial.resident_bytes = Some(m.current);
         worker.finish()?;
     }
+    trial.parts = outputs.keys().cloned().collect();
     Ok((trial, outputs))
 }
 
-fn blender_reply(reader: &mut impl BufRead) -> Result<Value> {
+fn reply_line(
+    reader: &mut impl BufRead,
+    source: &str,
+    prefix: &str,
+    start: Instant,
+) -> Result<(String, f64)> {
     let mut last = String::new();
-    for line in reader.lines() {
-        let line = line?;
-        if let Some(data) = line.strip_prefix("MW_BENCH ") {
-            return Ok(serde_json::from_str(data)?);
+    loop {
+        let mut line = String::new();
+        reader.read_line(&mut line)?;
+        let ms = elapsed(start);
+        if !line.ends_with('\n') {
+            return Err(format!(
+                "{source} closed its output before a complete reply. Last line: {last}"
+            )
+            .into());
         }
-        if !line.is_empty() {
+        if line.starts_with(prefix) {
+            line.drain(..prefix.len());
+            return Ok((line, ms));
+        }
+        if !line.trim().is_empty() {
             last = line;
         }
     }
-    Err(format!("Blender closed its output before replying. Last line: {last}").into())
+}
+
+fn blender_reply(reader: &mut impl BufRead, start: Instant) -> Result<(Value, f64)> {
+    let (line, ms) = reply_line(reader, "Blender", "MW_BENCH ", start)?;
+    Ok((serde_json::from_str(&line)?, ms))
 }
 
 pub fn blender(exe: &Path, dir: &Path, job: &Job, copy: bool) -> Result<(Trial, String, Value)> {
@@ -243,9 +271,9 @@ pub fn blender(exe: &Path, dir: &Path, job: &Job, copy: bool) -> Result<(Trial, 
     ]);
     let start = Instant::now();
     let mut worker = Worker::start(&mut cmd)?;
-    let version = blender_reply(&mut worker.stdout)?;
+    let (version, ms) = blender_reply(&mut worker.stdout, start)?;
     let mut trial = Trial {
-        startup_ms: Some(elapsed(start)),
+        startup_ms: Some(ms),
         ..Trial::default()
     };
     let version = version
@@ -263,8 +291,9 @@ pub fn blender(exe: &Path, dir: &Path, job: &Job, copy: bool) -> Result<(Trial, 
             let bytes = serde_json::to_vec(&msg)?;
             let start = Instant::now();
             worker.write(&bytes)?;
-            geometry = blender_reply(&mut worker.stdout)?;
-            trial.record(elapsed(start));
+            let (reply, ms) = blender_reply(&mut worker.stdout, start)?;
+            trial.record(ms);
+            geometry = reply;
         }
     }
     let m = memory::read(worker.process.id())?;
@@ -273,7 +302,7 @@ pub fn blender(exe: &Path, dir: &Path, job: &Job, copy: bool) -> Result<(Trial, 
         trial.resident_bytes = Some(m.current);
     } else {
         worker.write(br#"{"dump":true}"#)?;
-        let dump = blender_reply(&mut worker.stdout)?;
+        let (dump, _) = blender_reply(&mut worker.stdout, Instant::now())?;
         if geometry
             .as_object()
             .is_none_or(|parts| parts.iter().any(|(name, v)| dump[name] != *v))
@@ -289,12 +318,29 @@ pub fn blender(exe: &Path, dir: &Path, job: &Job, copy: bool) -> Result<(Trial, 
 #[test]
 fn read_blender_messages_amid_startup_noise() {
     let mut input = &b"Blender 5.2.0 LTS\r\nMW_BENCH \"5.2.0 LTS\"\r\nMW_BENCH {\"frame\": [16, 12], \"plug\": [8, 6], \"grip\": [8, 6]}\r\nBlender quit\r\n"[..];
-    assert_eq!(blender_reply(&mut input).unwrap(), "5.2.0 LTS");
-    assert_eq!(blender_reply(&mut input).unwrap()["frame"], json!([16, 12]));
+    assert_eq!(
+        blender_reply(&mut input, Instant::now()).unwrap().0,
+        "5.2.0 LTS"
+    );
+    assert_eq!(
+        blender_reply(&mut input, Instant::now()).unwrap().0["frame"],
+        json!([16, 12])
+    );
     assert!(
-        blender_reply(&mut input)
+        blender_reply(&mut input, Instant::now())
             .unwrap_err()
             .to_string()
             .contains("Blender quit")
     );
+}
+
+#[test]
+fn stop_at_a_complete_line_before_decoding_either_reply() {
+    for prefix in ["", "MW_BENCH "] {
+        let input = format!("{prefix}invalid JSON\n{prefix}{{}}");
+        let mut reader = input.as_bytes();
+        let (line, _) = reply_line(&mut reader, "test", prefix, Instant::now()).unwrap();
+        assert_eq!(line, "invalid JSON\n");
+        assert!(reply_line(&mut reader, "test", prefix, Instant::now()).is_err());
+    }
 }

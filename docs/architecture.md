@@ -19,7 +19,7 @@ are project choices unless identified as measurements.
 | [mw-preview](../crates/mw-preview/README.md) | CPU review and comparison sheets, camera framing and visibility evidence |
 | [mw-io](../crates/mw-io/README.md) | Import GLB, OBJ, STL and PLY meshes, export and verify GLB bytes |
 | [mw-py](../crates/mw-py/README.md) | Python recipe builder, revision methods and a PyO3 bridge to the engine |
-| [mw-bench](../crates/mw-bench/) | Empty library reserved for the benchmark harness |
+| [mw-bench](../crates/mw-bench/README.md) | Compare modeling memory and edit time against headless Blender at matching geometry |
 
 The workspace uses Rust 1.99 or later, edition 2024 and resolver 3. Serde parses JSON with round-trip floats.
 BLAKE3 uses its pure Rust implementation. A cold build needs Git, GitHub access, CMake and a C++17 compiler
