@@ -60,4 +60,4 @@ Normalize line endings to LF and trim outer whitespace per script. Count each al
 
 Choose A. It used fewer proxy tokens in each case and lets chains grow without balancing nested calls. Dropping just the required names in A saved this project zero, four and six proxy tokens respectively. Positional arguments can silently swap two same-kind values and blur where repeated inputs end and text begins. Keep all parameter names. Let the registry decide which may be omitted.
 
-Canonical output expands chains so every node retains a stable label, including shared or unused calls. Recompute source positions on parsing. The core excludes locations and labels from node identities. The stage 1 comparison with Python still needs independent tasks, actual model tokens, feedback and retries.
+Canonical output expands chains so every node retains a stable label, including shared or unused calls. Recompute source positions on parsing. Node IDs exclude both labels and positions. Revision IDs include labels and exclude positions. The stage 1 comparison with Python still needs independent tasks, actual model tokens, feedback and retries.

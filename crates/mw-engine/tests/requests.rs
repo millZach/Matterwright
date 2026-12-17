@@ -152,13 +152,128 @@ fn a_prefix_must_select_one_revision() {
 }
 
 #[test]
-fn selection_saves_the_whole_recipe_and_errors_retain_context() {
+fn script_layout_does_not_change_the_revision() {
+    let project = Project::new("layout");
+    let mut engine = project.engine(None);
+    let mut run = |script: &str| success(&mut engine, json!({"request":"run","script":script}));
+    let plain = run("a=box\npart cube=a");
+    for script in ["# a note\n\na=box\npart cube=a", "a = box\npart cube=a"] {
+        let changed = run(script);
+        assert_eq!(changed["parts"], plain["parts"]);
+        assert_eq!(changed["revision"], plain["revision"], "{script}");
+    }
+}
+
+#[test]
+fn replay_preserves_the_revision_with_the_same_recipe_and_parent() {
+    let project = Project::new("replay");
+    let mut engine = project.engine(None);
+    let script = "a = box\npart cube=a";
+    let root = success(&mut engine, json!({"request":"run","script":script}));
+    let parent = &root["revision"];
+    let mut edit = |text: &str, parent: &Value| {
+        success(
+            &mut engine,
+            json!({"request":"run","script":text,"parent":parent}),
+        )
+    };
+    let child = edit(script, parent);
+    assert_ne!(&child["revision"], parent);
+    let next = edit(script, &child["revision"]);
+    assert_ne!(next["revision"], child["revision"]);
+    for changed in [
+        "a = box size=[2,1,1]\npart cube=a",
+        "b = box\npart cube=b",
+        "a = box\npart block=a",
+    ] {
+        assert_ne!(
+            edit(changed, parent)["revision"],
+            child["revision"],
+            "{changed}"
+        );
+    }
+    let shown = success(
+        &mut engine,
+        json!({"request":"show","revision":child["revision"]}),
+    );
+    let replay = success(
+        &mut engine,
+        json!({"request":"run","script":shown["script"],"parent":shown["parent"]}),
+    );
+    assert_eq!(replay["revision"], child["revision"]);
+}
+
+#[test]
+fn json_locations_do_not_reach_the_store() {
+    let project = Project::new("locations");
+    let mut engine = project.engine(None);
+    let mut request = json!({"request":"run","recipe":{
+        "nodes":{"a":{"op":"box"}},"outputs":{"cube":"a"}
+    }});
+    let plain = success(&mut engine, request.clone());
+    for location in ["model.py:7", "other.py:23"] {
+        request["recipe"]["nodes"]["a"]["location"] = json!(location);
+        let located = success(&mut engine, request.clone());
+        assert_eq!(located["revision"], plain["revision"], "{location}");
+    }
+    let mut recipes = fs::read_dir(project.0.join("recipes")).unwrap();
+    let path = recipes.next().unwrap().unwrap().path();
+    assert!(recipes.next().is_none());
+    let recipe: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+    assert!(recipe["nodes"]["a"].get("location").is_none());
+}
+
+#[test]
+fn legacy_recipe_verifies_and_evaluates_without_restoring_positions() {
+    let project = Project::new("legacy");
+    let mut session =
+        mw_core::Session::open(&project.0, mw_engine::registry().unwrap(), 0).unwrap();
+    // The two records the release before this change saved for "a=box\npart cube=a".
+    let recipe = "46b28bb4e5ed65f9d4ea1e28494b1caa3c5bd0d0f3d5d4e21e39753b4bc65ecd";
+    let revision = "2367cd13de155ad793c0df063a73c1aadd35fa7a2b37e33aba9182d4a651bcf1";
+    fs::write(
+        project.0.join("recipes").join(recipe),
+        r#"{"nodes":{"a":{"op":"box","version":2,"inputs":[],"params":{"size":[1.0,1.0,1.0]},"location":"1:3"}},"outputs":{"cube":"a"},"settings":{"units":"m"},"inputs":{}}"#,
+    )
+    .unwrap();
+    fs::write(
+        project.0.join("revisions").join(revision),
+        format!(
+            r#"{{"parent":null,"recipe":"{recipe}","parts":{{"cube":"e6399fc3a478d604b0db2e8d7d4d51f13469070949dc02a41d0b81676d6812d0"}},"inputs":{{}},"settings":{{"units":"m"}}}}"#
+        ),
+    )
+    .unwrap();
+    let scene = session
+        .reopen(revision.to_string().try_into().unwrap())
+        .unwrap();
+    let cube = session.evaluate(&scene, "cube").unwrap();
+    assert_eq!(cube.face_count(), 6);
+    assert_eq!(scene.node("a").unwrap().location, None);
+}
+
+#[test]
+fn operation_locations_are_only_reported_during_run() {
     let project = Project::new("lazy");
     let mut engine = project.engine(None);
+    let script = "a=grid\nb=box size=[0,1,1]\npart open=a\npart bad=b";
+    let recipe = json!({
+        "nodes":{"b":{"op":"box","params":{"size":[0,1,1]},"location":"model.py:7"}},
+        "outputs":{"bad":"b"}
+    });
+    for (request, location) in [
+        (json!({"request":"run","script":script}), "2:3"),
+        (json!({"request":"run","recipe":recipe}), "model.py:7"),
+    ] {
+        let error = failure(send(&mut engine, request));
+        assert!(error.details["node"].is_string());
+        assert_eq!(error.details["location"], location);
+        assert!(error.message.starts_with(location), "{error:?}");
+    }
+
+    // Selection skips evaluation of the invalid box but still saves it.
     let run = success(
         &mut engine,
-        json!({"request":"run","parts":["open"],
-        "script":"a=grid\nb=box size=[0,1,1]\npart open=a\npart bad=b"}),
+        json!({"request":"run","parts":["open"],"script":script}),
     );
     assert_eq!(run["parts"].as_object().unwrap().len(), 1);
     let id = &run["revision"];
@@ -179,7 +294,8 @@ fn selection_saves_the_whole_recipe_and_errors_retain_context() {
     assert_eq!(error.details["parts"], json!(["bad"]));
     assert_eq!(error.details["operation"], "box");
     assert_eq!(error.details["name"], "b");
-    assert_eq!(error.details["location"], "2:3");
+    assert_eq!(error.details.get("location"), Some(&Value::Null));
+    assert!(error.message.starts_with("box in node b"), "{error:?}");
     assert_eq!(error.details["node"].as_str().unwrap().len(), 64);
 }
 
@@ -264,10 +380,42 @@ fn obj_keeps_the_declared_units_unknown_axis_and_input_digest() {
         &mut engine,
         json!({"request":"run","script":show["script"]}),
     );
+    assert_eq!(rerun["revision"], import["revision"]);
     assert_eq!(
         rerun["parts"]["flap"]["measurements"]["bounds"]["max"],
         json!([1., 2., 3.])
     );
+}
+
+#[test]
+fn import_with_stored_arrays_replays_to_the_same_revision() {
+    let project = Project::new("stored");
+    let mut engine = project.engine(None);
+    let path = project.0.join("fan.obj");
+    // 200 points exceed the inline limit, so the shown script names stored arrays.
+    let mut source = String::from("o fan\n");
+    for i in 0..200 {
+        source += &format!("v {i} {} 0\n", i * i);
+    }
+    for i in 2..200 {
+        source += &format!("f 1 {i} {}\n", i + 1);
+    }
+    fs::write(&path, source).unwrap();
+    let import = success(
+        &mut engine,
+        json!({"request":"import","path":path,"units":"mm"}),
+    );
+    let show = success(
+        &mut engine,
+        json!({"request":"show","revision":import["revision"]}),
+    );
+    assert!(show["script"].as_str().unwrap().contains("literal"));
+    let rerun = success(
+        &mut engine,
+        json!({"request":"run","script":show["script"]}),
+    );
+    assert_eq!(rerun["revision"], import["revision"]);
+    assert_eq!(rerun["parts"]["fan"]["measurements"]["face_count"], 198);
 }
 
 #[test]

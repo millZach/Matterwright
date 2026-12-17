@@ -1,4 +1,4 @@
-use crate::{Artifact, Error, Id, Result, Scene, Session, Settings, Store};
+use crate::{Artifact, Error, Id, Recipe, Result, Scene, Session, Settings, Store};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -45,7 +45,15 @@ impl Store {
     }
 }
 
+fn without_source_locations(mut recipe: Recipe) -> Recipe {
+    for call in recipe.nodes.values_mut() {
+        call.location = None;
+    }
+    recipe
+}
+
 impl<T: Artifact> Session<T> {
+    /// Save the normalized recipe without the current request's source locations.
     pub fn save_revision(&self, scene: &Scene, parent: Option<Id>) -> Result<Id> {
         self.check_scene(scene)?;
         let store = self.store();
@@ -54,7 +62,7 @@ impl<T: Artifact> Session<T> {
         }
         let revision = Revision {
             parent,
-            recipe: store.save("recipes", &scene.recipe())?,
+            recipe: store.save("recipes", &without_source_locations(scene.recipe()))?,
             parts: scene.parts(),
             inputs: scene.inputs.clone(),
             settings: scene.settings.clone(),
@@ -65,7 +73,8 @@ impl<T: Artifact> Session<T> {
     pub fn reopen(&mut self, id: Id) -> Result<Scene> {
         let revision = self.store().revision(id)?;
         let recipe = self.store().load("recipes", revision.recipe)?;
-        let scene = self.prepare(recipe)?;
+        // load has verified the original bytes, including any locations saved by older versions.
+        let scene = self.prepare(without_source_locations(recipe))?;
         if scene.parts() != revision.parts {
             return Err(Error::new("revision parts do not match the stored recipe"));
         }

@@ -52,7 +52,7 @@ print(first.id, first.parts["body"]["measurements"])
   Open an import with `mw.revision(result["revision"], project=...)` and call `describe()` for measurements.
 - `mw.Error` carries `message`, `details` and each available detail as an attribute.
   Calls check argument names and types. The engine checks value limits at `run()`.
-  Check findings remain data. Geometry errors identify the operation, affected parts and file line.
+  Check findings remain data. Geometry errors identify the operation and affected parts. `run()` adds the file line.
 
 ## Measurements
 
