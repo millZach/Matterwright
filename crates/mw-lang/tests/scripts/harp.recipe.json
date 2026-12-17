@@ -1,0 +1,18 @@
+{
+  "settings": { "units": "cm" },
+  "nodes": {
+    "foot": { "op": "box", "params": { "size": [8, 5, 1] } },
+    "shaft": { "op": "box", "params": { "size": [1, 1, 16] } },
+    "post": { "op": "translate", "inputs": ["shaft"], "params": { "offset": [0, 0, 8] } },
+    "beam": { "op": "box", "params": { "size": [14, 1, 1] } },
+    "tilt": { "op": "rotate", "inputs": ["beam"], "params": { "angle": 15 } },
+    "arm": { "op": "translate", "inputs": ["tilt"], "params": { "offset": [2, 0, 16] } },
+    "fin": { "op": "box", "params": { "size": [2, 0.5, 5] } },
+    "left": { "op": "translate", "inputs": ["fin"], "params": { "offset": [-3, -1, 12] } },
+    "spin": { "op": "rotate", "inputs": ["fin"], "params": { "angle": -30 } },
+    "right": { "op": "translate", "inputs": ["spin"], "params": { "offset": [7, 1, 11] } },
+    "tip": { "op": "translate", "inputs": ["fin"], "params": { "offset": [2, 0, 10] } },
+    "mobile": { "op": "collect", "inputs": ["foot", "post", "arm", "left", "right", "tip"], "params": { "serial": 7, "locked": true, "label": "Wind harp" } }
+  },
+  "outputs": { "harp": "mobile" }
+}
