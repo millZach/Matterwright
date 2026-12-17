@@ -1,0 +1,10 @@
+{
+  "settings": { "units": "mm" },
+  "nodes": {
+    "block": { "op": "box", "version": 2, "params": { "size": [10, 8, 4] } },
+    "top": { "op": "select", "inputs": ["block"], "params": { "group": "floor", "normal": [0, 0, 1] } },
+    "lip": { "op": "inset_faces", "inputs": ["top"], "params": { "group": "floor", "distance": 1 } },
+    "pocket": { "op": "extrude_faces", "inputs": ["lip"], "params": { "group": "floor", "distance": -2 } }
+  },
+  "outputs": { "body": "pocket" }
+}
