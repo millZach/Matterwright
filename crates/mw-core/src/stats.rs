@@ -6,6 +6,7 @@ use serde::Serialize;
 pub enum CacheSource {
     Memory,
     Disk,
+    Measurements,
     Computed,
     Failed,
 }
@@ -30,7 +31,9 @@ impl RunStats {
     pub(crate) fn record(&mut self, op: OperationStats) {
         match op.source {
             CacheSource::Computed => self.computed += 1,
-            CacheSource::Memory | CacheSource::Disk => self.cache_hits += 1,
+            CacheSource::Memory | CacheSource::Disk | CacheSource::Measurements => {
+                self.cache_hits += 1
+            }
             CacheSource::Failed => {}
         }
         self.operations.push(op);

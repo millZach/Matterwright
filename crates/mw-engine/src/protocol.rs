@@ -98,7 +98,7 @@ requests! {
     Run {} [
         script: Option<String>, recipe: Option<Recipe>, parent: Option<String>,
         parts: Option<Vec<String>>, stats: bool,
-    ] => "Supply exactly one of script or recipe. Evaluate and save a revision.",
+    ] => "Use either script or recipe. Save a revision and return measurements.",
     Show { revision: String } => "Read the prepared script and provenance.",
     Describe { revision: String } [parts: Option<Vec<String>>, pair_budget: Option<usize>]
         => "Measure parts. Only a budget enables intersection tests.",

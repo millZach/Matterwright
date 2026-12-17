@@ -40,7 +40,8 @@ print(first.id, first.parts["body"]["measurements"])
 - `s.part(name, node)` binds each name once and allows rebinding after `s.run()` succeeds or fails.
   Reuse `{"literal": digest}` in the same project with `s.inputs.update(rev.show()["inputs"])`.
 - `s.run(parent=None, parts=None, stats=False)` saves the entire recipe. The revision has
-  `id`, `units`, evaluated `parts` with IDs and measurements, and `stats` or `None`.
+  `id`, `units`, selected `parts` with IDs and measurements, and `stats` or `None`.
+  A `measurements` visit in `stats["operations"]` means the engine reused stored measurements without loading the mesh.
   `mw.revision(id_or_prefix, project=..., helper=...)` uses `show`, so its `parts` maps names
   to IDs without evaluating geometry. Pass a revision or its ID or prefix for `parent` and `before`.
 - `rev.show()`, `rev.describe(parts=None, pair_budget=None)`, `rev.check(checks, before=None)`,

@@ -33,19 +33,55 @@ pub struct EdgeTopology {
 }
 
 impl Mesh {
-    /// Index all edge uses, including repeated and non-manifold edges.
-    pub fn edge_topology(&self) -> EdgeTopology {
-        let mut uses = Vec::with_capacity(self.indices().len());
-        for (face, vertices) in self.faces().enumerate() {
-            for (&from, &to) in vertices.iter().zip(vertices.iter().cycle().skip(1)) {
-                uses.push(EdgeUse {
+    fn edge_uses(&self) -> impl Iterator<Item = EdgeUse> {
+        self.faces().enumerate().flat_map(|(face, vertices)| {
+            vertices
+                .iter()
+                .zip(vertices.iter().cycle().skip(1))
+                .map(move |(&from, &to)| EdgeUse {
                     from,
                     to,
                     face: face as u32,
-                });
-            }
+                })
+        })
+    }
+
+    /// Index all edge uses, including repeated and non-manifold edges.
+    pub fn edge_topology(&self) -> EdgeTopology {
+        // Count by the lower endpoint, then sort just the uses in each bucket.
+        // Cap the bucket count for sparse meshes with many unused vertices.
+        let corners = self.indices().len();
+        let buckets = self.vertex_count().min(corners.max(1));
+        let bucket = |u: EdgeUse| (u.from.min(u.to) as usize).min(buckets - 1);
+        let mut offsets = vec![0u32; buckets];
+        for u in self.edge_uses() {
+            offsets[bucket(u)] += 1;
         }
-        uses.sort_unstable_by_key(|u| (u.key(), u.face, u.from));
+        let mut start = 0;
+        for count in &mut offsets {
+            let next = start + *count;
+            *count = start;
+            start = next;
+        }
+        let mut uses = vec![
+            EdgeUse {
+                from: 0,
+                to: 0,
+                face: 0
+            };
+            corners
+        ];
+        for u in self.edge_uses() {
+            let cursor = &mut offsets[bucket(u)];
+            uses[*cursor as usize] = u;
+            *cursor += 1;
+        }
+        // The cursors now point just past their buckets.
+        let mut first = 0;
+        for end in offsets {
+            uses[first..end as usize].sort_unstable_by_key(|u| (u.key(), u.face, u.from));
+            first = end as usize;
+        }
         EdgeTopology {
             uses,
             face_count: self.face_count(),

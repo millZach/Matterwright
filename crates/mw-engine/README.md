@@ -34,7 +34,7 @@ The following fields, limits and defaults are interface choices. A question mark
 | Request | Fields | Result |
 | --- | --- | --- |
 | `reference` | None | `text` with syntax, operation signatures and requests |
-| `run` | `script` or `recipe`, `parts?`, `parent?`, `stats?` | Revision, units and named node IDs with measurements. Selection limits evaluation. All calls are saved without source locations. |
+| `run` | `script` or `recipe`, `parts?`, `parent?`, `stats?` | Revision, units and selected node IDs with fresh or stored measurements. All calls are saved without source locations. |
 | `show` | `revision` | Pinned script, parent, units, part IDs and recorded inputs. Keep the store for literals. |
 | `describe` | `revision`, `parts?`, `pair_budget?` | [Descriptions](../mw-inspect/README.md). Without a budget, self-intersection is `not checked`. |
 | `check` | `revision`, [`checks`](../mw-inspect/README.md#checks), `before?` | Ordered findings. With `before` the earlier names have a reserved `before:` prefix. A failed check is a finding in a successful request. |
@@ -42,6 +42,11 @@ The following fields, limits and defaults are interface choices. A question mark
 | `compare` | `revision`, `before`, `region?`, `samples?` | Added and removed names, identical IDs and changed surfaces. Defaults to 1,024 samples per direction. Use [group or box regions](../mw-inspect/src/compare.rs). |
 | `export` | `revision`, `path`, `meters_per_unit?`, `smooth_angle_degrees?` | GLB file record, export and disk verification reports using the same [scale and normal settings](../mw-io/README.md). |
 | `import` | `path`, `format?`, `units?` | Revision, script, units, up axis, file record and importer report including losses. Format defaults to the extension. |
+
+`run` reuses [measurements](../../docs/adr/0024-stored-measurements.md) by node ID when the mesh file exists.
+With `stats`, each such part has one `measurements` visit and no mesh load. It contributes to
+`cache_hits` alongside `memory` and `disk` mesh hits. Only `computed` visits count as computations.
+A `failed` visit increments neither counter.
 
 File records give `path`, `bytes` and BLAKE3 `digest`. Paths resolve from the process working directory.
 Save sheets and GLBs outside the project folder. Give a file name without a trailing separator.

@@ -78,7 +78,7 @@ Comments give pinned versions and units. scene means scene units. Angles use deg
 
 Requests
 mw.reference() returns this text. python -m matterwright reference prints it.
-rev = scene.run({_args(_model.Scene.run)})  Evaluate and save. Read rev.id, rev.units, rev.parts and rev.stats.
+rev = scene.run({_args(_model.Scene.run)})  Save the revision. Read rev.id, rev.units, rev.parts and rev.stats.
 rev = mw.revision({_args(revision)})  Open a saved revision.
 {methods}
 result = mw.import_file({_args(import_file)})  {help_text["import"]}

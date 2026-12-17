@@ -10,7 +10,7 @@ are project choices unless identified as measurements.
 | --- | --- |
 | [mw-cli](../crates/mw-cli/src/main.rs) | `mw` commands, JSON lines server and one-shot helper |
 | [mw-engine](../crates/mw-engine/README.md) | Full registry, request dispatch, revision lookup, helper lifecycle and file delivery |
-| [mw-core](../crates/mw-core/src/lib.rs) | Typed parameters, registry, recipe validation, identity, sessions, storage, revisions, errors and statistics |
+| [mw-core](../crates/mw-core/README.md) | Typed parameters, registry, recipe validation, identity, sessions, storage, revisions, errors and statistics |
 | [mw-lang](../crates/mw-lang/README.md) | Parse scripts, print recipes and generate the agent's operation reference |
 | [mw-geom](../crates/mw-geom/README.md) | Polygon meshes, codec, topology, primitives, face edits, transforms, triangulation and measurements |
 | [mw-solid](../crates/mw-solid/README.md) | Validate solids, compute Booleans, trims and hulls with Manifold |
@@ -66,7 +66,7 @@ The [Python host](adr/0021-python-host.md) generates methods on `Scene` and `Nod
 These two Python classes record calls before validation. The engine prepares the validated
 [scene and nodes](../CONTEXT.md) at `run()`.
 Each call checks argument names and types and records a versioned node with its Python file and line.
-`Scene.run()` sends one `run` request for value checks and evaluation and returns a revision.
+`Scene.run()` sends one `run` request to check values, obtain part measurements and save a revision.
 Reopening a revision reads part IDs with `show`. Call `describe()` for measurements.
 Inspection and file methods return the engine's result dictionaries.
 PyO3 releases the interpreter lock during each request. Pass `helper` to use the same process isolation
@@ -77,8 +77,9 @@ as `mw serve`. Run `python -m matterwright reference` for Python calls and the s
 1. `mw_engine::registry()` registers `mw_geom`, `mw_subdiv` and `mw_solid`. This project counted 30 operations with `mw ops --json`. The engine opens a `Session<Mesh>` on the project store.
 2. `mw run` takes the file first, even when its name starts with a dash. A literal `.json` suffix selects a recipe and every other file is a script. The wire request names `script` or `recipe` explicitly. `mw_lang::parse` resolves chains and checks the registry. For example, [the bud](../examples/bud.mw) moves a named face group before subdivision.
 3. `session.prepare(recipe)` resets counters, validates the graph, binds defaults and computes identities in dependency order. Iterative traversal accepts forward references and rejects cycles. Only the preparing session can evaluate or save a scene.
-4. `session.evaluate(&scene, part)` returns an immutable `Arc<Mesh>`. It checks memory, then disk. A hit skips all inputs of that node. A miss evaluates inputs in order and publishes the result on disk before caching it. `--part` can limit evaluation to selected outputs.
-5. `session.save_revision(&scene, parent)` saves every prepared call without source locations and returns the revision ID. `session.reopen(id)` verifies the stored bytes and discards any locations in older recipes before preparation. `show` prints `scene.recipe()` as a script with pinned versions, explicit defaults and stored array references. Keep the store to resolve those references.
+4. For each selected output (`--part`), `run` checks for [stored measurements](adr/0024-stored-measurements.md) and the corresponding mesh file. A hit returns the measurements without loading the mesh or visiting its inputs. This works across revisions and processes, with or without a parent.
+5. On a miss, `session.evaluate(&scene, part)` returns an immutable `Arc<Mesh>`. It checks memory, then disk. A mesh hit skips all inputs of that node. A miss evaluates inputs in order and publishes the result on disk before caching it. `run` measures the mesh and saves the measurements. Other requests that need geometry still evaluate meshes directly.
+6. `session.save_revision(&scene, parent)` saves every prepared call without source locations and returns the revision ID. `session.reopen(id)` verifies the stored bytes and discards any locations in older recipes before preparation. `show` prints `scene.recipe()` as a script with pinned versions, explicit defaults and stored array references. Keep the store to resolve those references.
 
 `import` turns each input part into a `mesh` call and records the file digest as `inputs.source`.
 Scene parts form a named set and all ordered engine outputs list them by name, while the import report lists parts in file order.
@@ -137,6 +138,7 @@ Files use 64 hexadecimal digits as names. Writers flush a temporary sibling and 
 | Directory | Contents |
 | --- | --- |
 | `objects/` | Versioned mesh bytes keyed by node ID |
+| `measurements/` | Optional `run` measurements keyed by node ID, with a digest covering the format, node ID and JSON bytes |
 | `literals/` | Large arrays keyed by typed value digest |
 | `recipes/` | Normalized recipes without source locations, keyed by JSON digest |
 | `revisions/` | Records of recipe, parts, inputs, settings and parent, keyed by JSON digest |
@@ -151,7 +153,7 @@ The aligned arrays hold f64 XYZ triples, crease records (two u32 endpoints and f
 Each crease must follow a face edge with the same sharpness in either direction.
 
 Measurements use planar polygon area vectors and sum the magnitudes of signed volumes per connected shell. Volume is null for no faces, edges without exactly two opposite uses, or overlapping shell bounds where nesting is uncertain. Basic measurements skip self-intersection.
-The CLI emits units, revision and per-part IDs and measurements. With `--stats`, each visit records its source and elapsed nanoseconds for retrieval or computation including publication, excluding input evaluation.
+The CLI emits units, revision and per-part IDs and measurements. With `--stats`, `cache_hits` counts `memory` and `disk` mesh hits plus `measurements` hits. A `measurements` visit times the lookup in nanoseconds and loads no mesh. Only successful `computed` visits increment `computed`. Mesh timings include retrieval or computation and publication, excluding input evaluation and subsequent measurement.
 If evaluation fails, `--stats` emits the trace on stdout and the diagnostic stays on stderr. A `failed` visit counts toward neither hits nor successful computations.
 Peak bytes cover the evaluating process lifetime through the sample. In `serve` this measures the helper. Linux reads `VmHWM` from procfs and Windows reads `PeakWorkingSetSize`. An unavailable counter yields null.
 

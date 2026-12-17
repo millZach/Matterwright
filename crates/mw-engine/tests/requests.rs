@@ -41,6 +41,160 @@ fn refused(engine: &mut Engine, request: Value, reason: &str) {
 }
 
 #[test]
+fn repeated_run_preserves_exact_digits_and_null_without_reading_meshes() {
+    let project = Project::new("digits");
+    let script =
+        "a=sphere radius=1.23456789 segments=17 rings=9\nb=grid\npart ball=a\npart sheet=b";
+    let mut run = json!({"request":"run","script":script});
+    let first = send(&mut project.engine(None), run.clone());
+    assert!(first.ok, "{first:?}");
+    let bytes = serde_json::to_vec(&first).unwrap();
+    let again = send(&mut project.engine(None), run.clone());
+    assert_eq!(serde_json::to_vec(&again).unwrap(), bytes);
+
+    let parts = &serde_json::from_str::<Value>(first.result.unwrap().get()).unwrap()["parts"];
+    assert!(parts["ball"]["measurements"]["volume"].is_number());
+    assert_eq!(
+        parts["sheet"]["measurements"].get("volume"),
+        Some(&Value::Null)
+    );
+    // A mesh read would now fail. Only run can answer from measurements alone.
+    let id = parts["ball"]["id"].as_str().unwrap();
+    fs::write(project.0.join("objects").join(id), b"undecodable").unwrap();
+    run["stats"] = json!(true);
+    let warm = success(&mut project.engine(None), run);
+    assert_eq!(warm["parts"], *parts);
+    let stats = &warm["stats"];
+    assert_eq!(stats["computed"], 0);
+    assert_eq!(stats["cache_hits"], 2);
+    let visits = stats["operations"].as_array().unwrap();
+    assert_eq!(visits.len(), 2);
+    for (visit, name) in visits.iter().zip(["ball", "sheet"]) {
+        assert_eq!(visit["node"], parts[name]["id"]);
+        assert_eq!(visit["source"], "measurements");
+    }
+    let describe = json!({"request":"describe","revision":warm["revision"],"parts":["ball"]});
+    assert!(!send(&mut project.engine(None), describe).ok);
+}
+
+#[test]
+fn selective_parent_run_reuses_only_unchanged_outputs_and_matches_clean_build() {
+    let project = Project::new("edit");
+    let mut engine = project.engine(None);
+    let script = "a=grid\nb=box\npart flap=a\npart pin=b";
+    let first = success(&mut engine, json!({"request":"run","script":script}));
+    let edit = script.replace("box", "sphere");
+    let mut run = json!({"request":"run","parent":first["revision"],"script":edit,"stats":true});
+    run["parts"] = json!(["flap"]);
+    let subset = success(&mut engine, run.clone());
+    assert_eq!(subset["parts"], json!({"flap":first["parts"]["flap"]}));
+    let visits = subset["stats"]["operations"].as_array().unwrap();
+    assert_eq!(visits.len(), 1);
+    assert_eq!(visits[0]["source"], "measurements");
+    run.as_object_mut().unwrap().remove("parts");
+    let edited = success(&mut engine, run);
+    assert_eq!(edited["revision"], subset["revision"]);
+    let clean = success(
+        &mut Project::new("clean").engine(None),
+        json!({"request":"run","script":edit}),
+    );
+    assert_eq!(edited["parts"], clean["parts"]);
+    let stats = &edited["stats"];
+    assert_eq!(stats["computed"], 1);
+    assert_eq!(stats["cache_hits"], 1);
+    let visits = stats["operations"].as_array().unwrap();
+    assert_eq!(visits.len(), 2);
+    assert_eq!(visits[0]["source"], "measurements");
+    assert_eq!(visits[0]["node"], first["parts"]["flap"]["id"]);
+    assert_eq!(visits[1]["source"], "computed");
+    assert_eq!(visits[1]["node"], edited["parts"]["pin"]["id"]);
+}
+
+#[test]
+fn missing_mesh_is_restored_even_in_a_warm_session() {
+    let project = Project::new("missing-mesh");
+    let mut engine = project.engine(None);
+    let run = json!({"request":"run","script":"a=box\npart pin=a","stats":true});
+    let first = success(&mut engine, run.clone());
+    let id = first["parts"]["pin"]["id"].as_str().unwrap();
+    let mesh = project.0.join("objects").join(id);
+    let original = fs::read(&mesh).unwrap();
+    for (mut host, source) in [(engine, "memory"), (project.engine(None), "computed")] {
+        fs::remove_file(&mesh).unwrap();
+        let restored = success(&mut host, run.clone());
+        assert_eq!(restored["parts"], first["parts"]);
+        assert_eq!(restored["stats"]["operations"][0]["source"], source);
+        assert_eq!(fs::read(&mesh).unwrap(), original);
+        let warm = success(&mut host, run.clone());
+        assert_eq!(warm["stats"]["operations"][0]["source"], "measurements");
+    }
+}
+
+#[test]
+fn old_store_and_damaged_measurements_are_repaired_on_run() {
+    let project = Project::new("repair");
+    let run = json!({"request":"run","script":"a=box | rotate angle=37\npart pin=a","stats":true});
+    let first = success(&mut project.engine(None), run.clone());
+    let id = first["parts"]["pin"]["id"].as_str().unwrap();
+    let path = project.0.join("measurements").join(id);
+    let original = fs::read(&path).unwrap();
+    let mut altered = original.clone();
+    *altered.last_mut().unwrap() ^= 1;
+    fs::remove_file(&path).unwrap();
+    fs::remove_dir(path.parent().unwrap()).unwrap();
+    for damage in [
+        None,
+        Some(&original[..original.len() / 2]),
+        Some(b"{}"),
+        Some(&altered),
+    ] {
+        if let Some(bytes) = damage {
+            fs::write(&path, bytes).unwrap();
+        }
+        let repaired = success(&mut project.engine(None), run.clone());
+        assert_eq!(repaired["parts"], first["parts"]);
+        assert_eq!(repaired["revision"], first["revision"]);
+        assert_eq!(repaired["stats"]["operations"][0]["source"], "disk");
+        assert_eq!(fs::read(&path).unwrap(), original);
+        let warm = success(&mut project.engine(None), run.clone());
+        assert_eq!(warm["stats"]["operations"][0]["source"], "measurements");
+    }
+}
+
+#[test]
+fn a_valid_digest_does_not_excuse_a_missing_measurement() {
+    let project = Project::new("malformed");
+    let run = json!({"request":"run","script":"a=grid\npart sheet=a","stats":true});
+    let first = success(&mut project.engine(None), run.clone());
+    let part = &first["parts"]["sheet"];
+    let id = serde_json::from_value(part["id"].clone()).unwrap();
+    let store = mw_core::Store::open(&project.0).unwrap();
+    let mesh = store.object::<mw_geom::Mesh>(id).unwrap().unwrap();
+    let mut missing = part["measurements"].clone();
+    missing.as_object_mut().unwrap().remove("volume");
+    store.save_measurements(id, &mesh, &missing).unwrap();
+    let repaired = success(&mut project.engine(None), run);
+    assert_eq!(repaired["stats"]["operations"][0]["source"], "disk");
+    assert_eq!(repaired["parts"], first["parts"]);
+}
+
+#[test]
+fn unreadable_measurements_do_not_prevent_a_run() {
+    let project = Project::new("unreadable");
+    let run = json!({"request":"run","script":"a=box\npart pin=a","stats":true});
+    let first = success(&mut project.engine(None), run.clone());
+    let id = first["parts"]["pin"]["id"].as_str().unwrap();
+    let path = project.0.join("measurements").join(id);
+    fs::remove_file(&path).unwrap();
+    // Even the owner cannot read a directory as a record or replace it with a file.
+    fs::create_dir(&path).unwrap();
+    let second = success(&mut project.engine(None), run);
+    assert_eq!(second["parts"], first["parts"]);
+    assert_eq!(second["stats"]["operations"][0]["source"], "disk");
+    assert!(path.is_dir());
+}
+
+#[test]
 fn reference_examples_and_measurement_kinds_match_the_protocol() {
     let project = Project::new("reference");
     let mut engine = project.engine(None);

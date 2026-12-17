@@ -108,6 +108,26 @@ impl<T: Artifact> Session<T> {
         &self.stats
     }
 
+    /// Record a visit only on a hit. A miss goes through normal evaluation.
+    pub fn cached_measurements(
+        &mut self,
+        scene: &Scene,
+        part: &str,
+        valid: impl FnOnce(&serde_json::Value) -> bool,
+    ) -> Option<serde_json::Value> {
+        self.check_scene(scene).ok()?;
+        let node = &scene.nodes[scene.outputs.get(part)?];
+        let start = Instant::now();
+        let measurements = self.store.measurements(node.id).filter(valid)?;
+        self.stats.record(OperationStats {
+            operation: node.op.clone(),
+            node: node.id,
+            source: CacheSource::Measurements,
+            elapsed_ns: start.elapsed().as_nanos() as u64,
+        });
+        Some(measurements)
+    }
+
     /// Evaluate only the requested part. A hit skips the entire input subgraph.
     pub fn evaluate(&mut self, scene: &Scene, part: &str) -> Result<Arc<T>> {
         self.check_scene(scene)?;
