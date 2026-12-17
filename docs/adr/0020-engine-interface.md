@@ -19,13 +19,16 @@ Send exchange files and review sheets by path. This avoids copying model or imag
 through JSON and lets the engine verify exactly what it will deliver. Write a temporary
 sibling, close it, reopen GLBs for verification and publish by rename. Return the path,
 byte length and BLAKE3 digest. Keep destinations outside the project folder to protect stored
-revisions and geometry from replacement. The host and helper need a shared filesystem.
+revisions and geometry from replacement. The rule protects the resolved project folder and does
+not support stores with internal folders linked elsewhere. Reject directories and require a file
+name without a trailing separator. The host and helper need a shared filesystem.
 
 A small recipe can expand into a large mesh. Inspection, preview and export allocate
 their own buffers, and a native abort could end the host. In `mw serve` keep only
 `reference` and `show` local. For every other request, start one `mw request` against
 the same store, drain both output pipes while writing the request and wait for exit before
-handling the next line. Pass IDs and results as raw JSON to preserve exact numbers and user keys.
+handling the next line. Keep only the tail of stderr. Pass IDs, results and errors as raw JSON
+to preserve exact numbers and user keys. Encode each reply in full before writing it.
 A process failure becomes a diagnostic. One-shot commands already exit after one request.
 
 This project [measured release builds at `a39d206`](../../crates/mw-engine/README.md#process-measurements)

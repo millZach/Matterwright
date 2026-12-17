@@ -49,7 +49,7 @@ impl<'de> Deserialize<'de> for RawJson {
     }
 }
 
-// Keep an explicit null id distinct from an absent one.
+// Distinguish explicit null from an absent field, including in the reply envelope.
 fn present<'de, D: Deserializer<'de>>(d: D) -> Result<Option<RawJson>, D::Error> {
     RawJson::deserialize(d).map(Some)
 }
@@ -125,10 +125,18 @@ pub struct Response {
     pub id: Option<RawJson>,
     pub ok: bool,
     /// Keep user-defined map keys opaque when forwarding a helper's reply.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub result: Option<RawJson>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub error: Option<Failure>,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub error: Option<RawJson>,
 }
 
 impl Response {
@@ -146,7 +154,11 @@ impl Response {
                 id,
                 ok: false,
                 result: None,
-                error: Some(error),
+                error: Some(RawJson {
+                    json: serde_json::to_string(&error).unwrap_or_else(|e| {
+                        json!({"message": format!("cannot encode failure: {e}")}).to_string()
+                    }),
+                }),
             },
         }
     }

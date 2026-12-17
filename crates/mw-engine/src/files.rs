@@ -80,6 +80,17 @@ fn save_glb(
 
 impl Engine {
     pub(crate) fn check_destination(&self, path: &Path) -> Result<(), String> {
+        // Path::file_name ignores trailing separators, which a rename may also strip.
+        let spelling = path.to_str().ok_or("expected a UTF-8 output path")?;
+        if path.file_name().is_none() || spelling.ends_with(std::path::is_separator) {
+            return Err(format!(
+                "destination '{}' needs a file name",
+                path.display()
+            ));
+        }
+        if path.is_dir() {
+            return Err(format!("destination '{}' is a directory", path.display()));
+        }
         // The file may be new. Resolve the directory that will receive the rename.
         let parent = path
             .parent()

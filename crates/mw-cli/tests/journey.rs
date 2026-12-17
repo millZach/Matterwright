@@ -24,17 +24,20 @@ fn server_recovers_and_preserves_diagnostics_and_ids() {
     let expected: Value = serde_json::from_slice(&once.stdout).unwrap();
     assert_eq!(expected["id"], "ok");
     let server = p.server.as_mut().unwrap();
-    for (line, reason) in [
-        (r#"{"request":"mystery","id":5}"#, "mystery"),
-        (r#"{"request":"reference","extra":true,"id":5}"#, "extra"),
-        ("{", "invalid request"),
+    for (line, reason, id) in [
+        (r#"{"request":"mystery","id":5}"#, "mystery", Some(json!(5))),
+        (
+            r#"{"request":"reference","extra":true,"id":5}"#,
+            "extra",
+            Some(json!(5)),
+        ),
+        ("{", "invalid request", None),
+        (r#"{"id":123,"request":}"#, "invalid request", None),
     ] {
         let error = server.send(line);
         assert_eq!(error["ok"], false);
         assert!(error["error"]["message"].as_str().unwrap().contains(reason));
-        if line != "{" {
-            assert_eq!(error["id"], 5);
-        }
+        assert_eq!(error.get("id"), id.as_ref());
         assert_eq!(server.send(&good.to_string()), expected);
     }
     let failed = server.send(&json!({"id":null,"request":"run","script":typo}).to_string());
@@ -190,6 +193,41 @@ fn destinations_cannot_replace_project_files() {
             .unwrap()
             .starts_with(b"glTF")
     );
+}
+
+#[test]
+fn output_paths_must_name_files() {
+    let mut p = Project::new("file-names", false);
+    p.write("cube.mw", "a=box\npart cube=a");
+    let run = p.step(&["run", "cube.mw", "--project", "store"], Value::Null);
+    let id = run["revision"].as_str().unwrap();
+    p.write("keep", "previous work");
+    for command in ["export", "sheet"] {
+        let write = |path| p.output(&[command, id, "--to", path, "--project", "store"]);
+        let directory = write("store");
+        assert!(!directory.status.success());
+        assert!(String::from_utf8_lossy(&directory.stderr).contains("is a directory"));
+        assert!(p.dir.join("store").is_dir());
+        for path in [
+            "",
+            ".",
+            "keep/",
+            "keep//",
+            #[cfg(windows)]
+            "keep\\",
+        ] {
+            let output = write(path);
+            assert!(!output.status.success(), "{command} {path:?}");
+            assert!(String::from_utf8_lossy(&output.stderr).contains("file name"));
+            assert_eq!(fs::read(p.dir.join("keep")).unwrap(), b"previous work");
+        }
+        #[cfg(unix)]
+        {
+            assert!(write("keep\\").status.success());
+            assert!(p.dir.join("keep\\").is_file());
+            assert_eq!(fs::read(p.dir.join("keep")).unwrap(), b"previous work");
+        }
+    }
 }
 
 #[test]

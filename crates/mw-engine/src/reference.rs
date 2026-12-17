@@ -31,10 +31,12 @@ Write sheets and exports outside the project folder. Success replaces any existi
 Named commands print the result or diagnose on stderr. mw reference prints this text.
 
 JSON requests
-mw request reads one object from a file or stdin. mw serve exchanges one object per line.
-Set "request" to a name below and put its fields alongside it. ? marks optional fields.
-Replies echo any supplied id. Read result when ok is true and error.message when ok is false.
+mw request reads a file or stdin. mw serve exchanges one object per line in order.
+Send "request" and its fields together. ? means optional.
+Valid JSON echoes id unchanged even with bad fields. Invalid JSON gets an error without id.
+Read result if ok, else error.message.
 {index}
+Usually use script. Its JSON object form is recipe, e.g. {{"nodes":{{"x":{{"op":"box"}}}},"outputs":{{"p":"x"}}}}.
 Use result.revision (64 hex digits) or a unique prefix of at least eight digits for revision, parent or before.
 To record an edit, run the new script with parent set to the original revision. For compare, set
 revision to the new ID and before to the original. All requests with before require matching unit labels.

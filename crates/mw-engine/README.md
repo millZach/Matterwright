@@ -14,11 +14,12 @@ Requests run in order with no timeout. There is no implicit current revision.
 {"request":"run","id":1,"script":"a=grid\npart sheet=a","stats":true}
 ```
 
-A response has `ok` and either `result` or `error`. The optional `id` is opaque JSON, including explicit null.
-In Rust, use `RawJson::get()` for the JSON text of an ID or result.
+A response has `ok` and either `result` or `error`. For valid JSON, replies echo any `id` unchanged,
+including explicit null, even if request fields are wrong. Invalid JSON gets an error without an ID.
+Match these failures by line order. In Rust, use `RawJson::get()` for the ID, result or error text.
 Failures include `message` and available script or node context. `mw request` and
 `mw serve` return the full envelope. Named commands print the result or diagnose on stderr.
-`mw reference` prints `result.text` directly. This project counted 10,610 characters in that
+`mw reference` prints `result.text` directly. This project counted 10,717 characters in that
 output, including the final newline, with the current registry.
 Revision references accept a full ID or a unique prefix of at least eight hex digits.
 Requests with `before` require matching unit labels and never convert coordinates.
@@ -38,7 +39,9 @@ The following fields, limits and defaults are interface choices. A question mark
 | `import` | `path`, `format?`, `units?` | Revision, script, units, up axis, file record and importer report including losses. Format defaults to the extension. |
 
 File records give `path`, `bytes` and BLAKE3 `digest`. Paths resolve from the process working directory.
-Write sheets and GLBs outside the project folder. Use `--meters-per-unit` for an explicit positive
+Save sheets and GLBs outside the project folder. Give a file name without a trailing separator.
+The rule protects the resolved project folder and does not support stores with internal folders linked elsewhere.
+Use `--meters-per-unit` for an explicit positive
 export scale and `--smooth-angle` for smoothing from 0 to 180 degrees. The default uses flat normals.
 Only verified GLBs replace the destination. Import records `inputs.source` and stores mesh calls.
 GLB decoding yields meters and +Z up. OBJ, STL and PLY need a unit label and report an unknown up axis.

@@ -37,7 +37,8 @@ until EOF, flushes one reply per line in order and continues after errors. For e
 {"request":"run","script":"blank=box size=[2,4,6]\npart body=blank","id":"draft"}
 ```
 
-A reply echoes `id` as opaque JSON if supplied, including large integers and explicit null.
+For valid JSON, a reply echoes any `id` unchanged, including large integers and explicit null,
+even if the request fields are wrong. Invalid JSON gets an error without an ID. Match it by line order.
 Read `result` on `ok: true` or `error.message` on `ok: false`.
 Script errors carry line, column, found and expected text and a possible suggestion.
 Operation errors include the local label, operation, node ID when available, affected parts and source location.
@@ -54,8 +55,10 @@ removed and changed names, returns unchanged node IDs and measures only changed 
 
 In `serve`, `reference` and `show` read metadata locally. Every other request runs in a fresh
 `mw request --project <folder>` process. The server drains stdout and stderr while writing the request,
-waits for the helper to exit and validates the envelope and ID without decoding the result maps.
-It retains no evaluated mesh. A failed launch, abnormal exit or invalid reply fails that request. See the
+keeping only the last 2,048 bytes of stderr. It waits for exit, validates the envelope, ID and
+any error's string `message`, and forwards the result or error as raw JSON. It retains no evaluated mesh.
+The server encodes a complete line before writing. A failed launch, abnormal exit, invalid reply
+or encoding error fails that request. See the
 [decision and measured cost](adr/0020-engine-interface.md). One-shot commands use the engine in process.
 
 ## From script to geometry
@@ -71,8 +74,10 @@ Scene parts form a named set and all ordered engine outputs list them by name, w
 The importer maps GLB to meters and +Z up. For OBJ, STL and PLY, supply `--units` and resolve the
 unknown up axis in the script. Check the report for omitted data. Keep the original file.
 `sheet` and `export` return a path, byte count and BLAKE3 digest alongside their reports.
-Paths resolve from the host's working directory. Sheet and export destinations must lie outside
-the project folder. The engine writes a temporary sibling, closes it, reopens GLBs for independent
+Paths resolve from the host's working directory. Sheet and export destinations must name files outside
+the project folder. The rule protects the resolved project folder and does not support stores with internal folders linked elsewhere.
+The engine rejects directories and trailing separators before writing.
+It writes a temporary sibling, closes it, reopens GLBs for independent
 verification and renames only on success. Export and verification use the same optional
 `meters_per_unit` (`--meters-per-unit`) and `smooth_angle_degrees` (`--smooth-angle`) settings.
 

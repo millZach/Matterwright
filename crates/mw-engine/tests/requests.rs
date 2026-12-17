@@ -30,10 +30,13 @@ fn success(engine: &mut Engine, request: Value) -> Value {
     serde_json::from_str(response.result.unwrap().get()).unwrap()
 }
 
-fn refused(engine: &mut Engine, request: Value, reason: &str) {
-    let response = send(engine, request);
+fn failure(response: Response) -> mw_engine::Failure {
     assert!(!response.ok);
-    let error = response.error.unwrap();
+    serde_json::from_str(response.error.unwrap().get()).unwrap()
+}
+
+fn refused(engine: &mut Engine, request: Value, reason: &str) {
+    let error = failure(send(engine, request));
     assert!(error.message.contains(reason), "{error:?}");
 }
 
@@ -62,10 +65,13 @@ fn reference_examples_and_measurement_kinds_match_the_protocol() {
 
     // Each example occupies one line, including the inline stored-array form.
     let mut exchange = Vec::new();
+    let mut recipe = None;
     for line in text.lines().filter(|line| line.contains('{')) {
         let example = &line[line.find('{').unwrap()..=line.rfind('}').unwrap()];
         let value: Value = serde_json::from_str(example).unwrap();
-        if value.get("request").is_some() || value.get("ok").is_some() {
+        if value.get("nodes").is_some() {
+            recipe = Some(value);
+        } else if value.get("request").is_some() || value.get("ok").is_some() {
             exchange.push(value);
         } else if value.get("kind").is_some() {
             serde_json::from_value::<mw_inspect::Region>(value).unwrap();
@@ -75,6 +81,10 @@ fn reference_examples_and_measurement_kinds_match_the_protocol() {
             assert!(value["literal"].is_string());
         }
     }
+    success(
+        &mut engine,
+        json!({"request":"run","recipe":recipe.unwrap()}),
+    );
     assert_eq!(exchange.len(), 4);
     for ([request, expected], name) in exchange.as_chunks::<2>().0.iter().zip(["run", "check"]) {
         assert_eq!(request["request"], name);
@@ -103,7 +113,7 @@ fn mixed_units_are_refused_even_for_identical_nodes() {
     ] {
         request["before"] = old["revision"].clone();
         request["revision"] = new["revision"].clone();
-        let message = send(&mut engine, request).error.unwrap().message;
+        let message = failure(send(&mut engine, request)).message;
         assert!(
             message.contains("'m'") && message.contains("'mm'"),
             "{message}"
@@ -164,7 +174,7 @@ fn selection_saves_the_whole_recipe_and_errors_retain_context() {
         &mut engine,
         json!({"request":"describe","revision":id,"parts":["bad"]}),
     );
-    let error = response.error.unwrap();
+    let error = failure(response);
     assert!(error.message.contains("size"));
     assert_eq!(error.details["parts"], json!(["bad"]));
     assert_eq!(error.details["operation"], "box");
@@ -291,8 +301,8 @@ fn helper_failure_is_local_to_one_request() {
     ] {
         let mut engine = project.engine(Some(helper));
         let failed = send(&mut engine, run.clone());
-        assert_eq!(failed.id.unwrap().get(), "42");
-        let message = failed.error.unwrap().message;
+        assert_eq!(failed.id.as_ref().unwrap().get(), "42");
+        let message = failure(failed).message;
         assert!(
             message.contains(reason) && message.contains("exit") && message.contains("stderr"),
             "{message}"

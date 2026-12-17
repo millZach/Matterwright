@@ -149,7 +149,6 @@ fn sheet(before: Parts<'_>, after: Option<Parts<'_>>, o: &Options) -> Result<She
     if o.threads == 0 {
         return Err("thread cap must be positive".into());
     }
-    let mut ids = BTreeMap::new();
     let mut parts = Vec::new();
     let mut groups = BTreeSet::new();
     let mut corners = Vec::new();
@@ -166,13 +165,7 @@ fn sheet(before: Parts<'_>, after: Option<Parts<'_>>, o: &Options) -> Result<She
             {
                 groups.extend(mesh.face_groups().keys().cloned());
             }
-            if !ids.contains_key(name) {
-                if parts.len() >= u32::MAX as usize {
-                    return Err("too many parts".into());
-                }
-                ids.insert(name, parts.len() as u32);
-                parts.push(name.to_owned());
-            }
+            parts.push(name);
         }
         if scene.is_empty() && o.focus.is_none() && focus::selected(o).is_none() {
             continue;
@@ -180,6 +173,19 @@ fn sheet(before: Parts<'_>, after: Option<Parts<'_>>, o: &Options) -> Result<She
         let b = focus::framing(scene, o)?;
         corners.extend([b.min, b.max]);
     }
+    if after.is_some() {
+        parts.sort_unstable();
+        parts.dedup();
+    }
+    if parts.len() > u32::MAX as usize {
+        return Err("too many parts".into());
+    }
+    let ids = parts
+        .iter()
+        .enumerate()
+        .map(|(i, &name)| (name, i as u32))
+        .collect();
+    let parts: Vec<_> = parts.into_iter().map(str::to_owned).collect();
     let legend: Vec<_> = match &o.pass {
         Pass::Parts => parts.clone(),
         Pass::Groups { .. } => groups.into_iter().collect(),

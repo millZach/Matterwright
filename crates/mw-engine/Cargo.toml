@@ -8,6 +8,11 @@ license.workspace = true
 [lints]
 workspace = true
 
+# Re-run this test executable as a helper with stdout reserved for the reply.
+[[test]]
+name = "helper"
+harness = false
+
 [dependencies]
 mw-core.workspace = true
 mw-geom.workspace = true

@@ -34,7 +34,9 @@ The following defaults, colors and thresholds are design choices.
   so use the depth pass and other views to see shallower steps.
   An open-edge stroke is about four pixels wide and can cover pixels of a neighboring surface of its part.
   Rose indicates back faces. `smooth` interpolates area-weighted vertex normals across creases.
-- `Parts` assigns colors in input order. `Groups { part }` isolates one part. The first group by name
+- `Parts` assigns colors in input order for a single sheet. Comparisons list parts, assign colors
+  and build the part legend in sorted order over the union of both revisions' names.
+  `Groups { part }` isolates one part. The first group by name
   wins overlaps and ungrouped faces are gray. Only the selected part can appear as a ghost in
   `Groups`. Both passes include a legend.
 - `Depth` maps near to light and far to dark per panel. `Normal` maps world XYZ from [−1, 1] to RGB.

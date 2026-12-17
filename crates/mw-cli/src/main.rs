@@ -171,6 +171,7 @@ fn read_json(path: &Path) -> Result<Json> {
 
 fn print_result(name: &str, response: Response) -> Result<()> {
     if let Some(error) = response.error {
+        let error: mw_engine::Failure = serde_json::from_str(error.get())?;
         if let Some(stats) = error.details.get("stats") {
             println!("{}", json!({"stats":stats}));
         }
@@ -191,9 +192,21 @@ fn respond(engine: &mut Engine, input: &[u8]) -> Result<()> {
         Ok(request) => engine.handle(request),
         Err(e) => Response::invalid(input, e),
     };
-    let mut out = io::stdout().lock();
-    serde_json::to_writer(&mut out, &response)?;
-    writeln!(out)?;
+    let encoded = serde_json::to_vec(&response);
+    write_response(io::stdout().lock(), response.id, encoded)
+}
+
+fn write_response(
+    mut out: impl Write,
+    id: Option<mw_engine::RawJson>,
+    encoded: serde_json::Result<Vec<u8>>,
+) -> Result<()> {
+    let mut line = encoded.or_else(|e| {
+        let failure = Response::new(id, Err(format!("cannot encode response: {e}").into()));
+        serde_json::to_vec(&failure)
+    })?;
+    line.push(b'\n');
+    out.write_all(&line)?;
     out.flush()?;
     Ok(())
 }
@@ -209,6 +222,34 @@ fn serve(mut engine: Engine) -> Result<()> {
 mod tests {
     use super::*;
     use mw_core::{Kind, Operation, Parameter, Value};
+
+    #[test]
+    fn encoding_failure_leaves_two_complete_replies() {
+        let failure = mw_engine::Failure {
+            message: "x".into(),
+            details: json!(123), // This cannot be flattened into the error object.
+        };
+        let id = serde_json::from_str("7").unwrap();
+        let mut out = Vec::new();
+        write_response(&mut out, Some(id), serde_json::to_vec(&failure)).unwrap();
+        let next = Response::new(None, Ok(json!({})));
+        write_response(&mut out, None, serde_json::to_vec(&next)).unwrap();
+        let replies: Vec<Json> = out
+            .as_slice()
+            .lines()
+            .map(|s| serde_json::from_str(&s.unwrap()).unwrap())
+            .collect();
+        assert_eq!(replies.len(), 2);
+        assert_eq!(replies[0]["id"], 7);
+        assert_eq!(replies[0]["ok"], false);
+        assert!(
+            replies[0]["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("encode")
+        );
+        assert_eq!(replies[1], json!({"ok":true,"result":{}}));
+    }
 
     fn sample_many() -> Operation<Mesh> {
         let parameter = |name, kind, default| Parameter {
