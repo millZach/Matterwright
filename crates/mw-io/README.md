@@ -68,10 +68,10 @@ lists omitted mesh nodes by index and name and counts positions unused across al
 
 ## Release measurements
 
-This project measured a 1,000 × 500 quad grid on one Windows laptop. Export and
-in-memory reopen of 1,000,000 triangles took 255 ms and produced 24,037,260 bytes.
-The test process peaked at 94.8 MiB including grid creation. Timing excludes grid
-creation, compilation and disk output. Reproduce with
+This project measured a 1,000 × 500 quad grid on one Windows laptop at `f5045ab`.
+Export and in-memory reopen of 1,000,000 triangles took 556 ms and produced 24,037,260 bytes.
+`Session::stats` read a process peak working set of 99,409,920 bytes including grid creation.
+Timing excludes grid creation, compilation and disk output. Reproduce with
 `cargo test --release -p mw-io --test exchange million_triangles -- --ignored --exact --nocapture`.
 
 On the same laptop this project measured 10,000 disjoint triangles, each in its
