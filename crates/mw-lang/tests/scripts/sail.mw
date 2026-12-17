@@ -1,0 +1,2 @@
+turned=mesh vertices=[[0,0,0],[2,0,0],[1,1,0],[0,1,0],[1,2,1]] faces=[[0,1,2,3],[3,2,4]] | scale factors=[1,2,1] | rotate angle=90
+part wind_sail=turned
