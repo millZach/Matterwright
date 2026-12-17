@@ -5,3 +5,5 @@ allow = [
     "Unicode-3.0", "Unicode-DFS-2016", "MPL-2.0",
 ]
 unused-allowed-license = "allow"
+# OpenSubdiv's Tomorrow Open Source Technology License, see ADR 0014.
+exceptions = [{ crate = "opensubdiv-core-sys@0.1.0", allow = ["Pixar"] }]

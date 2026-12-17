@@ -137,6 +137,23 @@ version = "0.1.0"
 [[package]]
 name = "mw-subdiv"
 version = "0.1.0"
+dependencies = [
+ "cc",
+ "mw-core",
+ "mw-geom",
+ "opensubdiv-core-sys",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "opensubdiv-core-sys"
+version = "0.1.0+3.8.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d5ce398885e2cec2f56b81050f4f42d4d252d2d8780355651b8253ad9d283e06"
+dependencies = [
+ "cc",
+]
 
 [[package]]
 name = "proc-macro2"

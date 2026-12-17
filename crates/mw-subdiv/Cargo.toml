@@ -7,3 +7,15 @@ license.workspace = true
 
 [lints]
 workspace = true
+
+[dependencies]
+mw-core.workspace = true
+mw-geom.workspace = true
+opensubdiv-core-sys = "=0.1.0"
+
+[build-dependencies]
+cc = "1"
+
+[dev-dependencies]
+serde.workspace = true
+serde_json.workspace = true
