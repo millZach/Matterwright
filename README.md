@@ -4,7 +4,17 @@
 
 The goal is to keep system RAM use low while agents model, inspect and revise scenes. Agents will be able to build, rig, animate, light and render a scene from a text brief alone. Photographs, drawings and dimensions can guide the work. Blender will be needed only to export an editable `.blend` file.
 
-**Status** · The [stage 1 foundation](docs/architecture.md) runs today. It includes the Rust core, five mesh operations, the `mw` command and CI for Linux and Windows.
+**Status** · The [stage 1 engine](docs/architecture.md) accepts scripts and JSON recipes, saves revisions, checks geometry, makes CPU review sheets and verifies GLB exports. This project counted 30 operations with `mw ops`. The Python host and comparative benchmarks remain open.
+
+## Try a script
+
+With Rust, Git, CMake and a C++17 compiler installed, run the [plug gauge](examples/gauge.mw) from the repository root. The first build fetches Manifold and compiles both native libraries.
+
+```sh
+cargo run -p mw-cli -- run examples/gauge.mw --stats
+```
+
+Repeat the command to see disk hits. Copy the returned revision ID into `cargo run -p mw-cli -- sheet <revision> --to gauge.png` for a four-view review. Try the [leaning bud](examples/bud.mw) or [floating echo trap](examples/echo.mw) with the same commands.
 
 [Read the plan](docs/plan.md) · [Explore the research](docs/research.md) · [Download the visual study](https://github.com/millZach/Matterwright/archive/refs/tags/prototype/visual-feedback.zip)
 
@@ -18,7 +28,7 @@ Imagine two requests.
 
 Both need a way to inspect the result and preserve what already works. The checks differ. A detached lens mount might be a mistake. Detached rings are part of the design.
 
-An agent runs a recipe through a small Rust core. After an edit, the core reuses unchanged results from disk. Helpers for final renders and `.blend` export will start on demand and exit when done.
+An agent gives the engine a script, recipe or mesh file. After an edit, the core reuses unchanged results from disk. In `mw serve`, each request that needs geometry runs in a separate helper that exits after replying.
 
 | What the agent needs | What it should get |
 | --- | --- |
@@ -40,7 +50,7 @@ The [plan](docs/plan.md#the-architecture) pairs the Rust core with [proven open-
 | --- | --- |
 | Cuts and joins | Manifold |
 | Smooth subdivision | OpenSubdiv |
-| Ray queries for inspection | Embree |
+| Inspection and review sheets | [Shared CPU triangle index](docs/adr/0015-inspection-and-checks.md) |
 | Final renders | Cycles and Open Image Denoise |
 
 ## Try the visual study
@@ -53,13 +63,11 @@ The example uses synthetic geometry and known landmarks. It illustrates a feedba
 
 ## First milestone
 
-The core validates recipes against an operation registry, evaluates named parts on demand and saves revisions. Run `mw ops` to see `box`, `mesh`, `translate`, `rotate` and `scale`. CI checks formatting, lint, tests and dependency licenses.
+Use `mw reference` to read the language and request catalog. The [engine interface](crates/mw-engine/README.md) covers mesh import, parent revisions, inspection, comparison and file delivery. CI checks formatting, lint, tests and dependency licenses on every pull request.
 
-Try `cargo run -p mw-cli -- run examples/box.recipe.json --stats` twice to see disk reuse. This project measured about 5.7 MB of peak process memory in one debug run of this small example on one Windows laptop.
+This project [measured the server](crates/mw-engine/README.md#process-measurements) on one Windows laptop. In release mode it stayed below 5.44 MiB while a helper peaked near 402 MiB during subdivision.
 
-To finish [stage 1](docs/plan.md#stages), add solid cuts and joins, subdivision, inspection, previews, mesh import, GLB export, both scripting interfaces and benchmarks.
-
-Test the core on three unfamiliar inputs. Revise a measured assembly, a deforming organic form and an invention described only in words. Check both the intended change and what should have stayed fixed.
+To finish [stage 1](docs/plan.md#stages), build the Python host and benchmark harness. Test the core on three unfamiliar inputs. Revise a measured assembly, a deforming organic form and an invention described only in words. Check both the intended change and what should have stayed fixed.
 
 Measure RAM use and edit speed against headless Blender at equivalent geometric accuracy. Compare a Python library and a compact command language on the same briefs using the same operations. Choose between them based on accuracy, token use and retries.
 

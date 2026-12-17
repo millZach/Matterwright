@@ -1,38 +1,73 @@
 # Stage 1 architecture
 
-A host builds a recipe, asks for named outputs and keeps a session alive for as many edits as it needs.
-The [decisions](adr/) record the tradeoffs. [Stage 1](plan.md#stages) defines the broader evaluation.
+A host sends requests to an engine for one project folder. The [decisions](adr/) record the tradeoffs.
+[Stage 1](plan.md#stages) defines the broader evaluation. Version numbers, limits and defaults below
+are project choices unless identified as measurements.
 
 ## Crate map
 
 | Crate | Responsibility |
 | --- | --- |
-| [mw-core](../crates/mw-core/src/lib.rs) | Typed values, registry, recipes, identity, sessions, storage, revisions, errors and statistics |
-| [mw-geom](../crates/mw-geom/src/lib.rs) | Polygon meshes, binary codec, five operations and basic measurements |
-| [mw-cli](../crates/mw-cli/src/main.rs) | `mw` host for JSON recipes and operation references |
+| [mw-cli](../crates/mw-cli/src/main.rs) | `mw` commands, JSON lines server and one-shot helper |
+| [mw-engine](../crates/mw-engine/README.md) | Full registry, request dispatch, revision lookup, helper lifecycle and file delivery |
+| [mw-core](../crates/mw-core/src/lib.rs) | Typed parameters, registry, recipe validation, identity, sessions, storage, revisions, errors and statistics |
+| [mw-lang](../crates/mw-lang/README.md) | Parse scripts, print recipes and generate the agent's operation reference |
+| [mw-geom](../crates/mw-geom/README.md) | Polygon meshes, codec, topology, primitives, face edits, transforms, triangulation and measurements |
+| [mw-solid](../crates/mw-solid/README.md) | Validate solids, compute Booleans, trims and hulls with Manifold |
+| [mw-subdiv](../crates/mw-subdiv/README.md) | Catmull-Clark refinement and limit placement with OpenSubdiv |
+| [mw-inspect](../crates/mw-inspect/README.md) | Surface queries, inspection, named checks and geometric comparisons |
+| [mw-preview](../crates/mw-preview/README.md) | CPU review and comparison sheets, camera framing and visibility evidence |
+| [mw-io](../crates/mw-io/README.md) | Import GLB, OBJ, STL and PLY meshes, export and verify GLB bytes |
+| [mw-py](../crates/mw-py/) | Empty library reserved for the Python host |
+| [mw-bench](../crates/mw-bench/) | Empty library reserved for the benchmark harness |
 
-The other crates compile as empty libraries. Each owns a later part of the work.
+The workspace uses Rust 1.99 or later, edition 2024 and resolver 3. Serde parses JSON with round-trip floats.
+BLAKE3 uses its pure Rust implementation. A cold build needs Git, GitHub access, CMake and a C++17 compiler
+for [Manifold](adr/0013-solid-booleans.md) and [OpenSubdiv](adr/0014-subdivision.md).
+Modeling, inspection, previews and exchange run without Blender.
 
-| Crates | Planned work |
-| --- | --- |
-| `mw-solid`, `mw-subdiv` | Manifold solids and Booleans, polygon subdivision |
-| `mw-inspect`, `mw-preview` | Checks and findings, CPU review sheets |
-| `mw-io` | Mesh import and GLB export |
-| `mw-lang`, `mw-py` | Compact language and Python hosts for the same registry |
-| `mw-bench` | Memory and speed measurements |
+## Request interface
 
-The workspace uses Rust 1.99 or later, edition 2024 and resolver 3. Serde handles JSON with round-trip float parsing.
-BLAKE3 uses its pure Rust implementation. The sole unsafe block calls the Windows process counter through windows-sys.
+Open `mw_engine::Engine::open(project, options)` and call `handle(request)`.
+[Request and response types](../crates/mw-engine/src/protocol.rs) have the same JSON form across hosts.
+`mw request [file]` reads one request from a file or standard input. `mw serve` reads one per line
+until EOF, flushes one reply per line in order and continues after errors. For example, send
+
+```json
+{"request":"run","script":"blank=box size=[2,4,6]\npart body=blank","id":"draft"}
+```
+
+A reply echoes `id` if supplied. Read `result` on `ok: true` or `error.message` on `ok: false`.
+Script errors carry line, column, found and expected text and a possible suggestion.
+Operation errors include the local label, operation, node ID when available, affected parts and source location.
+Named commands print just the result and send errors to stderr. `mw ops [--json]` lists registered operations.
+
+Use [the field reference](../crates/mw-engine/README.md#json-interface) or `mw reference`.
+Use a full revision ID or a unique prefix of at least eight hex digits. Each request specifies its
+own revision. Responses use full IDs. With `before`, `check` exposes earlier parts as `before:<name>`
+and `sheet` frames both revisions together. A check can pass, fail, be inapplicable or lack evidence.
+Only a supplied pair budget enables self-intersection testing in `describe`. `compare` separates added,
+removed and changed names, returns unchanged node IDs and measures only changed surfaces.
+
+In `serve`, `reference` and `show` read metadata locally. Every other request runs in a fresh
+`mw request --project <folder>` process. The server waits for its reply and exit, retaining no evaluated
+mesh. A failed launch, abnormal exit or invalid reply fails that request. See the
+[decision and measured cost](adr/0020-engine-interface.md). One-shot commands use the engine in process.
 
 ## From script to geometry
 
-1. Start with `Registry::<Mesh>::default()`, call `mw_geom::register` and pass the registry to `Session::open(project, registry, budget)`.
-2. Look up an operation with `session.registry().get(name)`. Its `call()` generates a versioned call with defaults. Supply required parameters and input labels. Insert calls into `Recipe::nodes` and name the outputs.
-3. `session.prepare(recipe)` resets run counters, validates the graph, binds parameters and computes node identities in dependency order. Iterative traversal accepts forward references and rejects cycles. Only the preparing session can evaluate or save the scene.
-4. `session.evaluate(&scene, part)` returns an immutable `Arc<Mesh>`. It checks memory, then disk. A hit skips all inputs of that node. A miss evaluates inputs in order, runs the operation and publishes its result on disk before caching it.
-5. `scene.recipe()` produces normalized JSON-ready data with pinned versions, defaults and literal references. `session.save_revision(&scene, parent)` returns the revision ID. Use `session.reopen(id)` to prepare it again.
+1. `mw_engine::registry()` registers `mw_geom`, `mw_subdiv` and `mw_solid`. This project counted 30 operations with `mw ops --json`. The engine opens a `Session<Mesh>` on the project store.
+2. `mw run` reads `.json` as a recipe and any other file as a script. The wire request names `script` or `recipe` explicitly. `mw_lang::parse` resolves chains and checks the registry. For example, [the bud](../examples/bud.mw) moves a named face group before subdivision.
+3. `session.prepare(recipe)` resets counters, validates the graph, binds defaults and computes identities in dependency order. Iterative traversal accepts forward references and rejects cycles. Only the preparing session can evaluate or save a scene.
+4. `session.evaluate(&scene, part)` returns an immutable `Arc<Mesh>`. It checks memory, then disk. A hit skips all inputs of that node. A miss evaluates inputs in order and publishes the result on disk before caching it. `--part` can limit evaluation to selected outputs.
+5. `session.save_revision(&scene, parent)` records the whole prepared recipe and returns the revision ID. `session.reopen(id)` prepares it again. `show` prints `scene.recipe()` as a script with pinned versions, explicit defaults and stored array references. Keep the store to resolve those references.
 
-The core is generic over `Artifact`, which supplies encoding, decoding and a byte estimate. Hosts own sessions and choose their lifetimes. Project paths are resolved on open.
+`import` turns each input part into a `mesh` call and records the file digest as `inputs.source`.
+The importer maps GLB to meters and +Z up. For OBJ, STL and PLY, supply `--units` and resolve the
+unknown up axis in the script. Check the report for omitted data. Keep the original file.
+`sheet` and `export` return a path, byte count and BLAKE3 digest alongside their reports.
+Paths resolve from the host's working directory. The engine writes a temporary sibling, closes it,
+reopens GLBs for independent verification and renames only on success.
 
 ## Recipe JSON
 
@@ -67,7 +102,7 @@ The BLAKE3 input is the length-prefixed operation name, u32 version, parameter c
 Hash every input occurrence, including repeated IDs. Each value starts with a distinct type tag. Hash floats by bits, integers as i64, booleans as a single 0 or 1 byte, text as length-prefixed UTF-8 and faces with a length before each polygon's indices.
 Inline and stored values have the same identity. Labels, provenance, locations and unit labels do not change geometry IDs.
 
-`mw run <recipe.json> [--project <folder>] [--stats]` uses `.matterwright/` in the current directory by default.
+The project defaults to `.matterwright/` in the current directory. Use `--project <folder>` to select another store.
 Files use 64 hexadecimal digits as names. Writers flush a temporary sibling and rename it into place.
 
 | Directory | Contents |
@@ -77,19 +112,19 @@ Files use 64 hexadecimal digits as names. Writers flush a temporary sibling and 
 | `recipes/` | Normalized recipes keyed by JSON digest |
 | `revisions/` | Records of recipe, parts, inputs, settings and parent, keyed by JSON digest |
 
-CLI runs save independent parentless revisions on success. Library callers pass `Some(parent_id)` for an edit.
+Runs save independent revisions by default. Use `mw run <file> --parent <revision>` to record an edit.
 Load records with `session.store().revision(id)`. `Scene::parts()` and `Revision::parts` map part names to node IDs. `Revision::diff` returns the sorted names of added, removed and changed parts.
 
-The default cache budget is 16 MiB of estimated artifact bytes. Eviction is least recently used. Oversized results bypass memory caching. Shared topology counts toward each entry and callers can retain their own references.
+The core is generic over `Artifact`, which supplies encoding, decoding and a byte estimate. The default session cache budget is 16 MiB of estimated artifact bytes. Eviction is least recently used. Oversized results bypass memory caching. Shared topology counts toward each entry and callers can retain their own references.
 
 [Mesh format v1](../crates/mw-geom/src/binary.rs) starts with `MWM\0`, then seven little-endian u32 values for version, vertex count, index count, offset count, crease count, group count and reserved zero.
 The aligned arrays hold f64 XYZ triples, crease records (two u32 endpoints and f64 sharpness), u32 indices and u32 offsets including a final sentinel. Groups follow the arrays. Each has a byte-counted UTF-8 name and counted face IDs, both counts u32.
 Each crease must follow a face edge with the same sharpness in either direction.
 
-Measurements use planar polygon area vectors and sum the magnitudes of signed volumes per connected shell. Volume is null for no faces, edges without exactly two opposite uses, or overlapping shell bounds where nesting is uncertain. Self-intersection is unchecked.
+Measurements use planar polygon area vectors and sum the magnitudes of signed volumes per connected shell. Volume is null for no faces, edges without exactly two opposite uses, or overlapping shell bounds where nesting is uncertain. Basic measurements skip self-intersection.
 The CLI emits units, revision and per-part IDs and measurements. With `--stats`, each visit records its source and elapsed nanoseconds for retrieval or computation including publication, excluding input evaluation.
 If evaluation fails, `--stats` emits the trace on stdout and the diagnostic stays on stderr. A `failed` visit counts toward neither hits nor successful computations.
-Peak bytes cover the process lifetime through the sample. Linux reads `VmHWM` from procfs and Windows reads `PeakWorkingSetSize`. An unavailable counter yields null.
+Peak bytes cover the evaluating process lifetime through the sample. In `serve` this measures the helper. Linux reads `VmHWM` from procfs and Windows reads `PeakWorkingSetSize`. An unavailable counter yields null.
 
 ## Add an operation
 

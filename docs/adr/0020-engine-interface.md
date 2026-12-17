@@ -1,0 +1,31 @@
+# 0020 · Share requests and isolate geometry by process
+
+17 December 2026 · Status: Accepted
+
+A command, a persistent agent and a future Python host need the same operations, diagnostics
+and revision semantics. Put the full registry and one Serde request interface in
+[mw-engine](../../crates/mw-engine/README.md). Generate the request index from the dispatch
+enum. Named commands unwrap the result for shell use. A failed check remains a finding,
+so a host can distinguish missing evidence from an engine error.
+
+Name each saved revision explicitly. An edit records its parent and leaves the earlier
+revision available. A second client can branch from the same source without relying on
+the order of requests or on a helper remembering the previous call.
+
+Send exchange files and review sheets by path. This avoids copying model or image buffers
+through JSON and lets the engine verify exactly what it will deliver. Write a temporary
+sibling, close it, reopen GLBs for verification and publish by rename. Return the path,
+byte length and BLAKE3 digest. The host and helper need a shared filesystem.
+
+A small recipe can expand into a large mesh. Inspection, preview and export allocate
+their own buffers, and a native abort could end the host. In `mw serve` keep only
+`reference` and `show` local. For every other request, start one `mw request` against
+the same store, collect its response and let it exit before handling the next line.
+A process failure becomes a diagnostic. One-shot commands already exit after one request.
+
+This project [measured release builds at `a39d206`](../../crates/mw-engine/README.md#process-measurements)
+on one Windows laptop. Refining 2,000 quads to 2,048,000 used a helper peak of about
+402 MiB and added 4 KiB to each warmed server. Across three trials of three warm box
+runs per mode, the server took 6.00–11.35 ms per request and one-shot execution took
+5.95–12.95 ms. Each path starts a process. These measurements include input and output
+and cannot predict the cost of an embedded host evaluating in process.
