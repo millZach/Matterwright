@@ -1,6 +1,6 @@
 use super::{register, subdivide};
 use mw_core::{Artifact, CacheSource, Recipe, Registry, Session};
-use mw_geom::Mesh;
+use mw_geom::{Crease, Mesh};
 use serde_json::json;
 use std::{fs, time::Instant};
 
@@ -87,6 +87,109 @@ fn groups_follow_each_polygon_and_keep_their_overlap() {
         }
     }
     assert!(output.positions().contains(&[7., 2., 1.]));
+}
+
+#[test]
+fn two_creases_at_a_valence_two_corner_match_blender() {
+    // Blender 5.2, level 1, smooth boundaries. Check the junction and a
+    // neighboring vertex touched by only one crease.
+    for (weight, finite, limit) in [(1., 0., 0.), (0.25, 0.375, 0.8828125), (0., 1., 1.3125)] {
+        let cage = Mesh::new(
+            vec![[0., 0., 0.], [8., 0., 0.], [8., 8., 0.], [0., 8., 0.]],
+            vec![0, 1, 2, 3],
+            vec![0, 4],
+            Default::default(),
+            vec![
+                Crease {
+                    edge: [0, 1],
+                    sharpness: 1.,
+                },
+                Crease {
+                    edge: [0, 3],
+                    sharpness: weight,
+                },
+            ],
+        )
+        .unwrap();
+        for (on_limit, expected, neighbor) in [(true, limit, 1.3125), (false, finite, 1.)] {
+            let output = subdivide(&cage, 1, "all", on_limit).unwrap();
+            for &x in &output.positions()[0][..2] {
+                assert!((x - expected).abs() < 1e-6, "{weight} {on_limit}: {x}");
+            }
+            assert!((output.positions()[1][1] - neighbor).abs() < 1e-6);
+            let pinned = subdivide(&cage, 1, "preserve_corners", on_limit).unwrap();
+            assert!(pinned.positions()[0].iter().all(|x| x.abs() < 1e-6));
+        }
+    }
+}
+
+#[test]
+fn translated_planes_stay_flat_per_shell() {
+    let h = 2_f64.powi(52);
+    let cage = Mesh::from_faces(
+        vec![
+            [0., 0., h],
+            [1., 0., h],
+            [1., 1., h],
+            [0., 1., h],
+            [0., 0., f64::MAX],
+            [1., 0., f64::MAX],
+            [0., 1., f64::MAX],
+        ],
+        &[vec![0, 1, 2, 3], vec![4, 5, 6]],
+    )
+    .unwrap();
+    for limit in [true, false] {
+        let output = subdivide(&cage, 1, "all", limit).unwrap();
+        for (f, quad) in output.faces().enumerate() {
+            for &v in quad {
+                assert_eq!(
+                    output.positions()[v as usize][2],
+                    if f < 4 { h } else { f64::MAX }
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn repeated_creases_only_charge_for_positive_child_edges() {
+    for sharpness in [0., 0.5] {
+        let cage = Mesh::new(
+            vec![[0., 0., 0.], [8., 0., 0.], [0., 16., 0.]],
+            vec![0, 1, 2],
+            vec![0, 3],
+            Default::default(),
+            vec![
+                Crease {
+                    edge: [0, 1],
+                    sharpness
+                };
+                6144
+            ],
+        )
+        .unwrap();
+        let count = usize::from(sharpness > 0.);
+        let tags = super::grid::build(&cage, 1).unwrap().tags;
+        assert_eq!(tags.pairs.len(), count);
+        assert_eq!(tags.weights.len(), count);
+        let output = subdivide(&cage, 10, "all", true).unwrap();
+        assert_eq!(output.creases().len(), 1024 * count);
+    }
+}
+
+#[test]
+fn native_declaration_has_a_safety_comment() {
+    let (before, _) = include_str!("native.rs")
+        .split_once("unsafe extern")
+        .unwrap();
+    assert!(
+        before
+            .lines()
+            .rev()
+            .take_while(|line| line.starts_with("//"))
+            .any(|line| line.starts_with("// SAFETY:"))
+    );
 }
 
 #[test]

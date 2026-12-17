@@ -1,5 +1,6 @@
 //! Split each polygon into one square per corner, then sample a regular grid
 //! on each square. Only the cage needs an edge lookup, even for millions of quads.
+use crate::native::Tags;
 use mw_geom::{Crease, FaceGroups, Mesh, Point};
 use std::collections::BTreeMap;
 
@@ -7,6 +8,7 @@ pub struct Grid {
     pub samples: Vec<Point>,
     pub indices: Vec<u32>,
     pub creases: Vec<Crease>,
+    pub tags: Tags,
     pub groups: FaceGroups,
 }
 
@@ -14,7 +16,7 @@ const MAX_BYTES: u64 = 128 * 1024 * 1024;
 
 // Before building even the cage adjacency, bound the output using at most
 // one distinct edge per face corner. A corner contributes m*m quads.
-fn preflight(mesh: &Mesh, m: u64) -> Result<(), String> {
+fn preflight(mesh: &Mesh, m: u64) -> Result<u64, String> {
     let corners = mesh.indices().len() as u64;
     let faces = corners * m * m;
     let vertices =
@@ -22,11 +24,7 @@ fn preflight(mesh: &Mesh, m: u64) -> Result<(), String> {
     if faces * 4 > u32::MAX as u64 || vertices > u32::MAX as u64 {
         return Err("subdivision would exceed 32-bit mesh indices".into());
     }
-    let mut bytes = size_of::<Mesh>() as u64
-        + 24 * vertices
-        + 20 * faces
-        + 4
-        + 16 * mesh.creases().len() as u64 * 2 * m;
+    let mut bytes = size_of::<Mesh>() as u64 + 24 * vertices + 20 * faces + 4;
     for (name, group) in mesh.face_groups() {
         bytes += name.len() as u64 + size_of::<(String, Vec<u32>)>() as u64;
         for &f in group {
@@ -50,7 +48,7 @@ fn preflight(mesh: &Mesh, m: u64) -> Result<(), String> {
     if mesh.vertex_count() as u64 > corners {
         return Err("isolated vertices have no surface to subdivide".into());
     }
-    Ok(())
+    Ok(bytes)
 }
 
 fn children(mesh: &Mesh, f: u32, m: u32) -> std::ops::Range<u32> {
@@ -127,11 +125,35 @@ fn cage_edges(mesh: &Mesh, m: u32) -> Result<Edges, String> {
     Ok(edges)
 }
 
-fn split_creases(edges: &Edges, m: u32) -> Vec<Crease> {
+fn split_creases(
+    edges: &Edges,
+    vertices: usize,
+    m: u32,
+    bytes: u64,
+) -> Result<(Vec<Crease>, Tags), String> {
     let count = edges.values().filter(|e| e.sharpness > 0.).count();
-    let mut creases = Vec::with_capacity(count * 2 * m as usize);
+    let children = count * 2 * m as usize;
+    if bytes + (children * size_of::<Crease>()) as u64 > MAX_BYTES {
+        return Err("subdivision with creases exceeds 128 MiB output budget".into());
+    }
+    if count == 0 {
+        return Ok((Vec::new(), Tags::default()));
+    }
+    let mut tags = Tags::default();
+    tags.pairs.reserve_exact(count);
+    tags.weights.reserve_exact(count);
+    let mut creases = Vec::with_capacity(children);
+    let mut junctions = vec![(0, f32::INFINITY); vertices];
     for (&[a, b], e) in edges {
+        let weight = (10. * e.sharpness * e.sharpness) as f32;
+        for v in [a, b] {
+            let (degree, weakest) = &mut junctions[v as usize];
+            *degree += 1;
+            *weakest = weakest.min(weight);
+        }
         if e.sharpness > 0. {
+            tags.pairs.push([a as i32, b as i32]);
+            tags.weights.push(weight);
             let mut prev = a;
             for id in (e.start..e.start + 2 * m - 1).chain([b]) {
                 creases.push(Crease {
@@ -142,7 +164,15 @@ fn split_creases(edges: &Edges, m: u32) -> Vec<Crease> {
             }
         }
     }
-    creases
+    // Blender treats the weaker of two incident creases as a corner tag.
+    // Count all distinct edges, including smooth ones, regardless of boundary mode.
+    for (v, (degree, weakest)) in junctions.into_iter().enumerate() {
+        if degree == 2 && weakest > 0. {
+            tags.corner_ids.push(v as i32);
+            tags.corner_weights.push(weakest);
+        }
+    }
+    Ok((creases, tags))
 }
 
 // OpenSubdiv gives each quad one parameter domain. Rotate its four
@@ -162,9 +192,9 @@ fn sample(patch: u32, quad: bool, corner: usize, x: u32, y: u32, m: u32) -> Poin
 
 pub fn build(mesh: &Mesh, levels: u32) -> Result<Grid, String> {
     let m = 1 << (levels - 1);
-    preflight(mesh, m as u64)?;
+    let bytes = preflight(mesh, m as u64)?;
     let edges = cage_edges(mesh, m)?;
-    let creases = split_creases(&edges, m);
+    let (creases, tags) = split_creases(&edges, mesh.vertex_count(), m, bytes)?;
     // Number the vertices in four blocks: original vertices, edge samples,
     // polygon centers, then the interiors of the corner squares.
     let centers = mesh.vertex_count() as u32 + edges.len() as u32 * (2 * m - 1);
@@ -233,6 +263,7 @@ pub fn build(mesh: &Mesh, levels: u32) -> Result<Grid, String> {
         samples,
         indices,
         creases,
+        tags,
         groups,
     })
 }

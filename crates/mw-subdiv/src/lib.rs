@@ -15,7 +15,7 @@ pub fn register(registry: &mut Registry<Mesh>) -> Result<(), String> {
     registry.register(Operation {
         name: "subdivide",
         description: "Refine a polygon cage with Catmull-Clark. Boundary accepts all or preserve_corners.",
-        version: 1,
+        version: 2,
         params: vec![
             Parameter {
                 name: "levels",
@@ -62,7 +62,14 @@ fn subdivide(mesh: &Mesh, levels: i64, boundary: &str, limit: bool) -> Result<Me
         _ => return Err("boundary must be all or preserve_corners".into()),
     };
     let mut grid = grid::build(mesh, levels as u32)?;
-    native::evaluate(mesh, levels as u32, corners, limit, &mut grid.samples)?;
+    native::evaluate(
+        mesh,
+        levels as u32,
+        corners,
+        limit,
+        grid.tags,
+        &mut grid.samples,
+    )?;
     let offsets = (0..=grid.indices.len() as u32).step_by(4).collect();
     Mesh::new(
         grid.samples,

@@ -1,7 +1,7 @@
 # mw-subdiv
 
 Call `mw_subdiv::register(&mut registry)?` alongside `mw_geom::register` before opening a session.
-This adds `subdivide@1`, a Catmull-Clark operation from one mesh to one quad mesh.
+This adds `subdivide@2`, a Catmull-Clark operation from one mesh to one quad mesh.
 Cargo builds the CPU parts of [OpenSubdiv](../../docs/adr/0014-subdivision.md) with a C++17 compiler.
 Blender is needed only to regenerate the comparison data.
 
@@ -13,8 +13,10 @@ Blender is needed only to regenerate the comparison data.
 
 Open surfaces stay open and separate shells stay separate. Each group receives all children of its faces.
 Use Blender edge weights in `[0, 1]`. The mapping `10 × weight²` to OpenSubdiv sharpness
-matches the fixtures. At 1 the edge stays sharp. Each child segment retains the original
-positive weight, including fractional weights. Zero weights and duplicate edges are omitted.
+matches the fixtures. At 1 the edge stays sharp. Where exactly two edges meet, the weaker
+of their mapped sharpness values sets the corner sharpness. Each child segment retains
+the original positive weight, including fractional weights. Zero weights and duplicate
+edges are omitted from both the output and the native crease arrays.
 
 ## Limits chosen here
 
@@ -23,9 +25,10 @@ positive weight, including fractional weights. Zero weights and duplicate edges 
   allow up to 131,072 face corners, 256 corners per face and 256 incident faces per vertex.
 - Request 1 through 10 levels. Even a single triangle at level 11 would need an estimated
   132 MiB for the resulting grid, above the 128 MiB output budget.
-- Before allocation, bound vertex and index counts by 32 bits and estimated mesh storage
-  by 128 MiB, including offsets, creases and groups. Counting a distinct edge per face
-  corner can overestimate shared edges. Working memory is additional.
+- Before allocating the output, bound vertex and index counts by 32 bits and estimated
+  mesh storage by 128 MiB, including offsets and groups. Counting a distinct edge per face
+  corner can overestimate vertex storage. The estimate counts child segments only for
+  distinct edges with positive weights. Working memory is additional.
 
 ## Blender comparison
 
@@ -55,11 +58,14 @@ Time covers subdivision alone, excluding disk I/O. Peak working set includes the
 
 | Placement | Median time | Highest peak working set |
 | --- | ---: | ---: |
-| Limit surface | 149 ms | 95,805,440 bytes |
-| Finite refinement | 408 ms | 412,426,240 bytes |
+| Limit surface | 108 ms | 95,801,344 bytes |
+| Finite refinement | 353 ms | 412,454,912 bytes |
 
 Rust keeps a cage edge map and one grid row, using output positions for temporary patch
-coordinates. Limit sampling needs adaptive patch tables and their control points. Finite
+coordinates. Both modes interpolate relative to each connected shell's bounding-box center
+to preserve precision far from the origin. The bridge tracks shell membership on the cage
+and records contiguous runs of output rows to restore each center once per vertex.
+Limit sampling needs adaptive patch tables and their control points. Finite
 refinement retains OpenSubdiv's uniform topology and parent-child tables across levels,
 intermediate point buffers and a final vertex index map. Both write positions directly
 into the output. Native storage is released before building the face offsets.
