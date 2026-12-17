@@ -122,6 +122,13 @@ def check(kind, target, *parts, units=None, tolerance=0, name=None, **fields):
                 target=target, tolerance=tolerance, required=True, source="test", **fields)
 
 
+def between(item, low, high):
+    """Swap a check's target and tolerance for an inclusive range."""
+    del item["target"], item["tolerance"]
+    item.update(min=low, max=high)
+    return item
+
+
 def checks(items, preserve=(), replace=()):
     return dict(initial=items, revision=dict(request="edit", replace=replace,
                                              preserve=preserve), intentional=["keep"])
@@ -154,10 +161,58 @@ class Cases(unittest.TestCase):
     def test_exact_closed_shells(self):
         a = join(box(), box((.25,)*3, (.75,)*3))
         self.assert_rows(scene(A=a), [check("volume", 1125000000), check("boundaries", 0),
-                                      check("shells", 2), check("contacts", 1)])
+                                      check("shells", 2), check("contacts", 1),
+                                      check("contours", 1, plane="z", at=500, select="outer"),
+                                      check("contours", 0, plane="z", at=500, select="inner",
+                                            name="holes")])
         shell = box((1024, 1024, -1024), (1025, 1026, -1021))
         self.assert_rows(scene(A=shell), [check("volume", 6000000, units="cm3"),
                                           check("extent", -1021000, axis="z", stat="max")])
+
+    def test_zero_area_after_transform(self):
+        w = Writer()
+        flat = ([(0,0,0), (1,0,0), (0,0,1)], [(0,1,2)])
+        child = w.add("Flat", flat, scale=[1,0,1], translation=[10,0,0])
+        parent = w.add("A", box(), children=[child])
+        empty = w.add("Empty", flat, scale=[1,0,1])
+        thin = w.add("Thin", flat, scale=[1,1e-20,1])
+        w.doc["scenes"][0]["nodes"] = [parent, empty, thin]
+        items = [check("shells", 1), check("extent", 1000, axis="x", stat="max"),
+                 check("volume", 10**9), check("shells", 1, "Thin", name="thin"),
+                 check("shells", 0, "Empty", name="empty")]
+        phase = self.run_grade(checks(items), w.binary())["initial"]
+        self.assertIn("Skipped zero-area triangles", phase["notes"])
+        rows = phase["results"]
+        self.assertEqual([r["status"] for r in rows], ["pass"]*4 + ["no_evidence"])
+        self.assertIn("no triangles", rows[-1]["reason"])
+
+    def test_shell_orientation(self):
+        p, f = box()
+        f[2] = f[2][::-1]
+        self.assert_rows(scene(A=(p, f)), [check("volume", 10**9)])
+        # A triangulated projective plane has two faces per edge but no consistent winding.
+        p = [(i, i*i, i**3) for i in range(6)]
+        f = [(0,1,2), (0,1,3), (0,2,4), (0,3,5), (0,4,5),
+             (1,2,5), (1,3,4), (1,4,5), (2,3,4), (2,3,5)]
+        rows = self.assert_rows(scene(A=(p, f)), [check("boundaries", 0), check("volume", 0)],
+                                ["pass", "no_evidence"])
+        self.assertIn("orientable", rows[1]["reason"])
+
+    def test_self_crossing_shell(self):
+        # Push one top corner through the opposite wall. Only the upper cut crosses itself.
+        p, f = box()
+        p[6] = (-.25, .5, 1)
+        data = scene(A=(p, f), B=box((.125,)*3, (.25,.25,.375)))
+        rows = self.assert_rows(data, [
+            check("volume", 500000000), check("contacts", 1, "A", "B"),
+            check("clearance", 0, "A", "B"),
+            check("contours", 1, plane="z", at=250, select="outer"),
+            check("occupied", 0, "A", "B", plane="z", at=250),
+            check("contours", 1, plane="z", at=875, select="outer", name="crossed"),
+            check("radial_error", 0, plane="z", radius=500, select="outer")],
+            ["pass"]*5 + ["no_evidence"]*2)
+        self.assertIn("section", rows[-2]["reason"])
+        self.assertIn("self-intersection", rows[-1]["reason"])
 
     def test_ring_and_gap(self):
         self.assert_rows(scene(A=tube(), B=box((-1,)*3, (1,)*3)), [
@@ -199,7 +254,29 @@ class Cases(unittest.TestCase):
         self.assert_rows(scene(A=join(a, b)), [check("boundaries", 2)], ["no_evidence"])
         tangent = join(box(), box((1,1,1), (2,2,2)))
         self.assert_rows(scene(A=tangent), [check("contacts", 1), check("shells", 2),
-                                            check("boundaries", 0)], ["pass","pass","no_evidence"])
+                                            check("boundaries", 0)])
+
+    def test_touch_in_middle_of_edge(self):
+        tip = (.5,0,0)
+        tetra = ([tip, (0,-1,-1), (2,-1,-1), (0,-4,-1)],
+                 [(0,1,2), (0,2,3), (0,3,1), (1,3,2)])
+        p, f = box()
+        p.append(tip)
+        f[4:5] = [(0,8,5), (8,1,5)]
+        f[0:1] = [(0,2,8), (8,2,1)]
+        for cube in (box(), (p, f)):
+            self.assert_rows(scene(A=join(cube, tetra)), [
+                check("boundaries", 0), check("shells", 2), check("contacts", 1),
+                check("volume", 2*10**9)])
+
+    def test_free_edge_incidence(self):
+        # A closed shell contributes no free edges, even where it touches a sheet.
+        sheet = ([(0,0,0), (1,-1,0), (0,-1,0)], [(0,1,2)])
+        for x in (0, .5):
+            solid = box((x,-x,-1), (x+1,1-x,0))
+            self.assert_rows(scene(A=join(sheet, solid)), [check("boundaries", 1)])
+        shared = join(box(), box((1,1,0), (2,2,1)))
+        self.assert_rows(scene(A=shared), [check("boundaries", 0)], ["no_evidence"])
 
     def test_strict_occupancy_and_sections(self):
         for plugs, expected in [(box((0,0,-1), (2,1,1)), 0),
@@ -214,6 +291,20 @@ class Cases(unittest.TestCase):
             check("contours", 1, name="outside", plane="z", at=500, select="inner"),
             check("radial_error", 500, plane="z", radius=2500, select="inner")],
             ["pass", "pass", "no_evidence"])
+
+    def test_occupancy_excludes_islands(self):
+        ring = join(tube(), box((-.5,)*3, (.5,)*3))
+        buried = box((-.25,)*3, (.25,)*3)
+        clear = box((1,0,-1), (1.5,.5,1))
+        for plug, count in [(buried, 0), (clear, 1), (join(buried, clear), 1),
+                            (box((.5,0,-1), (1,1,1)), 0), (box((0,0,-1), (1,1,1)), 0)]:
+            self.assert_rows(scene(A=ring, B=plug),
+                             [check("occupied", count, "A", "B", at=0, plane="z")])
+        # A plug in a hole through the island occupies only the innermost hole.
+        p, f = tube()
+        nested = join(tube(), ([(x/4,y/4,z) for x,y,z in p], f))
+        self.assert_rows(scene(A=nested, B=buried),
+                         [check("occupied", 1, "A", "B", at=0, plane="z")])
 
     def test_world_transforms_and_roots(self):
         w = Writer()
@@ -234,6 +325,59 @@ class Cases(unittest.TestCase):
         w.doc["scenes"][1]["nodes"].append(3)
         self.assert_rows(w.binary(), [check("shells", 1, "Parent"), check("volume", 1, "X")],
                          ["no_evidence"]*2)
+
+    def test_all_phase_names_reserve_part_roots(self):
+        w = Writer()
+        children = [w.add(name, box(), translation=[i,0,0])
+                    for i, name in enumerate(("First", "Replaced", "Kept"), 2)]
+        root = w.add("A", box(), children=children)
+        w.doc["scenes"][0]["nodes"] = [root]
+        data = checks([check("extent", 1000, axis="x", stat="max"), check("shells", 1, "First")],
+                      replace=[check("shells", 1, "Replaced")],
+                      preserve=[check("surface_error", 0, "Kept", against="initial")])
+        raw = w.binary()
+        self.assertTrue(self.run_grade(data, raw)["initial"]["accepted"])
+        doc = self.run_grade(data, raw, raw)
+        self.assertTrue(doc["initial"]["accepted"])
+        self.assertTrue(doc["revision"]["accepted"])
+
+    def test_duplicate_node_names_do_not_claim_children(self):
+        w = Writer()
+        children = [w.node("B"), w.add("B", (box()[0][:3], [(0,1,2)]))]
+        root = w.node("A", children=children)
+        w.doc["scenes"][0]["nodes"] = [root]
+        rows = self.assert_rows(w.binary(), [check("shells", 1), check("boundaries", 1, "B")],
+                                ["pass", "no_evidence"])
+        self.assertEqual(rows[1]["reason"], "ambiguous part B")
+
+    def test_duplicate_mesh_names_do_not_claim_roots(self):
+        w = Writer()
+        children = [w.add(name, box(), mesh="Skin", translation=[2*i,0,0])
+                    for i, name in enumerate(("Left", "Right"), 1)]
+        root = w.add("A", box(), mesh="Skin", children=children)
+        w.doc["scenes"][0]["nodes"] = [root]
+        rows = self.assert_rows(w.binary(),
+                                [check("shells", 3), check("boundaries", 0, "Skin")],
+                                ["pass", "no_evidence"])
+        self.assertEqual(rows[1]["reason"], "ambiguous part Skin")
+
+    def test_count_and_ratio_length_unit(self):
+        # The cut at 5 and the clip above 20 both hit in mm and miss in cm.
+        raw = scene(A=box(hi=(1,1,1/32)))
+        count = check("contours", 0, plane="z", at=5, select="outer")
+        ratio = check("surface_error", 0, "A", "A", against="mirror", plane="z", at=0,
+                      units="ratio", region={"z":[20,None]})
+        cm = check("volume", 31250, units="cm3", name=ratio["name"])
+        mm = check("extent", 1000, axis="x", stat="span", name=count["name"])
+        items = [count, ratio]
+        for data, expected in [
+            (checks(items), "fail"),
+            (checks(items, preserve=[dict(cm, name="later")]), "pass"),
+            (checks(items, replace=[cm, mm], preserve=[dict(mm, name="later")]), "pass"),
+            (checks(items + [dict(mm, name="first")], replace=[cm]), "fail"),
+        ]:
+            rows = self.run_grade(data, raw)["initial"]["results"]
+            self.assertEqual([r["status"] for r in rows[:2]], [expected]*2, rows)
 
     def test_rotation_and_matrix(self):
         w = Writer()
@@ -342,10 +486,32 @@ class Cases(unittest.TestCase):
         view = w.view(bytes(v for point in box()[0] for v in point))
         w.doc["accessors"][0].update(bufferView=view, componentType=5121, normalized=True)
         item = check("extent", 0, axis="x", stat="min")
-        del item["target"], item["tolerance"]
-        item.update(min=0, max=0)
+        between(item, 0, 0)
         row = self.assert_rows(w.binary(), [item])[0]
         self.assertEqual(row["accepted"][1], 1000/255/2**22)
+
+    def test_cross_file_allowance_before_clipping(self):
+        change = check("extent", 0, axis="x", stat="span", against="initial",
+                       region={"y":[0,10], "z":[0,10]})
+        between(change, 0, 0)
+        first = scene(A=box((10000,0,0), (10001,20,20)))
+        for x, allowance in [(0, 2000/2**22), (1000, .03)]:
+            revised = scene(A=box((x,0,0), (x+1,2,2)))
+            doc = self.run_grade(checks([], [change]), first, revised)
+            row = doc["revision"]["results"][0]
+            self.assertEqual(row["accepted"], [-allowance, allowance])
+            self.assertEqual(row["status"], "pass")
+
+    def test_irrational_gap_equals_allowance_cap(self):
+        # The gap is (2,2,2) m and the bounding box spans 200000 m on each axis.
+        x = 20000000
+        raw = scene(A=box((x,)*3, (x+99998,)*3), B=box((x+100000,)*3, (x+200000,)*3))
+        gap = check("clearance", 0, "A", "B")
+        between(gap, 0, 0)
+        row = self.assert_rows(raw, [gap], ["no_evidence"])[0]
+        self.assertAlmostEqual(row["value"], 2000*math.sqrt(3))
+        self.assertEqual(row["value"], row["accepted"][1])
+        self.assertGreater(row["uncertainty"], 0)
 
     def test_bad_files_and_ignored_inputs(self):
         w = Writer()
@@ -381,8 +547,7 @@ class Cases(unittest.TestCase):
             records = []
             for i, distance in enumerate([.0002, .0003]):
                 c = check("extent", 0, axis="x", stat="max", name=str(i))
-                del c["target"], c["tolerance"]
-                c.update(min=x+distance, max=x+1)
+                between(c, x+distance, x+1)
                 records.append(c)
             return records
 
@@ -405,8 +570,7 @@ class Cases(unittest.TestCase):
         w.add("B", (points, faces[12:]))
         w.doc["meshes"][1]["primitives"][0]["attributes"]["POSITION"] = 0
         limit = check("extent", 0, axis="x", stat="max")
-        del limit["target"], limit["tolerance"]
-        limit.update(min=1000.01, max=1001)
+        between(limit, 1000.01, 1001)
         items = [limit, check("extent", 1001000, "B", axis="x", stat="max", name="far")]
         row = self.assert_rows(w.binary(), items, ["fail", "pass"])[0]
         self.assertEqual(row["accepted"][0], 1000.01 - 1000/2**22)
@@ -479,6 +643,29 @@ class Cases(unittest.TestCase):
         self.assertAlmostEqual(doc["revision"]["results"][0]["value"], 1/24)
         self.assertTrue(doc["revision"]["accepted"])
 
+    def test_mirror_before_region(self):
+        data = scene(A=box((-2,0,0), (-1,1,1)), B=box((1,0,0), (2,1,1)))
+        mirror = check("surface_error", 0, "A", "B", against="mirror", plane="x", at=0)
+        right = dict(mirror, region={"x":[1500,None]})
+        left = dict(mirror, name="empty", region={"x":[None,0]})
+        rows = self.assert_rows(data, [right, left])
+        self.assertEqual([r["value"] for r in rows], [0, 0])
+        shifted = scene(A=box((-2,0,0), (-1,1,1)), B=box())
+        row = self.assert_rows(shifted, [right], ["fail"])[0]
+        self.assertIn("only one clipped surface is empty", row["reason"])
+
+    def test_missing_part_names_delivery(self):
+        items = [check("extent", 0, against="initial", axis="x", stat="min"),
+                 check("surface_error", 0, against="initial"),
+                 check("surface_error", 0, "A", "B", name="ratio", units="ratio",
+                       against="mirror", plane="x", at=0)]
+        complete, missing = scene(A=box(), B=box()), scene(B=box())
+        for first, revised, which in [(missing, complete, "first"), (complete, missing, "revised")]:
+            rows = self.run_grade(checks([], items), first, revised)["revision"]["results"]
+            for row in rows:
+                self.assertEqual(row["status"], "no_evidence")
+                self.assertEqual(row["reason"], f"missing part A in the {which} delivery")
+
     def test_order_independence(self):
         data = checks([check("shells", 1), check("boundaries", 0),
                        check("volume", 1000000000), check("clearance", 1000, "A", "B"),
@@ -544,8 +731,7 @@ class Cases(unittest.TestCase):
     def test_unreadable_delivery_in_either_phase(self):
         mirror = check("surface_error", 0, "A", "B", against="mirror", plane="y", at=500)
         change = check("extent", 0, against="initial", axis="x", stat="span")
-        del change["target"], change["tolerance"]
-        change.update(min=0, max=1)
+        between(change, 0, 1)
         dependent = [
             dict(mirror, name="ratio", units="ratio"),
             check("surface_error", 0, against="initial", name="preserved"),

@@ -120,7 +120,7 @@ def read_checks(path):
     require(edits.keys() <= first.keys() and first.keys().isdisjoint(fixed),
             "unknown replacement or duplicate preservation check")
     facts = {"path": str(path), "sha256": hashlib.sha256(raw).hexdigest()}
-    return facts, list(first.values()), list((first | edits | fixed).values()), doc["intentional"]
+    return facts, doc, list((first | edits | fixed).values())
 
 
 def diagonal2(parts):
@@ -180,19 +180,15 @@ def surface(c, parts, current, first, factor, reference, limits):
     thresholds = tuple(max(0, x)**2 / unit2 for x in limits)
 
     def selected(part, step, reflect=False):
-        # Apply the region to each stored surface before reflecting the first.
         faces = part.faces
         if step != 1:
             faces = (tuple(tuple(v*step for v in p) for p in f) for f in faces)
-        if box:
-            faces = clip(map(sorted, faces), box)
-        if not reflect:
-            yield from faces
-            return
-        axis = "xyz".index(c["plane"])
-        twice = 2*c["at"]/scale
-        for f in faces:
-            yield tuple(tuple(twice-x if i == axis else x for i, x in enumerate(p)) for p in f)
+        if reflect:
+            axis = "xyz".index(c["plane"])
+            twice = 2*c["at"]/scale
+            faces = (tuple(tuple(twice-x if i == axis else x for i, x in enumerate(p))
+                           for p in f) for f in faces)
+        return clip(map(sorted, faces), box) if box else faces
 
     low = high = 0
     for a, b in pairs:
@@ -212,8 +208,8 @@ def measure(c, parts, current, first, factor, limits):
     scale = Q(factor, current.grid)
     part = parts[0]
     original = parts
-    if first is not None:
-        original = [first.part(name) for name in c["parts"]]
+    if first is not None and first is not current:
+        original = [first.part(name, "first") for name in c["parts"]]
     if kind == "extent":
         val = extent(c, parts, scale)
         if c.get("against") == "initial":
@@ -239,11 +235,11 @@ def measure(c, parts, current, first, factor, limits):
             lo, hi = radial(part.solids, axis, c["select"], c["radius"]/scale)
             return lo*scale, hi*scale
         at = c["at"]/scale
-        contours = section(part.solids, axis, at, c.get("select", "inner"))
+        contours = section(part.solids, axis, at)
         if kind == "occupied":
-            val = occupied(contours, section(parts[1].solids, axis, at, "outer"))
+            val = occupied(contours, section(parts[1].solids, axis, at)["outer"])
         else:
-            val = len(contours)
+            val = len(contours[c["select"]])
     return val, val
 
 
@@ -267,7 +263,8 @@ def result(c, current, first, default):
                reason=None)
     reference = first if c.get("against") == "initial" or c["units"] == "ratio" else None
     try:
-        parts = [current.part(name) for name in c["parts"]]
+        delivery = "revised" if reference is not None and reference is not current else None
+        parts = [current.part(name, delivery) for name in c["parts"]]
         factor = PER_METER.get(c["units"].removesuffix("3"), default)
         limits, outer = accepted(c, parts, Q(factor, current.grid))
         # A normalized integer accessor can also give a recurring allowance.
@@ -303,18 +300,21 @@ def phase(checks, current, first, default):
 
 
 def grade(path, initial, revision=None):
-    facts, start, edits, intentional = read_checks(path)
+    facts, doc, edits = read_checks(path)
+    start, rev = doc["initial"], doc["revision"]
+    # Replacing by name can put the replacements in a different order.
+    records = start + rev["replace"] + rev["preserve"]
     # Resolve the assignment's complete name set in both files, even for a single phase.
-    names = {name for c in start + edits for name in c["parts"]}
+    names = {name for c in records for name in c["parts"]}
     # Count and ratio checks inherit the assignment's length unit, defaulting to mm.
-    default = 1000
-    for c in start + edits:
+    default = PER_METER["mm"]
+    for c in records:
         if c["units"] not in ("count", "ratio"):
-            default = 100 if c["units"].startswith("cm") else 1000
+            default = PER_METER[c["units"].removesuffix("3")]
             break
     first = Delivery(initial, names)
     document = dict(grader=VERSION, checks=facts, initial=phase(start, first, first, default),
-                    revision=None, intentional=intentional)
+                    revision=None, intentional=doc["intentional"])
     if revision is not None:
         document["revision"] = phase(edits, Delivery(revision, names), first, default)
     return document
