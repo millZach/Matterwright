@@ -47,54 +47,53 @@ Server tree peaks are estimates. Windows reads final counters after timing. A mi
 sample or exit counter makes the peak incomplete, as are modeled mw peaks on Linux and in
 unversioned files. We withhold the RAM verdict in these cases. Estimates above idle use independent medians.
 
-## Provisional shared-machine measurement
+## Measurement
 
-This project measured release builds at checkout `75ee978` on a shared Windows laptop.
-This run predates exit readings and checked only server geometry against Blender. All modeled
-mw peaks below are incomplete. We withhold all four RAM verdicts pending a quiet-machine run.
+This project measured release builds at checkout `589dc79` on one Windows laptop with no other
+build or test running. A file-sync client was using about one of 24 logical processors shortly
+before the run. Blender was faster on every warm build and edit: about ten times on the
+large-mesh edits and about a hundred times on the gauge edits. The gauge met the proposed routine
+revision target. The large subdivision edits exceeded 100 ms. The server evaluates parts in
+sequence, so the four-object peak does not represent four evaluated meshes resident together.
+Above idle, One cost mw 55.83 MiB against 45.28 MiB in Blender, by independent medians.
 
-Blender was faster on every warm edit. The gauge met the proposed routine revision target.
-The large subdivision edits exceeded 100 ms. The server evaluates and measures parts in sequence,
-so the four-object peak does not represent keeping four evaluated meshes resident together.
-
-2026-12-17 · windows · benchmark 0.1.0 release · matching mw assumed · repetitions 5 · scale 1 · Blender 5.2.0 LTS
+2026-12-17 · windows · benchmark build 0.1.0 release · benchmark checkout 589dc791405ac559f3ff7963543d33e953d082d2 · mw version, profile and revision assumed to match the benchmark · repetitions 5 · scale 1 · Blender 5.2.0 LTS
 
 Median (minimum–maximum). Start is cold to ready. Build and edit use warm processes except for **mw run**, which includes launch and exit on every call. Its start cell is OS spawn time only. Edit pools all revisions.
 
 | Work | Metric | mw serve | mw run | Blender data | Blender copy |
 | --- | --- | ---: | ---: | ---: | ---: |
-| Idle | Peak MiB | 4.88 (4.87–4.89) | — | 168.94 (168.55–169.07) | — |
-| Idle | Waiting MiB | 4.83 (4.82–4.84) | — | 168.94 (168.55–169.07) | — |
-| Idle | Start ms | 8.69 (5.62–12.70) | — | 575.87 (516.16–671.42) | — |
-| One | Peak MiB | 60.66 (60.64–60.68) | 54.95 (54.93–54.96) | 213.73 (213.59–213.93) | 213.98 (213.85–214.04) |
-| One | Waiting MiB | 5.37 (5.36–5.38) | — | — | — |
-| One | Start ms | 7.30 (5.72–8.69) | 1.94 (1.47–3.99) | 562.04 (482.91–628.66) | 547.83 (511.64–735.65) |
-| One | Build ms | 215.74 (208.74–265.86) | 198.13 (191.22–246.48) | 15.56 (14.98–20.04) | 16.83 (15.71–21.11) |
-| One | Edit ms | 197.38 (191.84–201.64) | 204.44 (182.63–232.58) | 13.12 (12.58–14.16) | 14.13 (12.92–17.61) |
-| Four | Peak MiB | 60.70 (60.67–61.41) | 54.98 (54.97–55.42) | 316.66 (316.49–316.91) | 316.66 (316.58–316.93) |
-| Four | Waiting MiB | 5.36 (5.36–5.38) | — | — | — |
-| Four | Start ms | 6.31 (5.97–9.29) | 1.69 (1.49–3.18) | 559.49 (466.76–603.85) | 595.00 (555.84–754.84) |
-| Four | Build ms | 803.26 (765.40–1057.36) | 793.45 (720.25–859.99) | 58.14 (53.20–63.08) | 65.77 (53.63–75.99) |
-| Four | Edit ms | 691.19 (646.11–722.03) | 693.23 (650.02–748.76) | 13.08 (12.69–14.56) | 13.80 (11.61–18.20) |
-| Selective | Peak MiB | 60.71 (60.70–60.73) | 54.96 (54.94–54.98) | 214.65 (214.42–218.12) | 214.72 (214.46–215.05) |
-| Selective | Waiting MiB | 5.38 (5.37–5.40) | — | — | — |
-| Selective | Start ms | 6.68 (5.21–7.58) | 1.79 (1.48–3.35) | 527.12 (463.82–831.87) | 536.16 (482.99–739.38) |
-| Selective | Build ms | 237.91 (212.61–252.01) | 202.24 (188.79–226.85) | 18.14 (16.26–24.42) | 17.79 (16.23–18.16) |
-| Selective | Edit ms | 196.85 (183.74–206.73) | 195.18 (178.67–242.68) | 14.05 (12.58–17.23) | 13.73 (12.09–14.10) |
-| Small | Peak MiB | 11.77 (11.03–11.78) | 5.68 (5.68–5.70) | 180.52 (180.19–180.79) | 180.45 (180.35–180.90) |
-| Small | Waiting MiB | 5.49 (5.44–5.51) | — | — | — |
-| Small | Start ms | 6.81 (5.64–8.68) | 2.31 (1.34–3.71) | 490.28 (459.40–759.36) | 493.86 (449.42–665.19) |
-| Small | Build ms | 17.64 (10.96–30.43) | 13.61 (10.89–19.81) | 2.98 (2.58–4.00) | 2.68 (2.32–3.41) |
-| Small | Edit ms | 10.19 (7.23–79.77) | 10.12 (7.07–17.19) | 0.08 (0.05–0.72) | 0.11 (0.05–0.49) |
+| Idle | Peak MiB | 4.88 (4.87–4.88) | — | 168.46 (168.25–169.04) | — |
+| Idle | Waiting MiB | 4.82 (4.82–4.84) | — | 168.46 (168.25–169.04) | — |
+| Idle | Start ms | 8.35 (5.84–144.98) | — | 587.01 (459.71–799.24) | — |
+| One | Peak MiB | 60.71 (60.71–60.73) | 54.95 (54.93–54.95) | 213.74 (213.63–217.48) | 213.88 (213.67–217.87) |
+| One | Waiting MiB | 5.38 (5.37–5.38) | — | — | — |
+| One | Start ms | 7.34 (4.90–12.49) | 1.74 (1.39–3.54) | 693.51 (481.47–828.24) | 590.88 (441.95–950.43) |
+| One | Build ms | 212.73 (151.55–234.09) | 145.42 (141.00–196.48) | 15.24 (14.67–19.02) | 15.37 (14.51–20.59) |
+| One | Edit ms | 164.14 (135.07–201.69) | 147.80 (126.78–265.39) | 14.03 (12.15–17.52) | 13.22 (9.97–22.06) |
+| Four | Peak MiB | 60.73 (60.71–60.74) | 54.99 (54.98–55.00) | 316.46 (316.29–316.56) | 316.79 (316.45–316.87) |
+| Four | Waiting MiB | 5.37 (5.36–5.38) | — | — | — |
+| Four | Start ms | 6.61 (5.32–8.24) | 1.78 (1.46–2.86) | 485.06 (437.71–755.72) | 582.64 (489.58–661.27) |
+| Four | Build ms | 648.31 (517.90–915.31) | 581.41 (505.53–606.50) | 55.57 (51.51–78.93) | 67.38 (53.05–72.74) |
+| Four | Edit ms | 150.52 (140.89–232.15) | 137.21 (129.54–153.57) | 14.84 (12.75–22.20) | 17.71 (12.88–25.67) |
+| Selective | Peak MiB | 60.73 (60.72–60.76) | 54.94 (54.93–54.95) | 214.34 (214.20–218.21) | 214.61 (214.40–218.03) |
+| Selective | Waiting MiB | 5.38 (5.37–5.38) | — | — | — |
+| Selective | Start ms | 5.22 (4.74–6.27) | 1.74 (1.44–3.00) | 457.92 (430.38–486.63) | 514.80 (429.26–629.16) |
+| Selective | Build ms | 149.68 (147.24–183.69) | 134.78 (131.76–153.93) | 16.95 (15.46–20.70) | 16.65 (16.04–17.55) |
+| Selective | Edit ms | 133.27 (125.28–147.98) | 143.40 (123.88–251.36) | 13.31 (12.79–14.69) | 13.15 (12.18–13.89) |
+| Small | Peak MiB | 11.80 (11.79–11.82) (incomplete) | 6.30 (6.27–6.31) | 180.85 (180.47–181.04) | 180.83 (180.52–181.39) |
+| Small | Waiting MiB | 5.49 (5.47–5.52) | — | — | — |
+| Small | Start ms | 7.64 (6.21–9.25) | 2.56 (1.60–4.72) | 502.20 (442.52–643.96) | 540.58 (454.95–549.25) |
+| Small | Build ms | 22.96 (21.25–28.16) | 18.57 (16.40–20.99) | 2.85 (2.82–3.55) | 2.59 (2.21–2.81) |
+| Small | Edit ms | 13.94 (9.10–43.26) | 13.46 (7.90–18.13) | 0.15 (0.04–0.44) | 0.13 (0.05–0.49) |
 
 - Idle under 50 MiB **met**.
-- **One** Both engines produced 516098 vertices and 516096 faces. Worst distance 1.729e-7 diagonals. Server tree estimate 28.4% of Blender peak based on incomplete readings.
-- **Four** Worst distance 2.444e-7 diagonals. Server tree estimate 19.2% of Blender peak based on incomplete readings.
-- **Selective** Worst distance 1.729e-7 diagonals. Server tree estimate 28.3% of Blender peak based on incomplete readings.
-- **Small** Worst distance 9.840e-9 diagonals. Server tree estimate 6.5% of Blender peak based on incomplete readings. Median revision under 100 ms **met**.
+- **One** Both engines produced 516098 vertices and 516096 faces. Worst distance 1.729e-7 diagonals. Server tree estimate 28.4% of Blender peak, half-RAM target **met**.
+- **Four** Worst distance 2.444e-7 diagonals. Server tree estimate 19.2% of Blender peak, half-RAM target **met**.
+- **Selective** Worst distance 1.729e-7 diagonals. Server tree estimate 28.3% of Blender peak, half-RAM target **met**.
+- **Small** Worst distance 9.840e-9 diagonals. Server tree estimate 6.5% of Blender peak based on incomplete readings. Half-RAM verdict withheld. Median revision under 100 ms **met**.
 
-The sampler requested 1 ms intervals and missed 94 of 105 Small helpers. Their estimates pair
-the helper’s earlier peak with pre-request server memory. See the decision for the tree calculation.
+The 1 ms sampler never saw 63 of 105 Small helpers and caught no concurrent sample for 36 more.
 
 Working sets can count shared pages twice. These timings include communication and OS scheduling.
 They do not isolate subdivision speed or predict rendering, scene quality or sustained throughput.
