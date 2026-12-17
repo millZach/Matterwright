@@ -28,11 +28,13 @@ Before a feature or fix, look for existing work in open issues, open and merged 
 
 Read the [architecture](docs/architecture.md). Run `cargo run -p mw-cli -- reference` for the text an agent works from, then run `cargo run -p mw-cli -- run examples/gauge.mw --stats` twice. The second run should answer every part from stored measurements (`measurements` hits) without loading a mesh or recomputing geometry. Pass the returned revision to `cargo run -p mw-cli -- sheet <revision> --to target/gauge.png` and look at the sheet.
 
+For the review viewer, run `cargo run -p mw-cli -- review <revision>`, open the link, pin a note on a part and read it back with `cargo run -p mw-cli -- pins <revision>`. Check that the part and the point are the ones you tapped, then end the server with `cargo run -p mw-cli -- review --stop`. `tools/review_drive.py` does the same in Edge with real clicks and prints the browser's memory.
+
 Run focused checks locally, such as `cargo test --locked -p mw-engine -p mw-cli`. Check staged changes with `git diff --cached --check`. Follow changed links in the rendered documentation and verify the remote revision after pushing.
 
 CI jobs `Rust (ubuntu-latest)` and `Rust (windows-latest)` run `cargo fmt --all -- --check`, `cargo clippy --locked --workspace --all-targets -- -D warnings` and `cargo test --locked --workspace`. `Licenses` runs `cargo deny check licenses`.
 
-Two optional studies live at Git tags: `prototype/visual-feedback` illustrates an inspection decision with synthetic inputs, and `prototype/review-viewer` tries three ways for a person to point at a model. The [overview](README.md) explains how to open them. Neither can validate the production design.
+Two optional studies live at Git tags: `prototype/visual-feedback` illustrates an inspection decision with synthetic inputs, and `prototype/review-viewer` tried three ways for a person to point at a model before the real viewer was built. The [overview](README.md) explains how to open them. Neither can validate the production design.
 
 Start with stage 1 (Spine) of the plan. Compare RAM and edit speed with headless Blender at equivalent accuracy. Test the Python library and compact command language on the same briefs. Record the brief, inputs, revision, views, measurements, expected result and remaining gaps.
 

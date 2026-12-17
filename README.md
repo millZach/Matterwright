@@ -4,7 +4,7 @@
 
 The goal is to keep system RAM use low while agents model, inspect and revise scenes. Agents will be able to build, rig, animate, light and render a scene from a text brief alone. Photographs, drawings and dimensions can guide the work. A person will be able to open any revision in a light viewer, point at a spot and leave a note for the agent. Blender will be needed only to export an editable `.blend` file.
 
-**Status** · The [stage 1 engine](docs/architecture.md) accepts scripts, [Python calls](crates/mw-py/README.md) and JSON recipes, saves revisions, checks geometry, makes CPU review sheets and verifies GLB exports. This project counted 30 operations with `mw ops`. In [this project's benchmark](crates/mw-bench/README.md) on one Windows laptop, modeling half-million-face meshes peaked at an estimated 19% to 28% of headless Blender's RAM, and Blender revised them about ten times faster. The review viewer exists only as a [study](#try-the-review-viewer-study).
+**Status** · The [stage 1 engine](docs/architecture.md) accepts scripts, [Python calls](crates/mw-py/README.md) and JSON recipes, saves revisions, checks geometry, makes CPU review sheets and verifies GLB exports. This project counted 30 operations with `mw ops`. In [this project's benchmark](crates/mw-bench/README.md) on one Windows laptop, modeling half-million-face meshes peaked at an estimated 19% to 28% of headless Blender's RAM, and Blender revised them about ten times faster. A person can [open a revision in the review viewer](#review-a-revision), pin notes to its surface and answer whether an edit fixed them.
 
 ## Try a script
 
@@ -15,6 +15,18 @@ cargo run -p mw-cli -- run examples/gauge.mw --stats
 ```
 
 Repeat the command to see `measurements` hits for the unchanged parts. Copy the returned revision ID into `cargo run -p mw-cli -- sheet <revision> --to gauge.png` for a four-view review. Try the [leaning bud](examples/bud.mw) or [floating echo trap](examples/echo.mw) with the same commands.
+
+## Review a revision
+
+```sh
+cargo run -p mw-cli -- review <revision>
+```
+
+Open the link it prints. Drag to turn the model, tap a part and write what needs to change. `cargo run -p mw-cli -- pins <revision>` then returns each note with its part, surface point, view and picture. The engine adds how far the point lies from that part's stored surface, so an agent can tell a good pick from a bad one.
+
+After an edit, `review <new revision> --before <revision>` shows both versions from one camera with the earlier notes in place, and asks **Fixed** or **Still wrong** for each. `review --stop` ends the server. It also exits after 30 minutes without a request, and the notes stay in the project folder.
+
+The link works on the same machine only, unless you pass another address. Anyone who has it can read the model and change its notes. The viewer never changes the model. See the [viewer's guide](crates/mw-view/README.md) for the fields an agent receives, the limits and this project's memory measurements.
 
 [Read the plan](docs/plan.md) · [Explore the research](docs/research.md) · [Download the visual study](https://github.com/millZach/Matterwright/archive/refs/tags/prototype/visual-feedback.zip) · [Download the review viewer study](https://github.com/millZach/Matterwright/archive/refs/tags/prototype/review-viewer.zip)
 
