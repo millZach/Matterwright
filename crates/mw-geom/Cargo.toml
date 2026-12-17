@@ -10,4 +10,9 @@ workspace = true
 
 [dependencies]
 mw-core.workspace = true
+num-bigint = "0.5.1"
+num-traits = "0.2.19"
 serde.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
