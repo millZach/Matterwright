@@ -51,10 +51,10 @@ Run `cargo run -p mw-preview --example sheet -- <folder>` for the three sample i
 
 ## Release measurement
 
-This project measured one release run on one Windows laptop at commit `5e606bb`.
+This project measured one release run on one Windows laptop at commit `2624ad2`.
 The [rolling grid](examples/preview_budget.rs) has 1,000,000 triangles and 501,501 vertices.
-The default four-panel 1024 × 1024 Lines sheet took 688.471 ms from fitting through PNG encoding,
-excluding mesh generation and compilation. Another process polled the Windows peak working set
-counter every 5 ms and observed 83,013,632 bytes, including the input. Subtracting the
-`Artifact::byte_size` estimate of 28,036,052 bytes gives an estimated 54,977,580 extra bytes
-(1.96 times the mesh size). Smooth, ghost and comparison views have different memory needs.
+The default four-panel 1024 × 1024 Lines sheet took 692.930 ms from fitting through PNG encoding,
+excluding mesh generation and compilation. A separate process read the Windows `PeakWorkingSet64`
+counter between `WaitForExit(2)` calls and observed a peak of 79,831,040 bytes including the input.
+Subtracting the `Artifact::byte_size` estimate of 28,036,052 bytes gives an estimated 51,794,988
+extra bytes (1.85 times the mesh size). Smooth, ghost and comparison views have different memory needs.
