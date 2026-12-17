@@ -10,6 +10,9 @@ use std::{
     },
 };
 
+#[path = "shapes/faces.rs"]
+mod faces;
+
 // A quad and a narrow triangle with independent groups, sharing a crease.
 // The last point welds across a cell boundary to the first.
 fn tagged() -> Mesh {

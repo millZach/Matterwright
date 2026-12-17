@@ -220,8 +220,8 @@ pub(crate) fn mirror(mut params: Params, inputs: &[Arc<Mesh>]) -> Result<Mesh, S
         starts.push(out.face_count());
         out.remap_groups(mesh, &starts);
     }
-    keep_creases(
-        &mut out,
+    out.creases = surviving_creases(
+        &out,
         mesh.creases().iter().flat_map(|&c| {
             [
                 c,
@@ -237,7 +237,10 @@ pub(crate) fn mirror(mut params: Params, inputs: &[Arc<Mesh>]) -> Result<Mesh, S
 
 // Keep only surviving edges. When several creases collapse onto the same edge,
 // use the strongest sharpness, in first surviving face-edge order.
-fn keep_creases(out: &mut MeshBuilder, creases: impl Iterator<Item = Crease>) {
+pub(crate) fn surviving_creases(
+    out: &MeshBuilder,
+    creases: impl Iterator<Item = Crease>,
+) -> Vec<Crease> {
     let mut pending = BTreeMap::new();
     for Crease {
         edge: [a, b],
@@ -249,33 +252,35 @@ fn keep_creases(out: &mut MeshBuilder, creases: impl Iterator<Item = Crease>) {
             *value = value.max(sharpness);
         }
     }
+    let mut surviving = Vec::new();
     if pending.is_empty() {
-        return;
+        return surviving;
     }
     for w in out.offsets.windows(2) {
         let face = &out.indices[w[0] as usize..w[1] as usize];
         for (&a, &b) in face.iter().zip(face.iter().cycle().skip(1)) {
             let edge = edge(a, b);
             if let Some(sharpness) = pending.remove(&edge) {
-                out.creases.push(Crease { edge, sharpness });
+                surviving.push(Crease { edge, sharpness });
                 if pending.is_empty() {
-                    return;
+                    return surviving;
                 }
             }
         }
     }
+    surviving
+}
+
+// A spatial polygon can have cancelling triangle normals without collapsing.
+pub(crate) fn has_nonzero_triangle(corners: &[u32], point: impl Fn(u32) -> Point) -> bool {
+    corners.len() >= 3
+        && corners[1..]
+            .windows(2)
+            .any(|pair| area_vector(&[corners[0], pair[0], pair[1]], &point).0 != [0.; 3])
 }
 
 fn keep_welded_loop(out: &mut MeshBuilder, corners: &[u32]) {
-    // A spatial polygon can have cancelling triangle normals without collapsing.
-    if corners.len() >= 3
-        && corners[1..].windows(2).any(|pair| {
-            area_vector(&[corners[0], pair[0], pair[1]], |i| {
-                out.positions[i as usize]
-            })
-            .0 != [0.; 3]
-        })
-    {
+    if has_nonzero_triangle(corners, |i| out.positions[i as usize]) {
         out.face(corners);
     }
 }
@@ -343,8 +348,8 @@ pub(crate) fn weld(mut params: Params, inputs: &[Arc<Mesh>]) -> Result<Mesh, Str
     }
     starts.push(out.face_count());
     out.remap_groups(mesh, &starts);
-    keep_creases(
-        &mut out,
+    out.creases = surviving_creases(
+        &out,
         mesh.creases().iter().map(|c| Crease {
             edge: c.edge.map(remap),
             ..*c

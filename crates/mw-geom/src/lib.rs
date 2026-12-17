@@ -2,6 +2,7 @@
 mod binary;
 mod builder;
 mod exact;
+mod faces;
 mod math;
 mod measure;
 mod mesh;
