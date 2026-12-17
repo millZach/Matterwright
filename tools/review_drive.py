@@ -61,6 +61,7 @@ def visit(page, review):
 
 def pin(page, want=None, touch=False):
     box = page.locator("#view").bounding_box()
+    # Search outward from the center for an exposed face of the requested part.
     for dy in (0, -.1, .1, -.2, .2, -.3, .3):
         for dx in (0, -.1, .1, -.2, .2):
             x = box["x"] + box["width"] * (.5 + dx)
@@ -105,7 +106,7 @@ def marker(page, index=0):
     return (box["x"] + box["width"]/2, box["y"] + box["height"]/2)
 
 
-def visibility(page, *hidden):
+def assert_hidden_flags(page, *hidden):
     marks = page.locator(".marker")
     assert marks.count() == len(hidden)
     for i, expected in enumerate(hidden):
@@ -118,6 +119,58 @@ def visibility(page, *hidden):
 
 def frame(page):
     page.evaluate("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))")
+
+
+def select_text(page, selector):
+    before = marker(page)
+    field = page.locator(selector).first
+    box = field.bounding_box()
+    # Drag across the start of the line, staying inside the same text element.
+    y = box["y"] + box["height"]/2
+    page.mouse.move(box["x"]+2, y)
+    page.mouse.down()
+    page.mouse.move(box["x"]+100, y, steps=8)
+    page.mouse.up()
+    selected = page.evaluate("getSelection().toString()")
+    assert selected.strip() and selected in field.inner_text(), selected
+    assert marker(page) == before, (selector, before, marker(page))
+
+
+def wheel_while_pressed(page, point):
+    # Hold still through the wheel step. Release must neither pin nor recall.
+    page.mouse.move(*point)
+    page.mouse.down()
+    before = marker(page, 1)
+    page.mouse.wheel(0, -200)
+    frame(page)
+    zoomed = marker(page, 1)
+    page.mouse.up()
+    frame(page)
+    assert math.dist(before, zoomed) > 5
+    assert page.locator("#editor").is_hidden(), "release opened a note"
+    assert marker(page, 1) == zoomed, ("release recalled a pin", zoomed, marker(page, 1))
+    page.locator("#reset").click()
+
+
+def wheel_during_pinch(page, touch):
+    # Keep the midpoint on the signal. Each outward step must enlarge the gap
+    # to the shield pin, including the first step after a wheel event.
+    x, y = marker(page)
+    page.mouse.move(x, y)
+    touch("touchStart", [(x-24, y), (x+24, y)])
+    touch("touchMove", [(x-32, y), (x+32, y)])
+    frame(page)
+    before = math.dist(marker(page), marker(page, 1))
+    page.mouse.wheel(0, -200)
+    frame(page)
+    zoomed = math.dist(marker(page), marker(page, 1))
+    touch("touchMove", [(x-35, y), (x+35, y)])
+    touch("touchEnd", [])
+    frame(page)
+    continued = math.dist(marker(page), marker(page, 1))
+    assert before + 5 < zoomed < continued, (before, zoomed, continued)
+    assert math.dist(marker(page), (x, y)) <= 2
+    print(f"pinch with wheel · pin separation {before:.1f} → {zoomed:.1f} → {continued:.1f} CSS px")
 
 
 def wheel(page, near=False):
@@ -152,7 +205,7 @@ def phone(browser, review, shot, errors, signal=False):
     page = open_phone(browser, review, errors)
     if signal:
         page.locator("#before").tap()
-        visibility(page, True, False)
+        assert_hidden_flags(page, True, False)
     page.wait_for_timeout(300)
     page.screenshot(path=shot, scale="css")
     cdp = page.context.new_cdp_session(page)
@@ -162,6 +215,7 @@ def phone(browser, review, shot, errors, signal=False):
             {"x": x, "y": y, "id": i} for i, (x, y) in enumerate(points)]})
 
     if signal:
+        # Turn from the shield toward the exposed signal on its right.
         touch("touchStart", [(280, 265)])
         for x in (240, 200, 180, 175):
             touch("touchMove", [(x, 265)])
@@ -169,9 +223,11 @@ def phone(browser, review, shot, errors, signal=False):
         page.wait_for_timeout(150)
         touch("touchEnd", [])
         frame(page)
-        visibility(page, False, True)
+        assert_hidden_flags(page, False, True)
         page.locator("#reset").tap()
-        visibility(page, True, False)
+        assert_hidden_flags(page, True, False)
+        page.locator("article p").first.tap()
+        wheel_during_pinch(page, touch)
         # The same saved point lies on the signal in Before and in air in After.
         for version in ("before", "after"):
             page.locator("#" + version).tap()
@@ -195,6 +251,7 @@ def phone(browser, review, shot, errors, signal=False):
             assert math.dist(limit, marker(page, 1)) < .1
             print(f"pinch {version} at near limit · drift {drift:.2f} CSS px")
         page.locator("#reset").tap()
+    # Turn from empty canvas, then pinch both on the model and over the notes.
     touch("touchStart", [(100, 200)])
     touch("touchMove", [(175, 230)])
     touch("touchEnd", [])
@@ -213,6 +270,7 @@ def phone(browser, review, shot, errors, signal=False):
 
 
 def turn(page, dx, dy=0, steps=8):
+    # Start inside the canvas, clear of the comparison controls.
     page.mouse.move(310, 280)
     page.mouse.down()
     page.mouse.move(310+dx, 280+dy, steps=steps)
@@ -234,7 +292,7 @@ def time_turn(page):
             if (old !== markers.firstChild) samples.push([start, end-start]);
         });
     }""")
-    turn(page, 300, steps=40)
+    turn(page, 300, steps=40)  # Sweep the marked faces out of view.
     samples = page.evaluate("() => {window.requestAnimationFrame = raf; return samples}")[5:]
     assert len(samples) >= 20
     times, costs = zip(*samples)
@@ -245,6 +303,7 @@ def time_turn(page):
 
 def ten_pins(page, working, command, revision, out, large):
     box = page.locator("#view").bounding_box()
+    # Two columns across the narrow benchmark or the gauge grip and plug.
     for i in range(10):
         page.mouse.click(box["x"] + box["width"]/2 + (-40 if i%2 == 0 else 40),
                          box["y"] + box["height"]/2 + (i//2 - 2)*(70 if large else 24))
@@ -276,7 +335,7 @@ def ten_pins(page, working, command, revision, out, large):
 def grown_views(page, shot, touch=False):
     suffix = "-phone" if touch else ""
     assert page.locator("#after").get_attribute("aria-pressed") == "true"
-    visibility(page, True, False)
+    assert_hidden_flags(page, True, False)
     page.screenshot(path=shot("grown-hidden" + suffix), scale="css")
     note = page.locator("article p").first
     if touch:
@@ -285,7 +344,7 @@ def grown_views(page, shot, touch=False):
     else:
         note.click()
         page.mouse.move(50, 100)
-    visibility(page, False, True)
+    assert_hidden_flags(page, False, True)
     page.screenshot(path=shot("grown-visible" + suffix), scale="css")
 
 
@@ -300,27 +359,32 @@ def signal_check(browser, page, run, base, store, shot, errors):
 
     # From the right the signal is exposed. From the front the shield covers
     # it. From the left the opposite face of the signal itself is in the way.
-    turn(page, -105)
-    page.mouse.click(538, 435)
+    turn(page, -105)  # Look past the shield from the right.
+    page.mouse.click(538, 435)  # Signal's +X face.
     submit(page, "Check the clearance behind the shield.")
     item, = run("pins", base["revision"])["pins"]
     verify(store, base, item)
     assert item["part"] == "signal" and item["normal"] == [1, 0, 0]
     side = marker(page)
-    visibility(page, False)
-    turn(page, 105)
-    visibility(page, True)
-    page.mouse.click(370, 435)
+    assert_hidden_flags(page, False)
+    turn(page, 105)  # Return to the front of the shield.
+    assert_hidden_flags(page, True)
+    page.mouse.click(370, 435)  # Exposed shield face to the left of the signal pin.
     submit(page, "Lower the top of this shield.")
     assert run("pins", base["revision"])["pins"][1]["part"] == "shield"
-    visibility(page, True, False)
+    assert_hidden_flags(page, True, False)
     page.mouse.move(50, 100)
     page.screenshot(path=shot("hidden"))
-    turn(page, -105)
-    visibility(page, False, True)
+    select_text(page, "article p")
+    select_text(page, "article .spot")
+    wheel_while_pressed(page, (410, 430))  # Bare shield between the two pins.
+    wheel_while_pressed(page, marker(page))  # Hidden signal pin.
+    print("text and coordinate selection, wheel during surface and pin presses passed")
+    turn(page, -105)  # Expose the signal again.
+    assert_hidden_flags(page, False, True)
     assert math.dist(side, marker(page)) < 1
-    turn(page, 335)
-    visibility(page, True, True)
+    turn(page, 335)  # See the signal from its unmarked side.
+    assert_hidden_flags(page, True, True)
     page.locator(".marker").first.click()
     assert math.dist(side, marker(page)) < 1
     page.locator("#reset").click()
@@ -332,8 +396,8 @@ def signal_check(browser, page, run, base, store, shot, errors):
     both = compare(grown)
     grown_views(page, shot)
     assert math.dist(side, marker(page)) < 1
-    turn(page, 335)
-    visibility(page, True, True)
+    turn(page, 335)  # Same reverse view after the signal grows.
+    assert_hidden_flags(page, True, True)
     mobile = open_phone(browser, both, errors)
     mobile.wait_for_timeout(300)  # Let the Notes button's tap highlight fade.
     grown_views(mobile, shot, touch=True)
@@ -342,20 +406,20 @@ def signal_check(browser, page, run, base, store, shot, errors):
 
     compare(grown.replace("part signal=", "part replacement="))
     page.locator("article p").first.click()
-    visibility(page, True, True)
+    assert_hidden_flags(page, True, True)
     print("renamed part over the old spot · hidden")
 
     compare(SIGNAL.replace("[-1,1.5,-0.25]", "[-2.8,0,-0.25]"))
-    visibility(page, True, False)
-    turn(page, -105)
-    visibility(page, False, True)
+    assert_hidden_flags(page, True, False)
+    turn(page, -105)  # Look at the empty spot the signal left behind.
+    assert_hidden_flags(page, False, True)
     print("moved signal · old spot hidden behind shield, visible in open air")
 
     both = compare(SIGNAL.split("part shield")[0])
-    visibility(page, False, False)
+    assert_hidden_flags(page, False, False)
     front = marker(page)
     page.locator("#before").click()
-    visibility(page, True, False)
+    assert_hidden_flags(page, True, False)
     assert marker(page) == front
     page.locator("article p").first.click()
     assert math.dist(side, marker(page)) < 1
@@ -374,20 +438,20 @@ def signal_check(browser, page, run, base, store, shot, errors):
     # blocks it, while the pinned face still points toward the viewer.
     visit(page, run("review", base["revision"]))
     page.locator("article p").first.click()
-    page.mouse.click(478, 586)
+    page.mouse.click(478, 586)  # Far inside wall of the slot at x=1.2.
     submit(page, "Round the inside of this slot.")
     wall = run("pins", base["revision"])["pins"][-1]
     verify(store, base, wall)
     assert wall["part"] == "base" and wall["normal"] == [1, 0, 0]
     assert math.isclose(wall["point"][0], 1.2, abs_tol=1e-6)
-    visibility(page, False, True, False)
-    turn(page, 0, -55)
-    visibility(page, False, True, True)
+    assert_hidden_flags(page, False, True, False)
+    turn(page, 0, -55)  # Lower the camera behind the slot rim.
+    assert_hidden_flags(page, False, True, True)
     compare(grown)
     page.locator("article p").last.click()
-    visibility(page, False, True, False)
-    turn(page, 0, -55)
-    visibility(page, False, True, True)
+    assert_hidden_flags(page, False, True, False)
+    turn(page, 0, -55)  # Repeat through the same rim on After.
+    assert_hidden_flags(page, False, True, True)
     print("inner wall · hidden through near wall on original and unchanged base")
 
 
@@ -440,22 +504,22 @@ def drive(args, browser, page, script, store, measure=False, errors=None):
         item, = run("pins", base["revision"])["pins"]
         verify(store, base, item)
         page.screenshot(path=shot("saved"))
-        visibility(page, False)
+        assert_hidden_flags(page, False)
         original = marker(page)
         wheel(page)
-        turn(page, 180, -90)
+        turn(page, 180, -90)  # Move off the saved view before testing recall.
         assert math.dist(original, marker(page)) > 5
         page.locator("article p").click()
         assert math.dist(original, marker(page)) < 1
-        visibility(page, False)
+        assert_hidden_flags(page, False)
         if script.stem == "echo":
-            turn(page, 0, -210)
-            visibility(page, True)
+            turn(page, 0, -210)  # Expose the underside of the membrane.
+            assert_hidden_flags(page, True)
             assert page.locator("#editor").is_hidden()
             pin(page, "membrane")
             submit(page, "Check the underside too.")
             verify(store, base, run("pins", base["revision"])["pins"][1])
-            visibility(page, True, False)
+            assert_hidden_flags(page, True, False)
             page.screenshot(path=shot("underside"))
         changed = store.parent / "changed.mw"
         changed.write_text(script.read_text().replace(old, new))
@@ -466,11 +530,11 @@ def drive(args, browser, page, script, store, measure=False, errors=None):
         page.locator("#before").click()
         assert page.locator("#revision").text_content() == base["revision"][:8]
         expected = (False, True) if script.stem == "echo" else (False,)
-        visibility(page, *expected)
+        assert_hidden_flags(page, *expected)
         page.screenshot(path=shot("before"))
         page.locator("#after").click()
-        visibility(page, *expected)
-        turn(page, 125, -60)
+        assert_hidden_flags(page, *expected)
+        turn(page, 125, -60)  # Answer from a different view than the note's.
         moved = marker(page)
         assert math.dist(original, moved) > 5
         page.get_by_role("button", name="Still wrong").first.click()
@@ -492,7 +556,7 @@ def drive(args, browser, page, script, store, measure=False, errors=None):
         if script.stem == "gauge":
             page.locator("article img").last.evaluate("img => img.decode()")
             (store / new_pin["picture"]).unlink()
-        turn(page, 125, -60)
+        turn(page, 125, -60)  # Check that Remove leaves this oblique view alone.
         moved = marker(page)
         page.locator(".remove").last.click()
         page.get_by_text("Note removed", exact=True).wait_for()

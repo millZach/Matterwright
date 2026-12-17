@@ -118,6 +118,13 @@ fn remove_ignores_only_a_missing_picture() {
     fs::create_dir(&path).unwrap();
     let err = saved.remove(&root.0, pair, 2).unwrap_err();
     assert_ne!(err.kind(), io::ErrorKind::NotFound);
+    let mut retry = Records::read(&root.0).unwrap();
+    assert_eq!(retry.pins.len(), 1);
+    assert_eq!(retry.pins[0].number, 2);
+    assert_eq!(saved, retry);
+    fs::remove_dir(&path).unwrap();
+    retry.remove(&root.0, pair, 2).unwrap();
+    assert!(Records::read(&root.0).unwrap().pins.is_empty());
 }
 
 #[test]

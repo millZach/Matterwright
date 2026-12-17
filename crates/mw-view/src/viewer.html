@@ -204,7 +204,7 @@ function intersect(v,i,j,k,o,d) {
 }
 
 // Consecutive triangles often share a small region, especially after subdivision.
-// Six floats per block let rays skip whole ranges without copying or sorting faces.
+// Each block stores min X,Y,Z then max X,Y,Z in local GLB meters.
 const BLOCK=3*256; // indices per block
 function blockBounds({indices:ix,vertices:v}) {
   const boxes=new Float32Array(Math.ceil(ix.length/BLOCK)*6);
@@ -223,6 +223,7 @@ function blockBounds({indices:ix,vertices:v}) {
   return boxes;
 }
 
+// Does the ray from o along d miss this box before distance far, in local meters?
 function misses(boxes,b,o,d,far) {
   let near=0;
   for (let a=0;a<3;a++) {
@@ -264,33 +265,34 @@ function cast(parts,eye,direction,skipPart) {
   return hit;
 }
 
-// An older pin may now lie inside its part or in air. Check contact once per
-// pin and revision. Only the named part matters here, even if another part
-// now blocks the original view. Pin numbers survive a refresh of the notes.
+// Allow for roundoff both along the ray and when adding a distant part origin.
+const spotTolerance=(point,ray)=>norm(ray)*1e-9+norm(point)*4e-15;
+
+// Check the named part once per pin and revision. Start one tolerance short
+// of the spot so a new wall along the saved view cannot mask the original face.
 function onSurface(model,pin) {
   if (model.revision===pin.revision) return true;
   const contact=model.contact??=new Map();
   if (!contact.has(pin.number)) {
     const part=model.meshes.find(p=>p.name===pin.part);
-    const eye=pin.camera.eye, ray=minus(pin.point,eye);
-    const hit=part && cast([part],eye,unit(ray));
-    contact.set(pin.number,!!hit && norm(minus(pin.point,hit.point))<=norm(ray)*1e-9);
+    const ray=minus(pin.point,pin.camera.eye), direction=unit(ray);
+    const tolerance=spotTolerance(pin.point,ray);
+    const start=minus(pin.point,times(direction,tolerance));
+    const hit=part && cast([part],start,direction);
+    contact.set(pin.number,!!hit && norm(minus(pin.point,hit.point))<=tolerance);
   }
   return contact.get(pin.number);
 }
 
+// Hide a pin from behind its saved face or behind a surface. Its own part blocks it only while the spot is on that part.
 function covered(model,eye,pin) {
   const ray=minus(pin.point,eye);
-  // Open sheets can be pinned from either side. Keep the original side even
-  // when the spot no longer touches the part, and test all other parts.
-  const away=dot(ray,pin.normal)*dot(minus(pin.point,pin.camera.eye),pin.normal)<0;
+  if (dot(ray,pin.normal)*dot(minus(pin.point,pin.camera.eye),pin.normal)<0) return true;
   const attached=onSurface(model,pin);
-  if (!attached && away) return true;
   const hit=cast(model.meshes,eye,unit(ray),attached?undefined:pin.part);
   if (!hit) return false;
   const gap=minus(pin.point,hit.point);
-  if (norm(gap)>norm(ray)*1e-9) return dot(gap,ray)>0;
-  return hit.part===pin.part && away;
+  return dot(gap,ray)>0 && norm(gap)>spotTolerance(pin.point,ray);
 }
 
 // Screen offsets are in units of depth. A fixed pointer needs the same pan
@@ -298,6 +300,7 @@ function covered(model,eye,pin) {
 function zoomAt(start,to,factor,radius) {
   const distance=clamp(start.distance*factor,radius*1.06,radius*100);
   const travel=start.distance-distance;
+  // Follow the midpoint at the picked depth, then offset the zoom at its new position.
   const pan=start.pan.map((p,i)=>p+(start.from[i]-to[i])*start.depth+to[i]*travel);
   return {distance,pan};
 }
@@ -550,9 +553,11 @@ function gestures() {
   surface.onwheel=e=>{
     e.preventDefault();
     if (draft) return;
+    tap=false;
     inspect(null);
     const from=screenOffset(e.clientX,e.clientY);
     zoom(anchor(from),from,Math.exp(e.deltaY*(e.deltaMode ? .04 : .0015)));
+    if (pointers.size===2) beginPinch();
   };
   surface.onpointerdown=e=>{
     if (draft) return;
@@ -654,7 +659,12 @@ function notes(status) {
   for (const p of records.pins) {
     const article=document.createElement("article");
     const head=document.createElement("div");head.className="row";
-    article.onclick=e=>{if (!e.target.closest("button")) choose(p)};
+    article.onclick=e=>{
+      if (e.target.closest("button")) return;
+      const selection=window.getSelection();
+      if (selection && !selection.isCollapsed && selection.containsNode(article,true)) return;
+      choose(p);
+    };
     const b=button(head,p.part,()=>choose(p),"recall");
     const badge=document.createElement("span");
     badge.className="number";badge.textContent=p.number;

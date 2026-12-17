@@ -5,8 +5,8 @@ const vm = require("node:vm");
 const assert = require("node:assert/strict");
 const html = fs.readFileSync(path.join(__dirname, "src/viewer.html"), "utf8");
 const script = html.split("<script>")[1].split("</script>")[0];
-const {selftest, cast, covered, blockBounds, BLOCK, zoomAt} = vm.runInNewContext(
-    script + "\n({selftest, cast, covered, blockBounds, BLOCK, zoomAt})", {TextEncoder, TextDecoder});
+const {selftest, cast, covered, onSurface, blockBounds, BLOCK, zoomAt} = vm.runInNewContext(
+    script + "\n({selftest, cast, covered, onSurface, blockBounds, BLOCK, zoomAt})", {TextEncoder, TextDecoder});
 
 // A two-sided sheet at z=3. The ray from (2,3,7) reaches the sheet halfway
 // to (2,3,-1). Put an unrelated block of triangles outside the ray first.
@@ -25,6 +25,12 @@ assert.deepEqual([...cast([sheet],eye,[0,0,-1]).point],spot.point);
 assert.equal(covered(shown,eye,spot),false);
 assert.equal(covered(shown,[2,3,-1],spot),true);
 assert.equal(covered(shown,[2,3,-1],{...spot,camera:{eye:[2,3,0]}}),false);
+// The saved face points away even if another part wins a tie at the spot,
+// or roundoff puts the ray just outside the edge x + y = 7.
+const shared = {...shown,meshes:[{...sheet,name:"overlay"},sheet]};
+assert.equal(covered(shared,[2,3,-1],spot),true);
+const edge = {...spot,point:[3,4,3],camera:{eye:[3,4,7]}};
+assert.equal(covered(shown,[0,5,0],edge),true);
 assert.equal(covered(after(sheet),eye,{...spot,point:[2,3,-1],part:"behind"}),true);
 assert.equal(covered(after(sheet),eye,{...spot,point:[2,3,5]}),false);
 assert.equal(covered(after(sheet),eye,{...spot,point:[12,3,-1]}),false);
@@ -60,6 +66,26 @@ for (const revision of ["a","b"]) {
 // wall is still on its original surface and must still self-occlude.
 const screen = {...guard,origin:[0,1.5,4]};
 assert.equal(covered(after(screen,hollow),[6,3,7],spot),true);
+
+// Extend the same part's near wall across x=2. The original face at z=3
+// still exists, even though the saved view now hits z=5 first.
+const closed = after({...hollow,vertices:new Float32Array([
+    ...sheet.vertices, 0,1,0,0,1,0, 3,1,0,0,1,0, 0,1,-3,0,1,0
+])});
+assert.equal(onSurface(closed,spot),true);
+assert.equal(covered(closed,eye,spot),true);
+
+// Local scene triangle (0,0,0), (1,0,0), (0,1,1), stored in GLB axes.
+const z = 1e10, front = [.2,-.7,z+2.3];
+const distant = {
+    name:"sheet",origin:[0,0,z],metersPerUnit:1,
+    vertices:new Float32Array([0,0,0,0,1,1, 1,0,0,0,1,1, 0,1,-1,0,1,1]),
+    indices:new Uint32Array([0,1,2])
+};
+const farPin = {...spot,...cast([distant],[.2,.3,z+3],[0,0,-1]),camera:{eye:front}};
+assert.deepEqual([...farPin.point],[.2,.3,z+.3]);
+assert.equal(covered({...shown,meshes:[distant]},front,farPin),false);
+assert.equal(onSurface(after(distant),farPin),true);
 
 // A half-distance zoom moves the eye four units forward. A pinch can
 // simultaneously move the midpoint, with parallax set by the picked depth.
