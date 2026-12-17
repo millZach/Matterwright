@@ -1,8 +1,10 @@
 use crate::{
     Mesh, Point, exact,
     math::{area_sum, cross, dot, length, scale_by, sub},
+    topology::ClosedShells,
 };
 use serde::Serialize;
+use std::thread;
 
 #[derive(Debug, Serialize, PartialEq)]
 pub struct Bounds {
@@ -52,31 +54,35 @@ impl Shell<'_> {
         self.tetrahedra(positions)
             .all(|a| right.clone().all(|b| tetrahedra_separated(a, b)))
     }
+}
 
-    fn volume(&self, positions: &[Point]) -> f64 {
-        // Balance each axis before the cross products. A face area can underflow
-        // even when the volume it contributes is representable.
-        const LIMIT: i32 = 1 - f64::MIN_EXP;
-        let exponents: [i32; 3] = std::array::from_fn(|i| {
-            let max = self.bounds.min[i].abs().max(self.bounds.max[i].abs());
-            (max.log2() as i32).clamp(-LIMIT, LIMIT)
-        });
-        let scale = exponents.map(|e| 2_f64.powi(-e));
-        let p = |index: u32| std::array::from_fn(|i| positions[index as usize][i] * scale[i]);
-        let origin = p(self.faces[0][0]);
-        let mut sum = 0.;
-        let mut magnitude = 0.;
-        for face in &self.faces {
-            let offset = sub(p(face[0]), origin);
-            let (area, products) = area_sum(face, p);
-            sum += dot(offset, area);
-            magnitude += dot(offset.map(f64::abs), products);
-        }
-        if sum.abs() <= f64::EPSILON.sqrt() * magnitude || !sum.is_normal() {
-            return exact::volume(&self.faces, positions);
-        }
-        scale_by(sum.abs() / 3., exponents.iter().sum())
+fn shell_volume<'a>(
+    bounds: &Bounds,
+    faces: impl Iterator<Item = &'a [u32]> + Clone,
+    positions: &[Point],
+) -> f64 {
+    // Balance each axis before the cross products. A face area can underflow
+    // even when the volume it contributes is representable.
+    const LIMIT: i32 = 1 - f64::MIN_EXP;
+    let exponents: [i32; 3] = std::array::from_fn(|i| {
+        let max = bounds.min[i].abs().max(bounds.max[i].abs());
+        (max.log2() as i32).clamp(-LIMIT, LIMIT)
+    });
+    let scale = exponents.map(|e| 2_f64.powi(-e));
+    let p = |index: u32| std::array::from_fn(|i| positions[index as usize][i] * scale[i]);
+    let origin = p(faces.clone().next().unwrap()[0]);
+    let mut sum = 0.;
+    let mut magnitude = 0.;
+    for face in faces.clone() {
+        let offset = sub(p(face[0]), origin);
+        let (area, products) = area_sum(face, p);
+        sum += dot(offset, area);
+        magnitude += dot(offset.map(f64::abs), products);
     }
+    if sum.abs() <= f64::EPSILON.sqrt() * magnitude || !sum.is_normal() {
+        return exact::volume(faces, positions);
+    }
+    scale_by(sum.abs() / 3., exponents.iter().sum())
 }
 
 #[derive(Debug, Serialize, PartialEq)]
@@ -129,6 +135,10 @@ fn tetrahedra_separated(a: [Point; 4], b: [Point; 4]) -> bool {
 }
 
 impl Mesh {
+    /// Face count from which measurement may use a second thread. Below it,
+    /// starting a thread costs more than the area sum it would take over.
+    pub const PARALLEL_MEASURE_FACES: usize = 32_768;
+
     pub fn bounds(&self) -> Bounds {
         let first = self.positions()[0];
         let mut bounds = Bounds {
@@ -149,13 +159,11 @@ impl Mesh {
         self.face_offsets().len() - 1
     }
 
-    fn volume(&self) -> Option<f64> {
-        let ids = {
-            let edges = self.edge_topology();
-            if !edges.is_closed() {
-                return None;
-            }
-            edges.connected_shells()
+    fn volume(&self, bounds: &Bounds) -> Option<f64> {
+        // One shell can use mesh bounds and face order directly, provided
+        // unused vertices cannot affect the per-axis scaling.
+        let ClosedShells::ByFace(ids) = self.closed_shells()? else {
+            return Some(shell_volume(bounds, self.faces(), self.positions()));
         };
         let p = |index: u32| self.positions()[index as usize];
         let mut shells = Vec::new();
@@ -181,24 +189,62 @@ impl Mesh {
                     return None;
                 }
             }
-            volume += shell.volume(self.positions());
+            volume += shell_volume(&shell.bounds, shell.faces.iter().copied(), self.positions());
         }
         (!shells.is_empty()).then_some(volume)
     }
 
-    // `run` caches these results in mw-core's store. Change its format tag if any result can change.
-    pub fn measure(&self) -> Measurements {
+    fn surface_area(&self) -> f64 {
         let mut area = 0.;
         for face in self.faces() {
             let (vector, exponent) = self.face_area_vector(face);
             area += scale_by(length(vector), exponent);
         }
+        area
+    }
+
+    // `run` caches these results in mw-core's store. Change its format tag if any result can change.
+    pub fn measure(&self) -> Measurements {
+        let parallel = self.face_count() >= Self::PARALLEL_MEASURE_FACES
+            && thread::available_parallelism().is_ok_and(|n| n.get() > 1);
+        self.measure_with_worker(parallel)
+    }
+
+    fn measure_with_worker(&self, parallel: bool) -> Measurements {
+        // The two sums are independent. Each still visits faces in order.
+        let (bounds, volume, surface_area) = thread::scope(|scope| {
+            let worker = if parallel {
+                thread::Builder::new()
+                    .spawn_scoped(scope, || self.surface_area())
+                    .ok()
+            } else {
+                None
+            };
+            let bounds = self.bounds();
+            let volume = self.volume(&bounds);
+            let area = match worker {
+                Some(handle) => handle.join().expect("area worker panicked"),
+                None => self.surface_area(),
+            };
+            (bounds, volume, area)
+        });
         Measurements {
-            bounds: self.bounds(),
+            bounds,
             vertex_count: self.vertex_count(),
             face_count: self.face_count(),
-            surface_area: area,
-            volume: self.volume(),
+            surface_area,
+            volume,
         }
     }
+}
+
+#[test]
+fn measurement_bytes_are_independent_of_the_area_worker() {
+    let mesh = Mesh::from_faces(
+        vec![[0.; 3], [1.25, 0., 0.], [0., 1.75, 0.], [0., 0., 2.3]],
+        &[vec![0, 2, 1], vec![0, 1, 3], vec![1, 2, 3], vec![2, 0, 3]],
+    )
+    .unwrap();
+    let bytes = |parallel| serde_json::to_vec(&mesh.measure_with_worker(parallel)).unwrap();
+    assert_eq!(bytes(false), bytes(true));
 }

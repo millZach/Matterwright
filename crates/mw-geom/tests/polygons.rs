@@ -138,6 +138,99 @@ fn tetrahedron() -> (Vec<[f64; 3]>, Vec<Vec<u32>>) {
 }
 
 #[test]
+fn closure_and_shell_measurements_preserve_the_original_values() {
+    let (mut points, faces) = tetrahedron();
+    points[3][2] = 2.;
+    let check = |points: &[mw_geom::Point], faces: &[Vec<u32>], min, area, volume| {
+        let mesh = Mesh::from_faces(points.to_vec(), faces).unwrap();
+        assert_eq!(
+            mesh.measure(),
+            mw_geom::Measurements {
+                bounds: mw_geom::Bounds {
+                    min,
+                    max: [1., 1., 2.]
+                },
+                vertex_count: points.len(),
+                face_count: faces.len(),
+                surface_area: area,
+                volume,
+            }
+        );
+    };
+    check(&points, &faces, [0.; 3], 4., Some(1. / 3.));
+    check(&points, &faces[..1], [0.; 3], 0.5, None);
+    let mut flipped = faces.clone();
+    flipped[0].reverse();
+    check(&points, &flipped, [0.; 3], 4., None);
+    let mut fork = faces.clone();
+    fork.push(vec![0, 1, 4]);
+    points.push([0., -1., 0.]);
+    check(&points, &fork, [0., -1., 0.], 4.5, None);
+
+    // Two closed tetrahedra touching at just one vertex are separate shells
+    // with no provable gap. Joining by vertex would incorrectly give a volume.
+    points[4] = [-1., 0., 0.];
+    points.extend([[0., -1., 0.], [0., 0., -2.]]);
+    let mut touching = faces;
+    touching.extend([vec![0, 5, 4], vec![0, 4, 6], vec![4, 5, 6], vec![5, 0, 6]]);
+    check(&points, &touching, [-1., -1., -2.], 8., None);
+}
+
+#[test]
+fn open_and_forked_meshes_with_even_corner_counts_have_no_volume() {
+    // An even corner count passes the parity check, so both meshes reach the
+    // edge pairing. Each has as many low-to-high uses as high-to-low ones.
+    let (mut points, mut faces) = tetrahedron();
+    let sheet = Mesh::from_faces(points.clone(), &[vec![0, 2, 1], vec![0, 1, 3]]).unwrap();
+    assert_eq!(sheet.measure().volume, None);
+    assert!(!sheet.edge_topology().is_closed());
+
+    // Edges 0-1 and 0-2 each get a third use.
+    points.push([0., -1., 0.]);
+    faces.extend([vec![0, 1, 4], vec![4, 2, 0]]);
+    let fork = Mesh::from_faces(points, &faces).unwrap();
+    assert_eq!(fork.measure().volume, None);
+    assert!(!fork.edge_topology().is_closed());
+}
+
+#[test]
+fn balanced_edge_counts_alone_do_not_prove_closure() {
+    let (points, mut faces) = tetrahedron();
+    faces.extend_from_within(..);
+    let duplicate = Mesh::from_faces(points.clone(), &faces).unwrap();
+    assert_eq!(duplicate.measure().volume, None);
+    for face in [vec![0, 1, 2, 1], vec![0, 1, 1, 2]] {
+        let mesh = Mesh::from_faces(points.clone(), &[face]).unwrap();
+        assert_eq!(mesh.measure().volume, None);
+    }
+}
+
+#[test]
+fn high_valence_and_sparse_vertices_preserve_a_closed_shell() {
+    // The hub has many higher-numbered neighbors. A long list of matching
+    // probes should fall back to the sorted topology and still find closure.
+    let mut points = vec![[0., 0., 3.]];
+    let mut faces = Vec::new();
+    for i in 0..128 {
+        let side = i / 32;
+        let t = (i % 32) as f64 / 32.;
+        points.push(match side {
+            0 => [t, 0., 0.],
+            1 => [1., t, 0.],
+            2 => [1. - t, 1., 0.],
+            _ => [0., 1. - t, 0.],
+        });
+        faces.push(vec![0, i + 1, (i + 1) % 128 + 1]);
+    }
+    faces.push((1..=128).rev().collect());
+    for size in [129, 1024] {
+        points.resize(size, [1e300; 3]);
+        let mesh = Mesh::from_faces(points.clone(), &faces).unwrap();
+        assert_eq!(mesh.measure().volume, Some(1.));
+    }
+}
+
+#[test]
 fn missing_face_makes_volume_unknown() {
     let (points, faces) = tetrahedron();
     let empty = Mesh::from_faces(points.clone(), &[]).unwrap();

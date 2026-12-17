@@ -14,6 +14,7 @@ use std::{
     fs,
     path::{Path, PathBuf},
     sync::Arc,
+    thread,
 };
 
 type Outcome = Result<Json, Failure>;
@@ -187,8 +188,7 @@ impl Engine {
             let measurements = match cached {
                 Some(stored) => stored,
                 None => {
-                    let mesh = self.session.evaluate(&scene, &name)?;
-                    let measured = json!(mesh.measure());
+                    let (mesh, measured) = self.evaluate_measured(&scene, &name)?;
                     self.session
                         .save_measurements(&scene, &name, &mesh, &measured)?;
                     measured
@@ -199,6 +199,33 @@ impl Engine {
         }
         let revision = self.session.save_revision(&scene, parent)?;
         Ok(json!({"revision":revision, "units":scene.settings().units, "parts":results}))
+    }
+
+    fn evaluate_measured(
+        &mut self,
+        scene: &Scene,
+        part: &str,
+    ) -> mw_core::Result<(Arc<Mesh>, Json)> {
+        thread::scope(|scope| {
+            let mut worker = None;
+            let mesh = self.session.evaluate_with(scene, part, |mesh| {
+                // Measurement can use two processors. Overlap it with encoding
+                // and publication only when a third processor is available.
+                if mesh.face_count() >= Mesh::PARALLEL_MEASURE_FACES
+                    && thread::available_parallelism().is_ok_and(|n| n.get() >= 3)
+                {
+                    let mesh = Arc::clone(mesh);
+                    worker = thread::Builder::new()
+                        .spawn_scoped(scope, move || mesh.measure())
+                        .ok();
+                }
+            })?;
+            let measured = match worker {
+                Some(handle) => handle.join().expect("measurement worker panicked"),
+                None => mesh.measure(),
+            };
+            Ok((mesh, json!(measured)))
+        })
     }
 
     fn scene(&mut self, revision: &str) -> Result<(Id, Scene), Failure> {

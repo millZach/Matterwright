@@ -81,6 +81,130 @@ fn repeated_run_preserves_exact_digits_and_null_without_reading_meshes() {
 }
 
 #[test]
+fn example_replies_match_after_reopening_and_remeasuring_stored_meshes() {
+    let scripts = [
+        include_str!("../../../examples/gauge.mw"),
+        include_str!("../../../examples/bud.mw"),
+        include_str!("../../../examples/echo.mw"),
+    ];
+    let recipes = [
+        include_str!("../../../examples/box.recipe.json"),
+        include_str!("../../../examples/lathe.recipe.json"),
+        include_str!("../../../examples/recess.recipe.json"),
+        include_str!("../../../examples/sail.recipe.json"),
+    ];
+    let runs =
+        scripts
+            .map(|s| json!({"request":"run","script":s}))
+            .into_iter()
+            .chain(recipes.map(
+                |s| json!({"request":"run","recipe":serde_json::from_str::<Value>(s).unwrap()}),
+            ));
+    for (index, run) in runs.enumerate() {
+        let project = Project::new(&format!("examples-{index}"));
+        let reply = || {
+            let result = send(&mut project.engine(None), run.clone());
+            assert!(result.ok, "{result:?}");
+            serde_json::to_vec(&result).unwrap()
+        };
+        let cold = reply();
+        let records = project.0.join("measurements");
+        assert!(fs::read_dir(&records).unwrap().next().is_some());
+        assert_eq!(reply(), cold);
+        fs::remove_dir_all(records).unwrap();
+        assert_eq!(reply(), cold);
+    }
+}
+
+#[test]
+fn only_a_freshly_computed_output_starts_measurement_during_publication() {
+    let project = Project::new("computed-output");
+    let mut observed = Vec::new();
+    for _ in 0..2 {
+        let mut session =
+            mw_core::Session::open(&project.0, mw_engine::registry().unwrap(), 4096).unwrap();
+        let recipe = mw_lang::parse(
+            "g=grid\ns=translate g offset=[0,0,7]\npart sheet=s",
+            session.registry(),
+        )
+        .unwrap();
+        let scene = session.prepare(recipe).unwrap();
+        for _ in 0..2 {
+            session
+                .evaluate_with(&scene, "sheet", |mesh| {
+                    observed.push(mesh.bounds().min[2]);
+                })
+                .unwrap();
+        }
+    }
+    // Skip the input, the next memory hit and both hits after reopening.
+    assert_eq!(observed, [7.]);
+}
+
+#[test]
+fn large_output_matches_v1_bytes_and_requires_successful_publication() {
+    let project = Project::new("large-output");
+    let script =
+        "g=grid x_divisions=256 y_divisions=128\ns=translate g offset=[1,2,3]\npart sheet=s";
+    let run = json!({"request":"run","script":script});
+    let id = "2b2af13b83ecfc7b7f1e077820801ac26da676b4bac8891ccb62a3c95797877e";
+    let mesh = project.0.join("objects").join(id);
+    fs::create_dir_all(&mesh).unwrap();
+    let error = failure(send(&mut project.engine(None), run.clone()));
+    assert_eq!(error.details["node"], id);
+    assert!(!project.0.join("measurements").join(id).exists());
+    assert!(
+        fs::read_dir(project.0.join("revisions"))
+            .unwrap()
+            .next()
+            .is_none()
+    );
+    fs::remove_dir(&mesh).unwrap();
+    let fresh = send(&mut project.engine(None), run.clone());
+    let bytes = serde_json::to_vec(&fresh).unwrap();
+    let expected = br#"{"ok":true,"result":{"parts":{"sheet":{"id":"2b2af13b83ecfc7b7f1e077820801ac26da676b4bac8891ccb62a3c95797877e","measurements":{"bounds":{"max":[1.5,2.5,3.0],"min":[0.5,1.5,3.0]},"face_count":32768,"surface_area":1.0,"vertex_count":33153,"volume":null}}},"revision":"a82e425298505d7846aa2690c9d7329f2acc600c6526eb5eafdcb3fb3b50fa17","units":"m"}}"#;
+    assert_eq!(bytes, expected);
+    assert_eq!(
+        blake3::hash(&fs::read(mesh).unwrap()).to_hex().as_str(),
+        "1aaa661b120efc4dfe74c2fab0132e02398d6aed4fb43b06b9436f239814845b"
+    );
+    let warm = send(&mut project.engine(None), run.clone());
+    assert_eq!(serde_json::to_vec(&warm).unwrap(), expected);
+    answered_from_measurements(&project, run, expected);
+}
+
+// The reply equals the pinned one apart from `stats`, and nothing was computed.
+fn answered_from_measurements(project: &Project, mut run: Value, expected: &[u8]) {
+    run["stats"] = json!(true);
+    let warm = success(&mut project.engine(None), run);
+    let expected = &serde_json::from_slice::<Value>(expected).unwrap()["result"];
+    for field in ["parts", "revision", "units"] {
+        assert_eq!(warm[field], expected[field]);
+    }
+    assert_eq!(warm["stats"]["computed"], 0);
+    let visits = warm["stats"]["operations"].as_array().unwrap();
+    assert_eq!(visits.len(), 1);
+    assert_eq!(visits[0]["source"], "measurements");
+}
+
+#[test]
+fn large_closed_solid_matches_the_bytes_of_single_threaded_measurement() {
+    // One closed shell of 98,304 faces, above `Mesh::PARALLEL_MEASURE_FACES`. The
+    // engine before the worker threads, which measured on one thread, gave these bytes.
+    let project = Project::new("large-solid");
+    let script = "b=box size=[2,3,4]\ns=subdivide b levels=7\npart solid=s";
+    let run = json!({"request":"run","script":script});
+    let expected = br#"{"ok":true,"result":{"parts":{"solid":{"id":"12b2a3e866e60ed0a5cf816e5cc13ac6e3452bcfeb86ad6ab016fb30613acb9c","measurements":{"bounds":{"max":[0.839506172839506,1.2592592592592589,1.679012345679012],"min":[-0.839506172839506,-1.2592592592592589,-1.679012345679012]},"face_count":98304,"surface_area":20.379313442090282,"vertex_count":98306,"volume":7.8607793349538}}},"revision":"98e1f9eb024e3a1a210c1034c3d2ea886f59c7e94770a79758103aada2987c42","units":"m"}}"#;
+    let reply = || serde_json::to_vec(&send(&mut project.engine(None), run.clone())).unwrap();
+    // A fresh output is measured while the store writes it.
+    assert_eq!(reply(), expected);
+    // Without its record, the stored mesh is loaded and measured again.
+    fs::remove_dir_all(project.0.join("measurements")).unwrap();
+    assert_eq!(reply(), expected);
+    answered_from_measurements(&project, run.clone(), expected);
+}
+
+#[test]
 fn selective_parent_run_reuses_only_unchanged_outputs_and_matches_clean_build() {
     let project = Project::new("edit");
     let mut engine = project.engine(None);

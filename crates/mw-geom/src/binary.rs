@@ -11,11 +11,54 @@ fn count(w: &mut dyn Write, len: usize) -> io::Result<()> {
     w.write_all(&n.to_le_bytes())
 }
 
-fn indices(w: &mut dyn Write, values: &[u32]) -> io::Result<()> {
-    for i in values {
-        w.write_all(&i.to_le_bytes())?;
+// Batch the flat arrays without allocating a second copy of the mesh or
+// dispatching a write through the trait object for every coordinate and index.
+fn array<T: Copy, const N: usize>(
+    w: &mut dyn Write,
+    values: &[T],
+    bytes: impl Fn(T) -> [u8; N],
+) -> io::Result<()> {
+    const BLOCK: usize = 8192;
+    if values.len() < 128 {
+        for &value in values {
+            w.write_all(&bytes(value))?;
+        }
+        return Ok(());
+    }
+    let mut buffer = [[0; N]; BLOCK];
+    for chunk in values.chunks(BLOCK) {
+        let out = &mut buffer[..chunk.len()];
+        for (dst, &value) in out.iter_mut().zip(chunk) {
+            *dst = bytes(value);
+        }
+        w.write_all(out.as_flattened())?;
     }
     Ok(())
+}
+
+#[test]
+fn blocks_preserve_scalar_bytes_across_partial_writes() {
+    struct ShortWriter(Vec<u8>);
+    impl Write for ShortWriter {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            let n = bytes.len().min(127);
+            self.0.extend_from_slice(&bytes[..n]);
+            Ok(n)
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+    let ids: Vec<_> = (0..16_387u32).collect();
+    let coords: Vec<_> = ids.iter().map(|&i| -f64::from(i) / 3.).collect();
+    let mut output = ShortWriter(Vec::new());
+    array(&mut output, &coords, f64::to_le_bytes).unwrap();
+    array(&mut output, &ids, u32::to_le_bytes).unwrap();
+    let expected = coords
+        .into_iter()
+        .flat_map(f64::to_le_bytes)
+        .chain(ids.into_iter().flat_map(u32::to_le_bytes));
+    assert!(output.0.into_iter().eq(expected));
 }
 
 impl Artifact for Mesh {
@@ -47,20 +90,20 @@ impl Artifact for Mesh {
         ] {
             count(w, n)?;
         }
-        for x in self.positions().iter().flatten() {
-            w.write_all(&x.to_le_bytes())?;
-        }
+        array(w, self.positions().as_flattened(), f64::to_le_bytes)?;
         for c in self.creases() {
-            indices(w, &c.edge)?;
+            for index in c.edge {
+                w.write_all(&index.to_le_bytes())?;
+            }
             w.write_all(&c.sharpness.to_le_bytes())?;
         }
-        indices(w, self.indices())?;
-        indices(w, self.face_offsets())?;
+        array(w, self.indices(), u32::to_le_bytes)?;
+        array(w, self.face_offsets(), u32::to_le_bytes)?;
         for (name, faces) in self.face_groups() {
             count(w, name.len())?;
             w.write_all(name.as_bytes())?;
             count(w, faces.len())?;
-            indices(w, faces)?;
+            array(w, faces, u32::to_le_bytes)?;
         }
         Ok(())
     }
