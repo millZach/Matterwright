@@ -39,8 +39,6 @@ Read result if ok, else error.message.
 {index}
 Usually use script. Its JSON object form is recipe, e.g. {{"nodes":{{"x":{{"op":"box"}}}},"outputs":{{"p":"x"}}}}.
 Use result.revision (64 hex digits) or a unique prefix of at least eight digits for revision, parent or before.
-The revision ID covers the normalized recipe including labels, named part IDs, recorded inputs, settings and parent.
-Script positions and JSON location fields apply only to run errors. Replay a shown script with its original parent.
 To record an edit, run the new script with parent set to the original revision. For compare, set
 revision to the new ID and before to the original. All requests with before require matching unit labels.
 parts is an array of names. stats is a boolean. pair_budget caps the number of triangle pairs.

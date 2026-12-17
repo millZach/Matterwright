@@ -19,12 +19,13 @@ including explicit null, even if request fields are wrong. Invalid JSON gets an 
 Match these failures by line order. In Rust, use `RawJson::get()` for the ID, result or error text.
 Failures include `message` and available script or node context. `mw request` and
 `mw serve` return the full envelope. Named commands print the result or diagnose on stderr.
-`mw reference` prints `result.text` directly. This project counted 11,039 characters in that
+`mw reference` prints `result.text` directly. This project counted 10,806 characters in that
 output, including the final newline, with the current registry.
 Revision references accept a full ID or a unique prefix of at least eight hex digits.
 The revision ID depends on the normalized recipe including node labels, named part IDs,
 recorded inputs, settings and optional parent. Script positions and JSON call locations
-appear in `run` errors only. To replay a revision, pass both `script` and `parent` from `show` to `run`.
+appear in `run` errors only. To replay a revision, pass `script` and `parent` from `show` to `run`
+with the original `parts`, because a selective run can save a call that fails when evaluated.
 Requests with `before` require matching unit labels and never convert coordinates.
 Scene parts form a named set listed in name order in every ordered engine output, while the import report keeps file order.
 The following fields, limits and defaults are interface choices. A question mark indicates an optional field.
