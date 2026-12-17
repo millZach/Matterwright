@@ -69,13 +69,11 @@ pub(crate) fn area(face: &[u32], p: impl Fn(u32) -> Point) -> (Point, i32) {
     (vector, 2 * e + bits - 1)
 }
 
-pub(crate) fn volume(faces: &[&[u32]], positions: &[Point]) -> f64 {
-    let e = exponent(
-        faces
-            .iter()
-            .flat_map(|f| f.iter())
-            .flat_map(|&i| positions[i as usize]),
-    );
+pub(crate) fn volume<'a>(
+    faces: impl Iterator<Item = &'a [u32]> + Clone,
+    positions: &[Point],
+) -> f64 {
+    let e = exponent(faces.clone().flatten().flat_map(|&i| positions[i as usize]));
     let p = |i: u32| positions[i as usize].map(|x| integer(x, e));
     // A closed shell permits the world origin. No rounded vertex differences
     // enter either the triangle determinants or their sum.

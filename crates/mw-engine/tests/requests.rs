@@ -81,6 +81,98 @@ fn repeated_run_preserves_exact_digits_and_null_without_reading_meshes() {
 }
 
 #[test]
+fn example_replies_match_after_reopening_and_remeasuring_stored_meshes() {
+    let scripts = [
+        include_str!("../../../examples/gauge.mw"),
+        include_str!("../../../examples/bud.mw"),
+        include_str!("../../../examples/echo.mw"),
+    ];
+    let recipes = [
+        include_str!("../../../examples/box.recipe.json"),
+        include_str!("../../../examples/lathe.recipe.json"),
+        include_str!("../../../examples/recess.recipe.json"),
+        include_str!("../../../examples/sail.recipe.json"),
+    ];
+    let runs =
+        scripts
+            .map(|s| json!({"request":"run","script":s}))
+            .into_iter()
+            .chain(recipes.map(
+                |s| json!({"request":"run","recipe":serde_json::from_str::<Value>(s).unwrap()}),
+            ));
+    for (index, run) in runs.enumerate() {
+        let project = Project::new(&format!("examples-{index}"));
+        let reply = || {
+            let result = send(&mut project.engine(None), run.clone());
+            assert!(result.ok, "{result:?}");
+            serde_json::to_vec(&result).unwrap()
+        };
+        let cold = reply();
+        let records = project.0.join("measurements");
+        assert!(fs::read_dir(&records).unwrap().next().is_some());
+        assert_eq!(reply(), cold);
+        fs::remove_dir_all(records).unwrap();
+        assert_eq!(reply(), cold);
+    }
+}
+
+#[test]
+fn only_a_freshly_computed_output_starts_measurement_during_publication() {
+    let project = Project::new("computed-output");
+    let mut observed = Vec::new();
+    for _ in 0..2 {
+        let mut session =
+            mw_core::Session::open(&project.0, mw_engine::registry().unwrap(), 4096).unwrap();
+        let recipe = mw_lang::parse(
+            "g=grid\ns=translate g offset=[0,0,7]\npart sheet=s",
+            session.registry(),
+        )
+        .unwrap();
+        let scene = session.prepare(recipe).unwrap();
+        for _ in 0..2 {
+            session
+                .evaluate_with(&scene, "sheet", |mesh| {
+                    observed.push(mesh.bounds().min[2]);
+                })
+                .unwrap();
+        }
+    }
+    // Skip the input, the next memory hit and both hits after reopening.
+    assert_eq!(observed, [7.]);
+}
+
+#[test]
+fn large_output_matches_v1_bytes_and_requires_successful_publication() {
+    let project = Project::new("large-output");
+    let script =
+        "g=grid x_divisions=256 y_divisions=128\ns=translate g offset=[1,2,3]\npart sheet=s";
+    let run = json!({"request":"run","script":script});
+    let id = "2b2af13b83ecfc7b7f1e077820801ac26da676b4bac8891ccb62a3c95797877e";
+    let mesh = project.0.join("objects").join(id);
+    fs::create_dir_all(&mesh).unwrap();
+    let error = failure(send(&mut project.engine(None), run.clone()));
+    assert_eq!(error.details["node"], id);
+    assert!(!project.0.join("measurements").join(id).exists());
+    assert!(
+        fs::read_dir(project.0.join("revisions"))
+            .unwrap()
+            .next()
+            .is_none()
+    );
+    fs::remove_dir(&mesh).unwrap();
+    let fresh = send(&mut project.engine(None), run.clone());
+    let bytes = serde_json::to_vec(&fresh).unwrap();
+    let expected = br#"{"ok":true,"result":{"parts":{"sheet":{"id":"2b2af13b83ecfc7b7f1e077820801ac26da676b4bac8891ccb62a3c95797877e","measurements":{"bounds":{"max":[1.5,2.5,3.0],"min":[0.5,1.5,3.0]},"face_count":32768,"surface_area":1.0,"vertex_count":33153,"volume":null}}},"revision":"a82e425298505d7846aa2690c9d7329f2acc600c6526eb5eafdcb3fb3b50fa17","units":"m"}}"#;
+    assert_eq!(bytes, expected);
+    assert_eq!(
+        blake3::hash(&fs::read(mesh).unwrap()).to_hex().as_str(),
+        "1aaa661b120efc4dfe74c2fab0132e02398d6aed4fb43b06b9436f239814845b"
+    );
+    let warm = send(&mut project.engine(None), run);
+    assert_eq!(serde_json::to_vec(&warm).unwrap(), expected);
+}
+
+#[test]
 fn selective_parent_run_reuses_only_unchanged_outputs_and_matches_clean_build() {
     let project = Project::new("edit");
     let mut engine = project.engine(None);

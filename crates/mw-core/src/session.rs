@@ -155,6 +155,18 @@ impl<T: Artifact> Session<T> {
 
     /// Evaluate only the requested part. A hit skips the entire input subgraph.
     pub fn evaluate(&mut self, scene: &Scene, part: &str) -> Result<Arc<T>> {
+        self.evaluate_with(scene, part, |_| {})
+    }
+
+    /// Let a host start reading a newly computed output while it is published.
+    /// The callback does not run for inputs or cache hits. Publication can still
+    /// fail, so use its result only after evaluation succeeds.
+    pub fn evaluate_with(
+        &mut self,
+        scene: &Scene,
+        part: &str,
+        mut on_computed: impl FnMut(&Arc<T>),
+    ) -> Result<Arc<T>> {
         let label = self.output(scene, part)?;
         let mut stack = vec![(label, false)];
         let mut values = Vec::new();
@@ -165,6 +177,15 @@ impl<T: Artifact> Session<T> {
                 let first = values.len() - node.inputs.len();
                 let value = self.compute(node, &values[first..]).map(Arc::new);
                 values.truncate(first);
+                let value = value.and_then(|value| {
+                    if stack.is_empty() {
+                        on_computed(&value);
+                    }
+                    self.store
+                        .write("objects", node.id, |writer| value.encode(writer))
+                        .map_err(|e| e.to_string())?;
+                    Ok(value)
+                });
                 (value, CacheSource::Computed)
             } else if let Some(value) = self.cache.get(node.id) {
                 (Ok(value), CacheSource::Memory)
@@ -202,10 +223,6 @@ impl<T: Artifact> Session<T> {
                 params.insert(p.name.into(), p.kind.load(literal, &self.store)?);
             }
         }
-        let value = (op.evaluate)(Params(params), inputs)?;
-        self.store
-            .write("objects", node.id, |writer| value.encode(writer))
-            .map_err(|e| e.to_string())?;
-        Ok(value)
+        (op.evaluate)(Params(params), inputs)
     }
 }

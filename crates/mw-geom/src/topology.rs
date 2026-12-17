@@ -26,6 +26,19 @@ impl EdgeUse {
     }
 }
 
+/// A single shell containing every vertex needs no per-face grouping.
+pub(crate) enum ClosedShells {
+    WholeMesh,
+    ByFace(Vec<usize>),
+}
+
+fn directed_edges(polygon: &[u32]) -> impl Iterator<Item = (u32, u32)> {
+    let mut previous = polygon[polygon.len() - 1];
+    polygon
+        .iter()
+        .map(move |&to| (std::mem::replace(&mut previous, to), to))
+}
+
 /// Sorted edge uses. One flat allocation covers all face corners.
 pub struct EdgeTopology {
     uses: Vec<EdgeUse>,
@@ -35,14 +48,11 @@ pub struct EdgeTopology {
 impl Mesh {
     fn edge_uses(&self) -> impl Iterator<Item = EdgeUse> {
         self.faces().enumerate().flat_map(|(face, vertices)| {
-            vertices
-                .iter()
-                .zip(vertices.iter().cycle().skip(1))
-                .map(move |(&from, &to)| EdgeUse {
-                    from,
-                    to,
-                    face: face as u32,
-                })
+            directed_edges(vertices).map(move |(from, to)| EdgeUse {
+                from,
+                to,
+                face: face as u32,
+            })
         })
     }
 
@@ -88,6 +98,98 @@ impl Mesh {
             uses,
             face_count: self.face_count(),
         }
+    }
+
+    /// Measurement needs no sorted edge index or boundary walks. Keep only uses
+    /// from lower to higher vertex ID, then match each reverse use once.
+    pub(crate) fn closed_shells(&self) -> Option<ClosedShells> {
+        let corners = self.indices().len();
+        if corners == 0 || !corners.is_multiple_of(2) {
+            return None;
+        }
+        // Avoid vertex-sized tables on sparse inputs, and bound the work of
+        // searching lists at high-valence vertices.
+        if self.vertex_count() <= corners
+            && let Ok(result) = self.pair_edges()
+        {
+            return result;
+        }
+        let edges = self.edge_topology();
+        edges
+            .is_closed()
+            .then(|| ClosedShells::ByFace(edges.connected_shells()))
+    }
+
+    // Ok(None) means the mesh isn't closed. Err requests the sorted fallback
+    // after eight probes per pair on average, bounding worst-case search time.
+    fn pair_edges(&self) -> Result<Option<ClosedShells>, ()> {
+        struct Link {
+            to: u32,
+            face: u32,
+            next: u32,
+        }
+        // Both face and link counts are strictly below the number of corners.
+        const END: u32 = u32::MAX;
+        let pairs = self.indices().len() / 2;
+        let mut first = vec![END; self.vertex_count()];
+        let mut used = vec![false; self.vertex_count()];
+        let mut links = Vec::with_capacity(pairs);
+        for (face, polygon) in self.faces().enumerate() {
+            let face = face as u32;
+            for (from, to) in directed_edges(polygon) {
+                used[from as usize] = true;
+                if from < to {
+                    if links.len() == pairs {
+                        return Ok(None);
+                    }
+                    let next = std::mem::replace(&mut first[from as usize], links.len() as u32);
+                    links.push(Link { to, face, next });
+                } else if from == to {
+                    return Ok(None);
+                }
+            }
+        }
+        if links.len() != pairs {
+            return Ok(None);
+        }
+        let mut parent: Vec<_> = (0..self.face_count()).collect();
+        let mut budget = pairs.saturating_mul(8);
+        for (face, polygon) in self.faces().enumerate() {
+            let face = face as u32;
+            for (from, to) in directed_edges(polygon) {
+                if from < to {
+                    continue;
+                }
+                let mut cursor = first[to as usize];
+                loop {
+                    if cursor == END {
+                        return Ok(None);
+                    }
+                    budget = budget.checked_sub(1).ok_or(())?;
+                    let link = &mut links[cursor as usize];
+                    if link.to == from {
+                        // Keep matched links in place. A second use of the same
+                        // edge always finds the same link and fails. Equal counts
+                        // then imply all forward uses were matched exactly once.
+                        if link.face == END || link.face == face {
+                            return Ok(None);
+                        }
+                        unite(&mut parent, face as usize, link.face as usize);
+                        link.face = END;
+                        break;
+                    }
+                    cursor = link.next;
+                }
+            }
+        }
+        let ids = dense_ids(parent);
+        Ok(Some(
+            if ids.iter().all(|&id| id == 0) && used.into_iter().all(|v| v) {
+                ClosedShells::WholeMesh
+            } else {
+                ClosedShells::ByFace(ids)
+            },
+        ))
     }
 
     pub(crate) fn face_area_vector(&self, face: &[u32]) -> (Point, i32) {
@@ -156,17 +258,7 @@ impl EdgeTopology {
                 unite(&mut parent, uses[0].face as usize, u.face as usize);
             }
         }
-        // Parents precede children, so a single pass assigns dense IDs.
-        let mut count = 0;
-        for i in 0..parent.len() {
-            if parent[i] == i {
-                parent[i] = count;
-                count += 1;
-            } else {
-                parent[i] = parent[parent[i]];
-            }
-        }
-        parent
+        dense_ids(parent)
     }
 
     /// Walk one-use edges in face direction. Each loop starts at its least
@@ -196,6 +288,20 @@ impl EdgeTopology {
         }
         Ok(loops)
     }
+}
+
+// Parents precede children, so a single pass assigns dense IDs.
+fn dense_ids(mut parent: Vec<usize>) -> Vec<usize> {
+    let mut count = 0;
+    for i in 0..parent.len() {
+        if parent[i] == i {
+            parent[i] = count;
+            count += 1;
+        } else {
+            parent[i] = parent[parent[i]];
+        }
+    }
+    parent
 }
 
 pub(crate) fn unite(parent: &mut [usize], a: usize, b: usize) {

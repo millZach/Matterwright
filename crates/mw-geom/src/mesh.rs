@@ -155,7 +155,7 @@ impl Mesh {
         &self.topology.offsets
     }
 
-    pub fn faces(&self) -> impl Iterator<Item = &[u32]> {
+    pub fn faces(&self) -> impl Iterator<Item = &[u32]> + Clone {
         self.face_offsets()
             .windows(2)
             .map(|w| &self.indices()[w[0] as usize..w[1] as usize])
