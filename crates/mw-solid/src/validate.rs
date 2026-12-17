@@ -126,5 +126,7 @@ pub(super) fn result_contacts(mesh: &Mesh) -> Result<(), String> {
         face: face as u32,
     });
     crossings::check(mesh, triangles)
-        .map_err(|e| format!("result shells touch at an edge or point ({e})"))
+        .map_err(|e| {
+            format!("result surface touches or crosses itself, as when shells meet at an edge or point ({e})")
+        })
 }

@@ -427,7 +427,7 @@ fn refuse_edge_and_point_contacts_at_the_producing_operation() {
             }),
             &[
                 "union in node out",
-                "result shells touch at an edge or point",
+                "result surface touches or crosses itself, as when shells meet at an edge or point",
             ],
         );
     }
@@ -439,7 +439,7 @@ fn refuse_edge_and_point_contacts_at_the_producing_operation() {
         }),
         &[
             "difference in node out",
-            "result shells touch at an edge or point",
+            "result surface touches or crosses itself, as when shells meet at an edge or point",
         ],
     );
 }

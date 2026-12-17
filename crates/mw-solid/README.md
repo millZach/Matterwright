@@ -28,8 +28,9 @@ boundaries. Pass intersecting solids as separate inputs to `union`.
 Use simple faces suitable for [triangulation](../mw-geom/README.md#rust-api).
 Open edges, inconsistent winding, pinches, unused vertices, self-intersections,
 degenerate triangles and empty results give errors. Input positions start at one.
-Each operation checks its result in one extra pass over the triangles. It refuses
-shells that touch at an edge or point. Leave a gap or overlap the solids to fuse them.
+Each operation checks its result again: it builds the edge topology and sweeps the
+triangles for contact. It refuses a result whose surface touches or crosses itself,
+as when shells meet at an edge or point. Leave a gap or overlap the solids to fuse them.
 
 Boolean and trim triangles inherit all groups of their source polygon, including
 reversed cutter walls. Identical names combine and a group may become empty.
@@ -51,7 +52,7 @@ smaller operand epsilon. Point hulls use the library's default relative precisio
 `f32::EPSILON` (about `1.19e-7`), times the scale of the balanced point cloud.
 
 This crate rejects input triangles with minimum altitude at or below the mesh epsilon.
-It probes winding eight epsilons to either side of a large triangle per shell.
+By this crate's choice it probes winding eight epsilons to either side of a large triangle per shell.
 Keep walls and gaps well above that distance. Extreme coordinates, nearly coincident
 surfaces or a triangulation exceeding signed 32-bit kernel indices can prevent evaluation.
 For oblique trims, choose a point near the cut to limit cancellation in the plane offset.
