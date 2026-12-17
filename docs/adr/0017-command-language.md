@@ -48,11 +48,11 @@ mobile=collect(foot,post,arm,left,right,tip,7,true,"Wind harp")
 part harp=mobile
 ```
 
-This project measured characters / proxy tokens on [box](../../examples/box.recipe.json), [sail](../../examples/sail.recipe.json) and an invented [twelve-call assembly](../../crates/mw-lang/tests/scripts/harp.recipe.json). The assembly's test operation takes one or more ordered meshes and requires an integer, a switch and text. The [scripts](../../crates/mw-lang/tests/scripts/) exercise A against the JSON identities.
+This project measured characters / proxy tokens on [box](../../examples/box.recipe.json), [sail](../../examples/sail.recipe.json) and an invented [twelve-call assembly](../../crates/mw-lang/tests/scripts/harp.recipe.json). The assembly's test operation takes one or more ordered meshes and requires an integer, a switch and text. The [scripts](../../crates/mw-lang/tests/scripts/) exercise A against the JSON identities. The box JSON pins `box` to version 2. Both scripts leave it unpinned, which resolves to the same identity.
 
 | Script | JSON as written | Minified JSON | A | B |
 | --- | ---: | ---: | ---: | ---: |
-| Box | 243 / 109 | 187 / 109 | 76 / 29 | 76 / 33 |
+| Box | 257 / 115 | 199 / 115 | 76 / 29 | 76 / 33 |
 | Sail | 426 / 191 | 303 / 191 | 152 / 89 | 136 / 92 |
 | Wind harp | 1110 / 521 | 877 / 521 | 397 / 151 | 381 / 180 |
 
