@@ -66,6 +66,14 @@ ALLOWANCES = {
 }
 
 
+# Reviewed seat counts and ordered parts. The plane height comes from the
+# supplied stock or the city's street level, independently of the seat row.
+SEATS = {
+    "measured-code-stamp": ("seated footprints", ["Stock", "Code"], "footprint", 3),
+    "invented-undercity": ("joined foundations", ["Dream", "Waking"], "patch", 1),
+}
+
+
 class Phase:
     def __init__(self, task, phase, rows):
         self.task, self.phase, self.rows = task, phase, rows
@@ -92,6 +100,11 @@ class Phase:
     def pair(self, name, low, high):
         self.expect(name + " min", target=low)
         self.expect(name + " max", target=high)
+
+    def seat(self, at):
+        name, parts, coverage, count = SEATS[self.task]
+        self.expect(name, kind="contacts", parts=parts, plane="z", at=at, coverage=coverage,
+                    units="count", target=count, tolerance=0, required=True)
 
     def verify_limits(self):
         common, extra = ALLOWANCES[self.task]
@@ -287,7 +300,8 @@ def stamp(pair, path):
         clipped_edge(checks, perimeter)
         checks.expect("pad seats", target=top)
         checks.expect("pad tops", target=top + 2)
-        checks.expect("flush contact", stat="max", target=6 - top)
+        checks.expect("flush contact", stat="max", target=0)
+        checks.seat(top)
         lengths = (4, middle, 4)
         for label, x, length, interval in zip(("left", "middle", "right"), centers,
                                               lengths, intervals):
@@ -353,6 +367,7 @@ def verify(dev=DEV):
             checks.expect(name, kind="extent", parts=[part], axis="z", stat=stat, units="mm",
                           region=None, against=None, min=0, max=0)
         checks.expect("base contact", target=0)
+        checks.seat(0)
         checks.expect("tallest roof", target=height)
         checks.expect("tower tip", target=height)
         for side, interval in (("west", [None, -10]), ("east", [10, None])):

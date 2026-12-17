@@ -37,12 +37,12 @@ def blocks(xs, ys, zs, filled):
     return list(vertices), faces
 
 
-def stamp(dash, top=8):
+def stamp(dash, top=8, bottom=6):
     path = TOOLS.parent / "dev" / "measured-code-stamp" / "blank.obj"
     rows = [s.split() for s in path.read_text(encoding="utf-8").splitlines()]
     stock = ([tuple(map(int, r[1:])) for r in rows if r[0] == 'v'],
              [tuple(int(v)-1 for v in r[1:]) for r in rows if r[0] == 'f'])
-    pads = [box((x-2,-y,6), (x+2,y,z)) for x, y, z in
+    pads = [box((x-2,-y,bottom if x == -10 else 6), (x+2,y,z)) for x, y, z in
             [(-10,2,top), (0,6 if dash else 2,8), (10,2,8)]]
     return model(Stock=stock, Code=join(*pads))
 
@@ -229,6 +229,21 @@ class Measurements(GradeCase):
         self.assertEqual([r["name"] for r in doc["revision"]["results"] if r["status"] != "pass"],
                          ["left pad"])
 
+    def test_seats_in_both_editions(self):
+        for bottom in (5.99, 6.01):
+            doc = self.assert_assignment("measured-code-stamp", stamp(False, bottom=bottom),
+                                         stamp(True, bottom=bottom), ["seated footprints"])
+            for phase in ("initial", "revision"):
+                row = next(r for r in doc[phase]["results"] if r["name"] == "seated footprints")
+                self.assertEqual(row["value"], 2)
+
+        def ridge(height):
+            points, faces = blocks([-3,0,3], [-1,1], [0,height], lambda *cell: True)
+            upper = [(x,y,z or abs(x)) for x,y,z in points]
+            return model(Waking=(upper,faces), Dream=([(x,y,-z) for x,y,z in upper],faces))
+
+        self.assert_assignment("invented-undercity", ridge(70), ridge(90), ["joined foundations"])
+
     def test_dented_steps_and_allowed_rise_shift(self):
         for dent, shift in ((False,0), (False,.09), (True,0)):
             self.assert_assignment("measured-choir-steps", steps(45, dent, shift),
@@ -238,7 +253,7 @@ class Measurements(GradeCase):
         task = "invented-undercity"
         self.assert_assignment(task, city(70), city(90))
         self.assert_assignment(task, city(70, base=-.04), city(90, base=-.04),
-                               ["street", "dream street"])
+                               ["street", "dream street", "joined foundations"])
         for tower, roof, edge, failures in [
             (69.8,70.2,5, ["west peak outside tower"]),
             (70,70,5, ["west peak outside tower"]),

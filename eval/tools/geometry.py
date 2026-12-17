@@ -170,7 +170,8 @@ class Tree:
         if len(faces) <= 5:
             self.faces = faces
         else:
-            axis = max(range(3), key=sub(self.box[1], self.box[0]).__getitem__)
+            low, high = self.box
+            axis = max(range(len(low)), key=lambda i: high[i]-low[i])
             order = sorted(faces, key=lambda f: sum(p[axis] for p in f))
             mid = len(order)//2
             self.children = Tree(order[:mid]), Tree(order[mid:])

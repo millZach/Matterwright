@@ -76,6 +76,22 @@
       "source": "Their flat bases meet face to face but the two cities must stay separate."
     },
     {
+      "name": "joined foundations",
+      "kind": "contacts",
+      "parts": [
+        "Dream",
+        "Waking"
+      ],
+      "plane": "z",
+      "at": 0,
+      "coverage": "patch",
+      "target": 1,
+      "tolerance": 0,
+      "units": "count",
+      "required": true,
+      "source": "Their flat bases meet face to face but the two cities must stay separate."
+    },
+    {
       "name": "reflected city",
       "kind": "surface_error",
       "parts": [

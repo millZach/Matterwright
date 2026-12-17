@@ -31,8 +31,9 @@ the homogeneous quadratic rotation matrix by the squared quaternion length.
 This normalizes the rotation exactly in rational arithmetic and preserves size.
 
 Require the whole measurement interval to fit inside the allowed range. A
-sample can demonstrate a violation. A pass needs coverage of the entire
-surface or section span. For example, the distance to a single target
+sample can demonstrate a violation. A pass needs proof over the requested
+area or span. A plane contact can require a positive patch or coverage of
+the entire projected shell. For example, the distance to a single target
 triangle is convex, so its largest value on a source triangle is attained at
 a corner. Use that as an upper bound and subdivide where needed. Report
 missing evidence if refinement cannot resolve the decision. Keep numerical

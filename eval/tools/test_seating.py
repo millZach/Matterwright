@@ -1,0 +1,186 @@
+"""Generated solids for the plane and coverage forms of contacts."""
+
+from fractions import Fraction as Q
+from itertools import combinations
+from unittest.mock import patch
+
+from test_grade import GradeCase, Writer, between, box, check, checks, join, scene, tube
+from test_measurements import blocks, model
+
+
+def seats(target=1, plane="z", at=0):
+    return [check("contacts", target, "Plinth", "Bell", name=mode, plane=plane, at=at,
+                  coverage=mode) for mode in ("patch", "footprint")]
+
+
+def diagonal(shape):
+    points, faces = shape
+    return points, [(0,3,1), (1,3,2)] + faces[2:]
+
+
+BASE = box((0,0,-1), (1,1,0))
+
+
+class Seating(GradeCase):
+    def test_opposing_diagonals_and_three_bounds(self):
+        # The peak stays at one meter. Place the two faces independently.
+        eps = 2**-22
+        for a, b, status in [
+            (0, .9, "pass"), (0, -.9, "pass"), (0, 1.1, "fail"), (0, -1.1, "fail"),
+            (-.6, .6, "fail"), (.6, -.6, "fail"), (1.1, .9, "fail"), (.9, 1.1, "fail"),
+            (1.1, 1.1, "fail"), (-1.1, -1.1, "fail"),
+        ]:
+            with self.subTest(a=a, b=b):
+                w = Writer()
+                w.add("Plinth", box((0,0,-.5), (1,1,0)), translation=[0,a*eps,0])
+                w.add("Bell", diagonal(box(hi=(1,1,.5))), translation=[0,b*eps,0])
+                rows = self.assert_rows(w.binary(), seats(), [status]*2)
+                self.assertEqual([r["value"] for r in rows], [int(status == "pass")]*2)
+        # Inclusive limit stored exactly in the position accessor.
+        self.assert_rows(scene(Plinth=BASE, Bell=diagonal(box((0,0,eps)))), seats())
+
+    def test_clearance_without_a_seat(self):
+        # One sunken face, a tent touching at its tip, a ridge and its
+        # reflection, and two pairs with only edge or corner contact.
+        points, faces = box((0,0,.03))
+        tent = (points + [(.5,.5,0)], [(i,8,(i+1)%4) for i in range(4)] + faces[2:])
+        p, f = blocks([0,.5,1], [0,1], [0,1], lambda *cell: True)
+        ridge = [(x,y,z or abs(x-.5)) for x,y,z in p]
+        for lower, upper in [
+            (BASE, box((0,0,-.01))), (BASE, tent),
+            (([(x,y,-z) for x,y,z in ridge], f), (ridge,f)),
+            (BASE, box((1,0,0), (2,1,1))), (BASE, box((1,1,0), (2,2,1))),
+        ]:
+            old = check("contacts", 1, "Plinth", "Bell")
+            gap = check("clearance", 0, "Plinth", "Bell")
+            self.assert_rows(model(Plinth=lower, Bell=upper), [old, gap, *seats()],
+                             ["pass", "pass", "fail", "fail"])
+
+    def test_extrapolate_flatness_and_test_separation_over_overlap(self):
+        # Only the tiny strip is within one allowance. Its plane leaves
+        # that band when extrapolated to the far edge of the whole object.
+        eps = 2**-22
+        p, f = blocks([0,1/16,1], [0,1], [0,1], lambda *cell: True)
+        slope = ([(x,y,z or x*8*eps) for x,y,z in p], f)
+        self.assert_rows(scene(Plinth=BASE, Bell=slope), seats(), ["fail"]*2)
+        self.assert_rows(scene(Plinth=([(x,y,-z) for x,y,z in slope[0]], f), Bell=box()),
+                         seats(), ["fail"]*2)
+        # Each plane alone qualifies. The gap reaches twice its individual rise.
+        p, f = box()
+        for rise, status in ((eps/2, "pass"), (3*eps/4, "fail")):
+            top = [(x,y,z or x*rise) for x,y,z in p]
+            self.assert_rows(scene(Plinth=([(x,y,-z) for x,y,z in top], f), Bell=(top,f)),
+                             seats(), [status]*2)
+
+    def test_patch_has_no_area_threshold_or_outline_rule(self):
+        points = [(x,y,z) for z in (0,1) for x,y in [(0,0),(1e-8,0),(0,2e-8)]]
+        faces = [(0,1,2),(3,4,5),(0,1,4),(0,4,3),(1,2,5),(1,5,4),(2,0,3),(2,3,5)]
+        ring, sides = tube()
+        for p, f in [(points,faces), ([(x,y,z+1) for x,y,z in ring], sides)]:
+            lower = ([(x,y,-z) for x,y,z in p], f[::-1])
+            self.assert_rows(scene(Plinth=lower, Bell=(p,f)), seats())
+
+    def test_whole_projection_including_interior(self):
+        pad = blocks([-2,-.5,.5,2], [-2,-.5,.5,2], [0,1,2],
+                     lambda x,y,z: z or x == y == 1)
+        self.assert_rows(scene(Plinth=box((-3,-3,-1),(3,3,0)), Bell=pad),
+                         seats(), ["pass","fail"])
+        # All four corners are supported. The large central void remains.
+        self.assert_rows(scene(Plinth=tube(), Bell=box((-3,-3,1),(3,3,2))),
+                         seats(at=1000), ["pass","fail"])
+
+    def test_square_expansion_and_irrational_cap(self):
+        # Translate far enough that D / 100000 limits the export allowance.
+        # D is just over sqrt(6) meters. Both in-plane offsets may use it.
+        for offset, status in ((.000024, "pass"), (.000025, "fail")):
+            w = Writer()
+            w.add("Plinth", BASE, translation=[10000,0,0])
+            w.add("Bell", box(), translation=[10000+offset,0,-offset])
+            self.assert_rows(w.binary(), seats(), ["pass", status])
+            w.doc["nodes"][1]["translation"] = [10000,offset,0]
+            self.assert_rows(w.binary(), seats(), [status]*2)
+
+    def test_multiple_supports_and_inclusive_expansion(self):
+        # Two separate supports supply one seat. Their expanded edges meet
+        # exactly across a two-allowance slot and leave a wider slot open.
+        eps = 2**-22
+        for half, status in ((eps, "pass"), (2*eps, "fail")):
+            base = join(box((0,0,-1), (.5-half,1,0)), box((.5+half,0,-1), (1,1,0)))
+            self.assert_rows(scene(Plinth=base, Bell=box()), seats(), ["pass",status])
+        # The first part's maximum includes even a distant shell.
+        high = join(BASE, box((2,0,-1), (3,1,.01)))
+        self.assert_rows(scene(Plinth=high, Bell=box()), seats(), ["fail"]*2)
+
+    def test_unresolved_expansion(self):
+        w = Writer()
+        w.add("Plinth", BASE, translation=[10000,0,0])
+        w.add("Bell", box(), translation=[10000.000024,0,0])
+        # Force a loose enclosure spanning the required lateral growth.
+        with patch("grade.sqrt_bounds", side_effect=lambda x: (Q(0), Q(x+1))):
+            rows = self.assert_rows(w.binary(), seats(), ["pass","no_evidence"])
+            self.assertIn("unresolved seat expansion", rows[1]["reason"])
+
+    def test_axes_order_and_inherited_centimeters(self):
+        for i, axis in enumerate("xyz"):
+            lo, hi = [0]*3, [2]*3
+            lo[i], hi[i] = 2, 4
+            raw = model(.01, Plinth=box(hi=(2,2,2)), Bell=box(lo,hi))
+            items = seats(plane=axis, at=2)
+            cm = check("extent", 2, "Bell", axis=axis, stat="min", units="cm")
+            self.assert_rows(raw, [*items, cm])
+            self.assert_rows(raw, [dict(c, parts=["Bell","Plinth"]) for c in items] + [cm],
+                             ["fail", "fail", "pass"])
+
+    def test_shells_across_meshes_and_children(self):
+        for lift, count in ((0,3), (.01,2)):
+            pads = [box((i,0,lift if i==2 else 0),(i+1,1,1)) for i in (0,2,4)]
+            base = box((0,0,-1),(5,1,0))
+            self.assert_rows(model(Plinth=base, Bell=join(*pads)), seats(count))
+            w = Writer()
+            children = [w.add(str(i), diagonal(p) if i%2 else p, split=True)
+                        for i, p in enumerate(pads)]
+            w.doc["scenes"][0]["nodes"] = [w.node("Bell", children=children, scale=[.001]*3),
+                                           w.add("Plinth", base, scale=[.001]*3)]
+            rows = self.assert_rows(w.binary(), seats(count))
+            self.assertEqual([r["value"] for r in rows], [count]*2)
+
+    def test_dense_transformed_base(self):
+        w = Writer()
+        # The contact planes are independently meshed and transformed.
+        for name, n, levels in (("Plinth", 16, [-1,0]), ("Bell", 15, [0,1])):
+            xy = [i/n for i in range(n+1)]
+            shape = blocks(xy, xy, levels, lambda *cell: True)
+            w.add(name, shape, rotation=[0,.6,0,.8], scale=[.043,.012,.057],
+                  translation=[.17,.04,-.32])
+        self.assert_rows(w.binary(), seats(at=40))
+
+    def test_missing_solid_and_proof_limits(self):
+        sheet = box()[0], box()[1][1:]
+        for data in [scene(Plinth=BASE), scene(Plinth=sheet, Bell=box()),
+                     scene(Plinth=box(), Bell=sheet)]:
+            rows = self.assert_rows(data, seats(0), ["no_evidence"]*2)
+            self.assertTrue(all(r["value"] is None and r["reason"] for r in rows))
+        raw = scene(Plinth=BASE, Bell=diagonal(box()))
+        with patch("seating.MAX_TESTS", 0):
+            rows = self.assert_rows(raw, seats(), ["no_evidence"]*2)
+            self.assertTrue(all("budget" in r["reason"] for r in rows))
+        with patch("seating.MAX_FRAGMENTS", 0):
+            rows = self.assert_rows(raw, seats(), ["pass","no_evidence"])
+            self.assertIn("fragment budget", rows[1]["reason"])
+
+    def test_invalid_fields(self):
+        item = seats()[0]
+        fields = ("plane", "at", "coverage")
+        invalid = [{k:v for k,v in item.items() if k not in omit}
+                   for n in (1,2) for omit in combinations(fields, n)]
+        invalid.extend([dict(item, parts=p) for p in ([], ["A"], ["A","A"], ["A","B","C"])])
+        invalid.extend([dict(item, coverage="all"), dict(item, coverage=None),
+                        dict(item, at=False), dict(item, at="0"), dict(item, plane="xy"),
+                        dict(item, region={}), dict(item, stat="min"), dict(item, units="mm"),
+                        dict(item, target=.1), dict(item, tolerance=1),
+                        between(item.copy(), 0, .5), between(item.copy(), 1, None)])
+        for bad in invalid:
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                self.run_grade(checks([bad]), scene(Plinth=BASE, Bell=box()))
+        with self.assertRaises(ValueError):
+            self.run_grade(checks([], [dict(item, against="initial")]), scene(Plinth=BASE))
