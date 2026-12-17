@@ -53,15 +53,17 @@ impl Mesh {
         let corners = self.indices().len();
         let buckets = self.vertex_count().min(corners.max(1));
         let bucket = |u: EdgeUse| (u.from.min(u.to) as usize).min(buckets - 1);
-        let mut offsets = vec![0u32; buckets];
+        let mut counts = vec![0u32; buckets];
         for u in self.edge_uses() {
-            offsets[bucket(u)] += 1;
+            counts[bucket(u)] += 1;
         }
+        // Reuse the counts as each bucket's next free slot, beginning at its start.
+        let mut cursors = counts;
         let mut start = 0;
-        for count in &mut offsets {
-            let next = start + *count;
-            *count = start;
-            start = next;
+        for cursor in &mut cursors {
+            let count = *cursor;
+            *cursor = start;
+            start += count;
         }
         let mut uses = vec![
             EdgeUse {
@@ -72,13 +74,13 @@ impl Mesh {
             corners
         ];
         for u in self.edge_uses() {
-            let cursor = &mut offsets[bucket(u)];
+            let cursor = &mut cursors[bucket(u)];
             uses[*cursor as usize] = u;
             *cursor += 1;
         }
-        // The cursors now point just past their buckets.
+        // Each cursor now points just past its bucket.
         let mut first = 0;
-        for end in offsets {
+        for end in cursors {
             uses[first..end as usize].sort_unstable_by_key(|u| (u.key(), u.face, u.from));
             first = end as usize;
         }

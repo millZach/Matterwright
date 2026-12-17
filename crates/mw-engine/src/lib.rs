@@ -190,9 +190,7 @@ impl Engine {
                     let mesh = self.session.evaluate(&scene, &name)?;
                     let measured = json!(mesh.measure());
                     self.session
-                        .store()
-                        .save_measurements(ids[&name], &*mesh, &measured)
-                        .map_err(mw_core::Error::new)?;
+                        .save_measurements(&scene, &name, &mesh, &measured)?;
                     measured
                 }
             };

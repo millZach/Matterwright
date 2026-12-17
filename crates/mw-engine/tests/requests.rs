@@ -1,6 +1,9 @@
 use mw_engine::{Engine, Options, Response};
 use serde_json::{Value, json};
-use std::{fs, path::PathBuf};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
 
 struct Project(PathBuf);
 impl Project {
@@ -134,7 +137,12 @@ fn missing_mesh_is_restored_even_in_a_warm_session() {
     // A directory blocking the required mesh file must still fail the run.
     fs::remove_file(&mesh).unwrap();
     fs::create_dir(&mesh).unwrap();
-    assert!(!send(&mut engine, run).ok);
+    let error = failure(send(&mut engine, run));
+    assert_eq!(error.details["operation"], "box", "{error:?}");
+    assert_eq!(error.details["name"], "a");
+    assert_eq!(error.details["location"], "1:3");
+    assert_eq!(error.details["node"], id);
+    assert_eq!(error.details["parts"], json!(["pin"]));
 }
 
 #[test]
@@ -160,6 +168,17 @@ fn measurement_format_v1_matches_the_stored_box_record() {
     assert_eq!(warm["parts"], first["parts"]);
 }
 
+// Without a usable record, a run reads the mesh, rewrites the record and then hits it.
+fn check_record_repair(project: &Project, run: &Value, first: &Value, path: &Path, record: &[u8]) {
+    let repaired = success(&mut project.engine(None), run.clone());
+    assert_eq!(repaired["stats"]["operations"][0]["source"], "disk");
+    assert_eq!(repaired["parts"], first["parts"]);
+    assert_eq!(repaired["revision"], first["revision"]);
+    assert_eq!(fs::read(path).unwrap(), record);
+    let warm = success(&mut project.engine(None), run.clone());
+    assert_eq!(warm["stats"]["operations"][0]["source"], "measurements");
+}
+
 fn check_cube_record_repair(name: &str, damage: impl FnOnce(&str, &[u8]) -> Vec<u8>) {
     let project = Project::new(name);
     let run = json!({"request":"run","script":"a=box\npart cube=a","stats":true});
@@ -170,12 +189,7 @@ fn check_cube_record_repair(name: &str, damage: impl FnOnce(&str, &[u8]) -> Vec<
     let damaged = damage(id, &original);
     assert_ne!(damaged, original);
     fs::write(&path, damaged).unwrap();
-    let repaired = success(&mut project.engine(None), run.clone());
-    assert_eq!(repaired["stats"]["operations"][0]["source"], "disk");
-    assert_eq!(repaired["parts"], first["parts"]);
-    assert_eq!(fs::read(&path).unwrap(), original);
-    let warm = success(&mut project.engine(None), run);
-    assert_eq!(warm["stats"]["operations"][0]["source"], "measurements");
+    check_record_repair(&project, &run, &first, &path, &original);
 }
 
 fn check_invalid_volume(name: &str, replacement: &str) {
@@ -256,13 +270,7 @@ fn old_store_and_damaged_measurements_are_repaired_on_run() {
         if let Some(bytes) = damage {
             fs::write(&path, bytes).unwrap();
         }
-        let repaired = success(&mut project.engine(None), run.clone());
-        assert_eq!(repaired["parts"], first["parts"]);
-        assert_eq!(repaired["revision"], first["revision"]);
-        assert_eq!(repaired["stats"]["operations"][0]["source"], "disk");
-        assert_eq!(fs::read(&path).unwrap(), original);
-        let warm = success(&mut project.engine(None), run.clone());
-        assert_eq!(warm["stats"]["operations"][0]["source"], "measurements");
+        check_record_repair(&project, &run, &first, &path, &original);
     }
 }
 

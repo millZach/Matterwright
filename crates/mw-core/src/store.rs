@@ -18,6 +18,8 @@ pub struct Store {
     root: PathBuf,
 }
 
+const MEASUREMENTS: &str = "measurements";
+
 impl Store {
     pub fn open(root: impl AsRef<Path>) -> io::Result<Self> {
         let root = root.as_ref();
@@ -33,8 +35,12 @@ impl Store {
         &self.root
     }
 
+    fn path(&self, dir: &str, id: Id) -> PathBuf {
+        self.root.join(dir).join(id.to_string())
+    }
+
     pub fn object<T: Artifact>(&self, id: Id) -> Result<Option<T>, String> {
-        match fs::read(self.root.join("objects").join(id.to_string())) {
+        match fs::read(self.path("objects", id)) {
             Ok(bytes) => T::decode(&bytes).map(Some),
             Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
             Err(e) => Err(e.to_string()),
@@ -42,8 +48,8 @@ impl Store {
     }
 
     pub(crate) fn measurements(&self, id: Id) -> Option<serde_json::Value> {
-        let path = self.root.join("measurements").join(id.to_string());
-        if !self.root.join("objects").join(id.to_string()).is_file() || !path.is_file() {
+        let path = self.path(MEASUREMENTS, id);
+        if !self.path("objects", id).is_file() || !path.is_file() {
             return None;
         }
         // Even a corrupt record should cost less to read than a mesh.
@@ -71,10 +77,10 @@ impl Store {
     ) -> io::Result<()> {
         // A memory hit can outlive its file. Restore it before publishing measurements.
         self.write("objects", id, |w| artifact.encode(w))?;
-        let dir = self.root.join("measurements");
-        if fs::create_dir_all(&dir).is_ok() {
+        if fs::create_dir_all(self.root.join(MEASUREMENTS)).is_ok() {
             let json = serde_json::to_vec(measurements)?;
-            let _ = Self::publish(&dir.join(id.to_string()), |w| {
+            // Leave a directory at the record path alone. The part is measured on each run.
+            let _ = Self::publish(&self.path(MEASUREMENTS, id), |w| {
                 w.write_all(measurement_digest(id, &json).as_bytes())?;
                 w.write_all(&json)
             });
@@ -83,12 +89,11 @@ impl Store {
     }
 
     pub(crate) fn read(&self, dir: &str, id: Id) -> Result<Vec<u8>, String> {
-        fs::read(self.root.join(dir).join(id.to_string())).map_err(|e| format!("{dir}/{id}: {e}"))
+        fs::read(self.path(dir, id)).map_err(|e| format!("{dir}/{id}: {e}"))
     }
 
     pub(crate) fn literal(&self, id: Id) -> Result<File, String> {
-        File::open(self.root.join("literals").join(id.to_string()))
-            .map_err(|e| format!("literals/{id}: {e}"))
+        File::open(self.path("literals", id)).map_err(|e| format!("literals/{id}: {e}"))
     }
 
     pub(crate) fn write_json(
@@ -108,12 +113,12 @@ impl Store {
         id: Id,
         encode: impl FnOnce(&mut dyn Write) -> io::Result<()>,
     ) -> io::Result<()> {
-        let dir = self.root.join(dir);
-        let path = dir.join(id.to_string());
+        let path = self.path(dir, id);
         if path.is_file() {
             return Ok(());
         }
-        fs::create_dir_all(dir)?;
+        // A store directory can vanish while a host stays open.
+        fs::create_dir_all(self.root.join(dir))?;
         match Self::publish(&path, encode) {
             Err(_) if path.is_file() => Ok(()),
             result => result,

@@ -70,6 +70,10 @@ See the [recess recipe](../../examples/recess.recipe.json) and [face editing dec
 
 `Mesh::measure()` computes from the mesh on every call. To check closure and find shells,
 the edge index groups uses by lower endpoint before sorting within each group.
+The grouping keeps one extra 4-byte counter per vertex. This project measured three release
+`mw run` processes per build on one shared Windows laptop. Loading and measuring a stored
+part with 516,096 faces peaked at a median 59,506,688 bytes with the grouping and
+59,482,112 bytes with the full sort it replaced.
 The engine's `run` request can [reuse measurements](../../docs/adr/0024-stored-measurements.md)
 without loading the mesh.
 
