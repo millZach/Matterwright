@@ -126,7 +126,12 @@ impl<'a> Surface<'a> {
         if triangles.is_empty() {
             return Err("mesh has no surface".into());
         }
-        if mesh.positions().iter().flatten().any(|x| x.abs() > 1e70) {
+        if mesh
+            .positions()
+            .iter()
+            .flatten()
+            .any(|x| x.abs() > COORDINATE_LIMIT)
+        {
             return Err("surface coordinates exceed spatial query range".into());
         }
         let points = |t: &Triangle| t.indices.map(|i| mesh.positions()[i as usize]);
@@ -345,7 +350,7 @@ impl<'a> RayScene<'a> {
     }
 }
 fn query_point(p: Point) -> Result<Point, String> {
-    if validate(p)?.into_iter().any(|x| x.abs() > 1e70) {
+    if validate(p)?.into_iter().any(|x| x.abs() > COORDINATE_LIMIT) {
         return Err("point exceeds spatial query range".into());
     }
     Ok(p)

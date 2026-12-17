@@ -3,6 +3,10 @@ use std::array::from_fn;
 
 pub(crate) type Tri = [Point; 3];
 
+/// Largest coordinate magnitude a spatial query accepts, by design. It leaves
+/// headroom for products of coordinates.
+pub(crate) const COORDINATE_LIMIT: f64 = 1e70;
+
 pub(crate) fn add(a: Point, b: Point) -> Point {
     from_fn(|i| a[i] + b[i])
 }

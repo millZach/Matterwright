@@ -72,8 +72,8 @@ Build `RayScene::build(parts)` once. Share it immutably across threads. `cast_ra
 Rays are two-sided, normalize direction and include distance zero. Parts without faces are skipped.
 `index_bytes()` counts reserved heap buffers, excluding borrowed inputs and allocator overhead.
 
-This project measured [one release run](examples/million.rs) on one Windows laptop.
-Building the [index](../../docs/adr/0015-inspection-and-checks.md) for 1,000,000 triangles took 446 ms
-and reserved 30,680,352 bytes (30.68 bytes per triangle). The process peaked at 61.32 MiB including input.
-One thread cast 1,000,000 coherent perpendicular rays at the flat grid in 504 ms, checking every polygon
-and distance. Compilation was excluded. Reproduce with `cargo run --release -p mw-inspect --example million`.
+This project measured three release runs of [one workload](examples/million.rs) on one Windows laptop at
+commit `358ee6c`. Building the [index](../../docs/adr/0015-inspection-and-checks.md) for 1,000,000 triangles
+took 376 to 421 ms and reserved 30,680,352 bytes (30.68 bytes per triangle). One thread cast 1,000,000 coherent
+perpendicular rays at the flat grid in 491 to 521 ms, checking every polygon and distance. The example prints
+both. A second process read its Windows peak working set every 10 ms: 61.32 MiB in each run, including input.

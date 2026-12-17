@@ -199,7 +199,7 @@ pub fn symmetry(mesh: &Mesh, plane: Plane, count: usize) -> Result<Symmetry, Str
     let mut points = [[0.; 3]; 2];
     samples(&s, count, true, |p, _| {
         let mirror = validate(sub(p, mul(plane.normal, 2. * plane.signed(p))))?;
-        if mirror.into_iter().any(|x| x.abs() > 1e70) {
+        if mirror.into_iter().any(|x| x.abs() > COORDINATE_LIMIT) {
             return Err("reflection exceeds spatial query range".into());
         }
         let q = s.closest(mirror).0;

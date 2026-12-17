@@ -1,4 +1,6 @@
 //! Run with cargo run -p mw-inspect --release --example million.
+//! Prints build time, index size and ray time. It does not print peak memory:
+//! read the process's peak working set from outside while it runs.
 use mw_geom::Mesh;
 use mw_inspect::RayScene;
 use std::time::Instant;

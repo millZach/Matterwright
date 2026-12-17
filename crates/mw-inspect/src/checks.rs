@@ -136,6 +136,10 @@ pub struct Evidence {
     pub value: f64,
     pub accuracy: Accuracy,
     pub samples: Option<usize>,
+    /// Where the value was measured: the two ends of an extent, gap, wall or
+    /// worst deviation. For `clearance` and `contact_area` it is the closest
+    /// pair of surface points. That pair locates the contact. It does not
+    /// span the reported depth or area.
     pub points: Option<[Point; 2]>,
 }
 impl Evidence {
@@ -230,6 +234,12 @@ fn evaluate(
         )));
     }
     let exact = Evidence::exact;
+    let topology = || describe(mesh, None);
+    let boundary_loops = || -> Result<_, String> {
+        let d = topology()?;
+        d.boundary_loops
+            .ok_or_else(|| d.boundary_error.unwrap_or_default())
+    };
     let evidence = match &check.measure {
         VertexCount => exact(mesh.vertex_count() as f64),
         FaceCount { group } => exact(match group {
@@ -246,27 +256,15 @@ fn evaluate(
             exact(mesh.measure().volume.ok_or("shell volume is ambiguous")?)
         }
         Closed => exact(u8::from(mesh.edge_topology().is_closed()) as f64),
-        EdgeCount | ShellCount | BoundaryCount | BoundaryLength | NonManifoldEdges
-        | WindingConflicts | ZeroAreaFaces | UnusedVertices | CoincidentSets => {
-            let d = describe(mesh, None)?;
-            let loops = || {
-                d.boundary_loops
-                    .as_ref()
-                    .ok_or_else(|| d.boundary_error.clone().unwrap_or_default())
-            };
-            exact(match check.measure {
-                EdgeCount => d.edge_count as f64,
-                ShellCount => d.shell_count as f64,
-                BoundaryCount => loops()?.len() as f64,
-                BoundaryLength => loops()?.iter().map(|b| b.length).sum(),
-                NonManifoldEdges => d.non_manifold_edges.len() as f64,
-                WindingConflicts => d.winding_conflicts.len() as f64,
-                ZeroAreaFaces => d.zero_area_faces.len() as f64,
-                UnusedVertices => d.unused_vertices.len() as f64,
-                CoincidentSets => d.coincident_vertices.len() as f64,
-                _ => unreachable!(),
-            })
-        }
+        EdgeCount => exact(topology()?.edge_count as f64),
+        ShellCount => exact(topology()?.shell_count as f64),
+        BoundaryCount => exact(boundary_loops()?.len() as f64),
+        BoundaryLength => exact(boundary_loops()?.iter().map(|b| b.length).sum()),
+        NonManifoldEdges => exact(topology()?.non_manifold_edges.len() as f64),
+        WindingConflicts => exact(topology()?.winding_conflicts.len() as f64),
+        ZeroAreaFaces => exact(topology()?.zero_area_faces.len() as f64),
+        UnusedVertices => exact(topology()?.unused_vertices.len() as f64),
+        CoincidentSets => exact(topology()?.coincident_vertices.len() as f64),
         SelfIntersection { pair_budget } => {
             match crate::describe::intersection_test(mesh, Some(*pair_budget)) {
                 IntersectionTest::NotChecked { reason } => {

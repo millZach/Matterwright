@@ -197,7 +197,12 @@ pub(crate) fn intersection_test(mesh: &Mesh, budget: Option<usize>) -> Intersect
     let points = |t: &Triangle| t.indices.map(|i| mesh.positions()[i as usize]);
     for a in &triangles {
         let tri = points(a);
-        if tri.into_iter().flatten().any(|x| x.abs() > 1e70) || !squared(normal(tri)).is_normal() {
+        if tri
+            .into_iter()
+            .flatten()
+            .any(|x| x.abs() > COORDINATE_LIMIT)
+            || !squared(normal(tri)).is_normal()
+        {
             return NotChecked {
                 reason: format!("degenerate or out-of-range face {}", a.face),
             };
