@@ -20,14 +20,15 @@ of one. Idle has no geometry to reduce. Defaults are five repeats at scale one.
 
 ## Method
 
-Each repetition uses fresh processes and stores. The OS file cache may stay warm.
-Idle uses a local `reference` request and an empty factory-started Blender scene.
-Each `mw serve` run starts a helper. Edits name their parent. The one-shot column uses `mw run`.
-Both save revisions and measure each changed selected mesh. They answer unchanged selected
-parts from [stored measurements](../../docs/adr/0024-stored-measurements.md) without loading
-them (three on a Four edit). Blender retains unchanged evaluated objects in memory. Data reads
-the evaluated mesh directly. Copy uses `to_mesh()` and clears it after each object.
-Both warm clocks stop at a complete reply line, before JSON decoding. Every peak includes idle RAM.
+Each repetition uses fresh processes and stores. The OS file cache may stay warm. Fix every
+workload before a full run, report all of them and explain any later change. Idle uses a local
+`reference` request and an empty factory-started Blender scene. Each `mw serve` run starts a
+helper. Edits name their parent. The one-shot column uses `mw run`. Both save revisions and
+measure each changed selected mesh. They answer unchanged selected parts from
+[stored measurements](../../docs/adr/0024-stored-measurements.md) without loading them (three on
+a Four edit). Blender retains unchanged evaluated objects in memory. Data reads the evaluated mesh
+directly. Copy uses `to_mesh()` and clears it after each object. Both warm clocks stop at a
+complete reply line, before JSON decoding. Every peak includes idle RAM.
 
 - **One** subdivides a closed 6 × 6 × 18 box grid of 504 quads at level 5. The revision moves
   the top group by (0.5, −0.25, 0.75). Both engines get the same indexed cage.
@@ -42,7 +43,6 @@ positions, quality 3, smooth boundaries and no creases. Require equal counts and
 vertex distance in either direction within 5e−7 of the evaluated part’s bounding-box diagonal.
 The Boolean frame allows different flat tessellations with matching vertices, area and volume.
 Use the lower Blender median for the peak RAM target. See [the decision](../../docs/adr/0022-benchmarks.md).
-
 Server tree peaks are estimates. Windows reads final counters after timing. A missing concurrent
 sample or exit counter makes the peak incomplete, as are modeled mw peaks on Linux and in
 unversioned files. We withhold the RAM verdict in these cases. Estimates above idle use independent medians.
@@ -50,12 +50,13 @@ unversioned files. We withhold the RAM verdict in these cases. Estimates above i
 ## Measurement
 
 This project measured release builds at checkout `589dc79` on one Windows laptop with no other
-build or test running. A file-sync client was using about one of 24 logical processors shortly
-before the run. Blender was faster on every warm build and edit: about ten times on the
-large-mesh edits and about a hundred times on the gauge edits. The gauge met the proposed routine
-revision target. The large subdivision edits exceeded 100 ms. The server evaluates parts in
-sequence, so the four-object peak does not represent four evaluated meshes resident together.
-Above idle, One cost mw 55.83 MiB against 45.28 MiB in Blender, by independent medians.
+build or test running. A file-sync client was using about one processor core shortly before the
+run. Blender was faster on every warm build and edit: about ten times on the large-mesh edits and
+about a hundred times on the gauge edits. Only the gauge met the proposed 100 ms revision target.
+The server evaluates parts in sequence, so the four-object peak does not represent four evaluated
+meshes resident together. Above idle, One cost mw an estimated 55.83 MiB against 45.28 MiB in
+Blender, by independent medians. No workload changed after the first full run. The engine did:
+with stored measurements the median Four edit fell from 691 ms on a busier machine to 151 ms.
 
 2026-12-17 · windows · benchmark build 0.1.0 release · benchmark checkout 589dc791405ac559f3ff7963543d33e953d082d2 · mw version, profile and revision assumed to match the benchmark · repetitions 5 · scale 1 · Blender 5.2.0 LTS
 
@@ -88,12 +89,11 @@ Median (minimum–maximum). Start is cold to ready. Build and edit use warm proc
 | Small | Edit ms | 13.94 (9.10–43.26) | 13.46 (7.90–18.13) | 0.15 (0.04–0.44) | 0.13 (0.05–0.49) |
 
 - Idle under 50 MiB **met**.
-- **One** Both engines produced 516098 vertices and 516096 faces. Worst distance 1.729e-7 diagonals. Server tree estimate 28.4% of Blender peak, half-RAM target **met**.
-- **Four** Worst distance 2.444e-7 diagonals. Server tree estimate 19.2% of Blender peak, half-RAM target **met**.
-- **Selective** Worst distance 1.729e-7 diagonals. Server tree estimate 28.3% of Blender peak, half-RAM target **met**.
+- **One** Both engines produced 516098 vertices and 516096 faces. Worst distance 1.729e-7 diagonals. Server tree estimate 28.4% of Blender peak, half-RAM target **met**. Median revision under 100 ms **missed**.
+- **Four** Worst distance 2.444e-7 diagonals. Server tree estimate 19.2% of Blender peak, half-RAM target **met**. Median revision under 100 ms **missed**.
+- **Selective** Worst distance 1.729e-7 diagonals. Server tree estimate 28.3% of Blender peak, half-RAM target **met**. Median revision under 100 ms **missed**.
 - **Small** Worst distance 9.840e-9 diagonals. Server tree estimate 6.5% of Blender peak based on incomplete readings. Half-RAM verdict withheld. Median revision under 100 ms **met**.
 
-The 1 ms sampler never saw 63 of 105 Small helpers and caught no concurrent sample for 36 more.
-
-Working sets can count shared pages twice. These timings include communication and OS scheduling.
+Sampling at a requested 1 ms interval never saw 63 of 105 Small helpers and had no concurrent sample
+for 36 more. Working sets can count shared pages twice. Timings include communication and OS scheduling.
 They do not isolate subdivision speed or predict rendering, scene quality or sustained throughput.

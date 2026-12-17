@@ -1,4 +1,4 @@
-use crate::{EngineIdentity, FORMAT, Result, Results, Series, Trial, Workload};
+use crate::{Blender, EngineIdentity, FORMAT, Result, Results, Series, Trial, Workload};
 use std::fmt::Write;
 
 const MIB: f64 = 1_048_576.;
@@ -50,17 +50,19 @@ fn verdict(ok: bool) -> &'static str {
     if ok { "met" } else { "missed" }
 }
 
+fn each_part_once(b: &Blender, expected: &[&str]) -> bool {
+    b.checks.len() == expected.len()
+        && expected
+            .iter()
+            .all(|&part| b.checks.iter().any(|c| c.part == part))
+}
+
 fn complete_checks(series: &Series, tolerance: f64) -> bool {
     let expected = series.workload.parts();
     series.samples.iter().all(|s| {
         [s.data.as_ref(), s.copy.as_ref()].into_iter().all(|path| {
             path.is_some_and(|b| {
-                b.checks.len() == expected.len()
-                    && expected.iter().all(|&part| {
-                        b.checks
-                            .iter()
-                            .any(|c| c.part == part && c.matches(tolerance))
-                    })
+                each_part_once(b, expected) && b.checks.iter().all(|c| c.matches(tolerance))
             })
         })
     })
@@ -115,6 +117,11 @@ pub fn render(r: &Results) -> Result<String> {
     if r.series.is_empty() || r.repeats == 0 {
         return Err("empty benchmark".into());
     }
+    let engine = match (r.engine_version_profile_revision, legacy) {
+        (Some(EngineIdentity::AssumedMatchingBenchmark), _) => "assumed to match the benchmark",
+        (Some(EngineIdentity::Unknown), _) | (None, true) => "unknown",
+        (None, false) => return Err("missing engine identity".into()),
+    };
     let mut out = format!(
         "{} · {} · benchmark build {} {} · benchmark checkout {} · mw version, profile and revision {} · repetitions {} · scale {} · {}\n\n",
         r.date_utc,
@@ -122,10 +129,7 @@ pub fn render(r: &Results) -> Result<String> {
         r.benchmark_version,
         r.benchmark_profile,
         r.benchmark_checkout,
-        match r.engine_version_profile_revision {
-            EngineIdentity::AssumedMatchingBenchmark => "assumed to match the benchmark",
-            EngineIdentity::Unknown => "unknown",
-        },
+        engine,
         r.repeats,
         r.scale,
         r.blender_version.as_ref().map_or_else(
@@ -191,6 +195,12 @@ pub fn render(r: &Results) -> Result<String> {
                 if serve.peak_incomplete != Some(serve.server_peak_incomplete(&r.platform)) {
                     return Err(error("inconsistent mw serve peak mark").into());
                 }
+                if serve.startup_ms.is_none() || serve.resident_bytes.is_none() {
+                    return Err(error("missing mw serve start time or waiting memory").into());
+                }
+                if serve.parts != name.parts() {
+                    return Err(error("unexpected evaluated parts").into());
+                }
                 if let Some(run) = &sample.run {
                     if run.peak_incomplete != Some(r.platform == "linux") {
                         return Err(error("inconsistent mw run peak mark").into());
@@ -198,8 +208,20 @@ pub fn render(r: &Results) -> Result<String> {
                     if sample.artifacts_match.is_none() {
                         return Err(error("missing artifact byte comparison").into());
                     }
-                    if serve.parts != name.parts() || run.parts != name.parts() {
+                    if run.parts != name.parts() {
                         return Err(error("unexpected evaluated parts").into());
+                    }
+                    if run.spawn_ms.len() != 1 + run.edits_ms.len() {
+                        return Err(error("wrong mw run spawn count").into());
+                    }
+                }
+                for path in sample.data.iter().chain(&sample.copy) {
+                    let trial = &path.trial;
+                    if trial.startup_ms.is_none() || idle && trial.resident_bytes.is_none() {
+                        return Err(error("missing Blender start time or waiting memory").into());
+                    }
+                    if !each_part_once(path, name.parts()) {
+                        return Err(error("missing or duplicated geometry check").into());
                     }
                 }
             }
@@ -330,15 +352,13 @@ pub fn render(r: &Results) -> Result<String> {
                 verdict(ratio <= 0.5)
             )?;
         }
-        if name == Workload::Small {
-            let edit = edits[0].as_ref().ok_or("missing revision times")?;
-            write!(
-                notes,
-                " Median revision under 100 ms **{}**.",
-                verdict(edit.median < 100.)
-            )?;
-        }
-        writeln!(notes)?;
+        // The plan does not say which revisions are routine, so judge every workload.
+        let edit = edits[0].as_ref().ok_or("missing revision times")?;
+        writeln!(
+            notes,
+            " Median revision under 100 ms **{}**.",
+            verdict(edit.median < 100.)
+        )?;
     }
     above_idle(&mut out, &peaks)?;
     writeln!(out, "\n{notes}\n{}", r.memory_method)?;
@@ -349,7 +369,7 @@ pub fn render(r: &Results) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Blender, Sample, geometry::Check};
+    use crate::{Sample, geometry::Check};
 
     #[test]
     fn median_and_range() {
@@ -381,6 +401,7 @@ mod tests {
         };
         let blender = || Blender {
             trial: Trial {
+                startup_ms: Some(1.),
                 peak_bytes: 50 << 20,
                 ..trial()
             },
@@ -405,7 +426,7 @@ mod tests {
             benchmark_checkout: String::new(),
             benchmark_version: String::new(),
             benchmark_profile: String::new(),
-            engine_version_profile_revision: EngineIdentity::Unknown,
+            engine_version_profile_revision: Some(EngineIdentity::Unknown),
             blender_version: Some("test".into()),
             memory_method: String::new(),
             tolerance: crate::geometry::TOLERANCE,
@@ -415,6 +436,8 @@ mod tests {
                 workload,
                 samples: vec![Sample {
                     serve: Trial {
+                        startup_ms: Some(1.),
+                        resident_bytes: Some(1 << 20),
                         requests: (0..=workload.edits(1.))
                             .map(|_| crate::memory::Tree {
                                 sampled_peak: 60,
@@ -426,7 +449,10 @@ mod tests {
                             .collect(),
                         ..mw()
                     },
-                    run: Some(mw()),
+                    run: Some(Trial {
+                        spawn_ms: vec![1.; 1 + workload.edits(1.)],
+                        ..mw()
+                    }),
                     artifacts_match: Some(true),
                     data: Some(blender()),
                     copy: Some(blender()),
@@ -465,13 +491,50 @@ mod tests {
             .checks
             .reverse();
         assert!(render(&r).unwrap().contains("half-RAM target **met**"));
+        let refused = |r: &Results| {
+            let message = render(r).unwrap_err().to_string();
+            assert!(message.contains("geometry check for Four, repetition 2"));
+        };
         r.series[0].samples[1].copy.as_mut().unwrap().checks[0].part = "p0".into();
-        withheld(&r);
+        refused(&r);
         let s = &mut r.series[0].samples[1];
         let copy = &mut s.copy.as_mut().unwrap().checks;
         copy[0].part = "p3".into();
         s.data.as_mut().unwrap().checks.append(copy);
+        refused(&r);
+        // An unversioned file keeps its measurements and loses the comparison.
+        r.format = None;
         withheld(&r);
+    }
+
+    #[test]
+    fn every_workload_with_edits_gets_the_revision_verdict() {
+        let mut r = measured(Workload::Four);
+        let met = "Median revision under 100 ms **met**";
+        assert!(render(&r).unwrap().contains(met));
+        r.series[0].samples[0].serve.edits_ms = vec![150.];
+        let table = render(&r).unwrap();
+        assert!(table.contains("Median revision under 100 ms **missed**") && !table.contains(met));
+    }
+
+    #[test]
+    fn current_results_require_identity_times_and_waiting_memory() {
+        let rejected = |change: fn(&mut Sample), reason: &str| {
+            let mut r = measured(Workload::One);
+            change(&mut r.series[0].samples[0]);
+            assert!(render(&r).unwrap_err().to_string().contains(reason));
+        };
+        rejected(|s| s.serve.startup_ms = None, "mw serve start");
+        rejected(|s| s.serve.resident_bytes = None, "mw serve start");
+        rejected(|s| s.run.as_mut().unwrap().spawn_ms.clear(), "spawn count");
+        rejected(
+            |s| s.copy.as_mut().unwrap().trial.startup_ms = None,
+            "Blender start",
+        );
+        let mut r = measured(Workload::One);
+        r.engine_version_profile_revision = None;
+        let message = render(&r).unwrap_err().to_string();
+        assert!(message.contains("engine identity"));
     }
 
     #[test]
@@ -483,7 +546,9 @@ mod tests {
         let s = &mut r.series[0].samples[0];
         s.serve.edits_ms = vec![1.; 8];
         s.serve.requests.truncate(9);
-        s.run.as_mut().unwrap().edits_ms.truncate(8);
+        let run = s.run.as_mut().unwrap();
+        run.edits_ms.truncate(8);
+        run.spawn_ms.truncate(9);
         s.data.as_mut().unwrap().trial.edits_ms.truncate(8);
         s.copy.as_mut().unwrap().trial.edits_ms.truncate(8);
         assert!(render(&r).unwrap().contains("Scaled trial only"));
@@ -576,6 +641,9 @@ mod tests {
     fn old_peaks_cannot_establish_the_memory_target() {
         let mut json = serde_json::to_value(measured(Workload::Small)).unwrap();
         json.as_object_mut().unwrap().remove("format");
+        json.as_object_mut()
+            .unwrap()
+            .remove("engine_version_profile_revision");
         // Even unversioned files with exit counters cannot establish the target.
         let table = render(&serde_json::from_value(json.clone()).unwrap()).unwrap();
         assert_eq!(table.matches("(incomplete)").count(), 2);
@@ -612,6 +680,7 @@ mod tests {
             sample.copy.as_mut().unwrap().trial.peak_bytes = copy << 20;
         }
         let idle = |peak: u64| Trial {
+            startup_ms: Some(1.),
             peak_bytes: peak << 20,
             resident_bytes: Some(1 << 20),
             peak_incomplete: Some(false),

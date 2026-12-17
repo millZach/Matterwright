@@ -23,11 +23,12 @@ pub struct Check {
 
 impl Check {
     pub fn matches(&self, tolerance: f64) -> bool {
-        self.mw_counts[0] == self.blender_counts[0]
-            && self
-                .frame_area_volume_match
-                .unwrap_or(self.mw_counts[1] == self.blender_counts[1])
-            && self.fraction <= tolerance
+        // Only the Boolean frame may differ in flat tessellation.
+        let faces = match self.frame_area_volume_match {
+            Some(same) if self.part == "frame" => same,
+            _ => self.mw_counts[1] == self.blender_counts[1],
+        };
+        self.mw_counts[0] == self.blender_counts[0] && faces && self.fraction <= tolerance
     }
 }
 
@@ -197,6 +198,23 @@ fn asymmetric_open_mesh_uses_both_directions_and_counts() {
     let mut duplicates = mesh.positions().to_vec();
     duplicates.push([0.; 3]);
     assert!(!check(duplicates).matches(TOLERANCE));
+}
+
+#[test]
+fn only_the_frame_may_differ_in_face_count() {
+    let mut check = Check {
+        part: "frame".into(),
+        mw_counts: [8, 6],
+        blender_counts: [8, 12],
+        fraction: 0.,
+        frame_area_volume_match: Some(true),
+    };
+    assert!(check.matches(TOLERANCE));
+    check.part = "p0".into();
+    assert!(!check.matches(TOLERANCE));
+    check.part = "frame".into();
+    check.frame_area_volume_match = None;
+    assert!(!check.matches(TOLERANCE));
 }
 
 #[test]

@@ -125,11 +125,10 @@ struct Series {
     samples: Vec<Sample>,
 }
 
-#[derive(Clone, Copy, Default, Serialize, Deserialize)]
+#[derive(Clone, Copy, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum EngineIdentity {
     AssumedMatchingBenchmark,
-    #[default]
     Unknown,
 }
 
@@ -146,8 +145,7 @@ struct Results {
     benchmark_version: String,
     #[serde(alias = "profile")]
     benchmark_profile: String,
-    #[serde(default)]
-    engine_version_profile_revision: EngineIdentity,
+    engine_version_profile_revision: Option<EngineIdentity>,
     blender_version: Option<String>,
     memory_method: String,
     tolerance: f64,
@@ -183,7 +181,7 @@ impl Results {
                 "release"
             }
             .into(),
-            engine_version_profile_revision: options.engine_identity,
+            engine_version_profile_revision: Some(options.engine_identity),
             blender_version: None,
             memory_method: format!(
                 "{}. Read persistent hosts through the last workload reply. Tree estimates use simultaneous working sets (1 ms requested interval) and helper peak plus the smallest concurrent server sample. Without a concurrent sample, pair the exit counter or the engine's earlier peak with pre-request server memory.",
