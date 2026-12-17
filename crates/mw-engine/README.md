@@ -50,26 +50,28 @@ No additional rotation, scaling, welding or repair is applied. Keep the source f
 
 ## Process measurements
 
-This project measured release commit `a39d206` on one Windows laptop in three fresh stores.
+This project measured release commit `d88c375` on one Windows laptop in three fresh stores.
 After warming each server with the [box](../../examples/box.recipe.json), we ran a 50 × 40 grid
 at subdivision level 5 with `limit_surface=false`. The 2,000 quads became 2,048,000.
-We requested a default sheet and a GLB of that revision. An external sampler read working sets
-and helper peak counters with a 2 ms polling delay, then read the server again 100 ms after each reply.
-The table gives observed ranges in MiB. Initially idle servers used 4.58 MiB before their first request.
+We requested a default sheet and a GLB of that revision. An external sampler read the server's
+working set and each helper's lifetime peak counter about every 20 ms, then read the server again
+100 ms after each reply. The table gives observed ranges in MiB. Initially idle servers used
+4.52–4.53 MiB before their first request.
 
 | Request | Server before | Server maximum during | Server after | Helper peak |
 | --- | ---: | ---: | ---: | ---: |
-| Cold run | 5.37–5.38 | 5.37–5.38 | 5.37–5.38 | 401.57–401.58 |
-| Sheet | 5.37–5.38 | 5.39–5.40 | 5.39–5.40 | 235.27 |
-| Export | 5.39–5.40 | 5.41–5.43 | 5.41–5.43 | 373.20–373.25 |
+| Cold run | 5.30–5.32 | 5.32–5.34 | 5.30–5.32 | 401.51–401.53 |
+| Sheet | 5.30–5.32 | 5.34–5.35 | 5.33–5.34 | 235.20–235.21 |
+| Export | 5.33–5.34 | 5.35–5.37 | 5.34–5.35 | 373.18–373.22 |
 
 This project also timed three pairs of warm box runs per store with statistics enabled.
 All read the output from disk. Times include pipe I/O, starting the helper or one-shot process
 and reading stdout. The server was already running. The client sent the recipe as inline JSON
 and the one-shot command read the file. These ranges overlap and do not isolate startup alone.
+Other jobs shared the laptop while these were timed.
 
 | Trial | `mw serve` round trip | `mw run` wall time |
 | --- | ---: | ---: |
-| First | 9.98–11.28 ms | 10.54–12.86 ms |
-| Second | 6.00–6.35 ms | 5.95–8.19 ms |
-| Third | 9.74–11.35 ms | 10.10–12.95 ms |
+| First | 8.70–13.10 ms | 11.59–13.77 ms |
+| Second | 10.58–13.50 ms | 8.18–11.70 ms |
+| Third | 7.88–9.26 ms | 7.39–15.96 ms |

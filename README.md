@@ -65,7 +65,7 @@ The example uses synthetic geometry and known landmarks. It illustrates a feedba
 
 Use `mw reference` to read the language and request catalog. The [engine interface](crates/mw-engine/README.md) covers mesh import, parent revisions, inspection, comparison and file delivery. CI checks formatting, lint, tests and dependency licenses on every pull request.
 
-This project [measured the server](crates/mw-engine/README.md#process-measurements) on one Windows laptop. In release mode it stayed below 5.44 MiB while a helper peaked near 402 MiB during subdivision.
+This project [measured the server](crates/mw-engine/README.md#process-measurements) on one Windows laptop. In release mode it stayed below 5.39 MiB while a helper peaked near 402 MiB during subdivision.
 
 To finish [stage 1](docs/plan.md#stages), build the Python host and benchmark harness. Test the core on three unfamiliar inputs. Revise a measured assembly, a deforming organic form and an invention described only in words. Check both the intended change and what should have stayed fixed.
 

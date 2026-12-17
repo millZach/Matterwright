@@ -34,9 +34,9 @@ handling the next line. Keep only the tail of stderr. Pass IDs, results and erro
 to preserve exact numbers and user keys. Encode each reply in full before writing it.
 A process failure becomes a diagnostic. One-shot commands already exit after one request.
 
-This project [measured release builds at `a39d206`](../../crates/mw-engine/README.md#process-measurements)
+This project [measured a release build at `d88c375`](../../crates/mw-engine/README.md#process-measurements)
 on one Windows laptop. Refining 2,000 quads to 2,048,000 used a helper peak of about
-402 MiB and added 4 KiB to each warmed server. Across three trials of three warm box
-runs per mode, the server took 6.00–11.35 ms per request and one-shot execution took
-5.95–12.95 ms. Each path starts a process. These measurements include input and output
+402 MiB and left each warmed server at its earlier size. Across three trials of three warm box
+runs per mode, the server took 7.88–13.50 ms per request and one-shot execution took
+7.39–15.96 ms. Each path starts a process. These measurements include input and output
 and cannot predict the cost of an embedded host evaluating in process.
