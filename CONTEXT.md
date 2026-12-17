@@ -12,11 +12,11 @@ Use the same terms for measured objects and imaginary ones.
 | Asset | An editable 3D creation. It can be continuous, multipart, abstract, organic, procedural or a combination. |
 | Blockout | A low-cost first representation of the main shapes, volumes and relationships. |
 | Rig | An optional set of controls and relationships that drives pose, deformation or motion. A rigid assembly may use only joints. |
-| Revision | A saved recipe, named part IDs, recorded inputs, settings and optional parent. Comparing it with the parent identifies changed outputs. |
+| Revision | A saved state identified by its normalized recipe without source locations, named part IDs, recorded inputs, settings and optional parent. Comparing it with the parent identifies changed outputs. |
 | Script | Text describing a recipe with calls and named outputs. |
 | Chain | Calls connected by pipes. Each result supplies the next call’s first input. |
 | Result label | Local name of a call that another input or part can reference, such as `raised`. |
-| Source location | Position of the originating call. In a script it is the operation token’s line and column. |
+| Source location | Position of a call for diagnostics during one request. A script supplies the operation token’s line and column. A JSON recipe can supply a `location` string. |
 | Operation | A versioned declaration and the function that implements it, such as `translate`. |
 | Recipe | An acyclic graph of operation calls with named outputs, such as a box followed by a translation. |
 | Node | One validated call in a recipe, identified by its operation, version, parameters and input identities. |

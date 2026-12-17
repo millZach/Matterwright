@@ -19,9 +19,12 @@ including explicit null, even if request fields are wrong. Invalid JSON gets an 
 Match these failures by line order. In Rust, use `RawJson::get()` for the ID, result or error text.
 Failures include `message` and available script or node context. `mw request` and
 `mw serve` return the full envelope. Named commands print the result or diagnose on stderr.
-`mw reference` prints `result.text` directly. This project counted 10,806 characters in that
+`mw reference` prints `result.text` directly. This project counted 11,039 characters in that
 output, including the final newline, with the current registry.
 Revision references accept a full ID or a unique prefix of at least eight hex digits.
+The revision ID depends on the normalized recipe including node labels, named part IDs,
+recorded inputs, settings and optional parent. Script positions and JSON call locations
+appear in `run` errors only. To replay a revision, pass both `script` and `parent` from `show` to `run`.
 Requests with `before` require matching unit labels and never convert coordinates.
 Scene parts form a named set listed in name order in every ordered engine output, while the import report keeps file order.
 The following fields, limits and defaults are interface choices. A question mark indicates an optional field.
@@ -29,7 +32,7 @@ The following fields, limits and defaults are interface choices. A question mark
 | Request | Fields | Result |
 | --- | --- | --- |
 | `reference` | None | `text` with syntax, operation signatures and requests |
-| `run` | `script` or `recipe`, `parts?`, `parent?`, `stats?` | Revision, units and named node IDs with measurements. Selection limits evaluation. The entire recipe is saved. |
+| `run` | `script` or `recipe`, `parts?`, `parent?`, `stats?` | Revision, units and named node IDs with measurements. Selection limits evaluation. All calls are saved without source locations. |
 | `show` | `revision` | Pinned script, parent, units, part IDs and recorded inputs. Keep the store for literals. |
 | `describe` | `revision`, `parts?`, `pair_budget?` | [Descriptions](../mw-inspect/README.md). Without a budget, self-intersection is `not checked`. |
 | `check` | `revision`, [`checks`](../mw-inspect/README.md#checks), `before?` | Ordered findings. With `before` the earlier names have a reserved `before:` prefix. A failed check is a finding in a successful request. |

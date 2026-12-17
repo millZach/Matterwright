@@ -39,6 +39,8 @@ Read result if ok, else error.message.
 {index}
 Usually use script. Its JSON object form is recipe, e.g. {{"nodes":{{"x":{{"op":"box"}}}},"outputs":{{"p":"x"}}}}.
 Use result.revision (64 hex digits) or a unique prefix of at least eight digits for revision, parent or before.
+The revision ID covers the normalized recipe including labels, named part IDs, recorded inputs, settings and parent.
+Script positions and JSON location fields apply only to run errors. Replay a shown script with its original parent.
 To record an edit, run the new script with parent set to the original revision. For compare, set
 revision to the new ID and before to the original. All requests with before require matching unit labels.
 parts is an array of names. stats is a boolean. pair_budget caps the number of triangle pairs.
@@ -109,6 +111,6 @@ const REGIONS: &str = r#"{"kind":"group","name":"x_max"}
 {"kind":"box","min":[-1,-1,-1],"max":[1,1,1]}"#;
 
 const EXCHANGE: &str = r#"{"request":"run","id":1,"script":"a=box\npart cube=a"}
-{"id":1,"ok":true,"result":{"parts":{"cube":{"id":"e6399fc3a478d604b0db2e8d7d4d51f13469070949dc02a41d0b81676d6812d0","measurements":{"bounds":{"max":[0.5,0.5,0.5],"min":[-0.5,-0.5,-0.5]},"face_count":6,"surface_area":6.0,"vertex_count":8,"volume":1.0}}},"revision":"2367cd13de155ad793c0df063a73c1aadd35fa7a2b37e33aba9182d4a651bcf1","units":"m"}}
-{"request":"check","id":2,"revision":"2367cd13","checks":[{"name":"width","part":"cube","measure":{"kind":"extent","direction":[1,0,0]},"target":{"value":1,"tolerance":0.01},"units":"m","required":true}]}
-{"id":2,"ok":true,"result":{"before":null,"checks":[{"evidence":{"accuracy":"exact","points":[[-0.5,-0.5,-0.5],[0.5,-0.5,-0.5]],"samples":null,"value":1.0},"measure":{"direction":[1.0,0.0,0.0],"group":null,"kind":"extent"},"name":"width","part":"cube","reason":null,"required":true,"status":"pass","target":{"tolerance":0.01,"value":1.0},"units":"m"}],"revision":"2367cd13de155ad793c0df063a73c1aadd35fa7a2b37e33aba9182d4a651bcf1"}}"#;
+{"id":1,"ok":true,"result":{"parts":{"cube":{"id":"e6399fc3a478d604b0db2e8d7d4d51f13469070949dc02a41d0b81676d6812d0","measurements":{"bounds":{"max":[0.5,0.5,0.5],"min":[-0.5,-0.5,-0.5]},"face_count":6,"surface_area":6.0,"vertex_count":8,"volume":1.0}}},"revision":"dbcb6120f81a6e5382daf31a95e19ab818029afcae98055852cb245de9513423","units":"m"}}
+{"request":"check","id":2,"revision":"dbcb6120","checks":[{"name":"width","part":"cube","measure":{"kind":"extent","direction":[1,0,0]},"target":{"value":1,"tolerance":0.01},"units":"m","required":true}]}
+{"id":2,"ok":true,"result":{"before":null,"checks":[{"evidence":{"accuracy":"exact","points":[[-0.5,-0.5,-0.5],[0.5,-0.5,-0.5]],"samples":null,"value":1.0},"measure":{"direction":[1.0,0.0,0.0],"group":null,"kind":"extent"},"name":"width","part":"cube","reason":null,"required":true,"status":"pass","target":{"tolerance":0.01,"value":1.0},"units":"m"}],"revision":"dbcb6120f81a6e5382daf31a95e19ab818029afcae98055852cb245de9513423"}}"#;
