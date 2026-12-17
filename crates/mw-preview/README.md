@@ -28,13 +28,20 @@ The following defaults, colors and thresholds are design choices.
   The description retains the original names.
 - `Pass::Lines` (default) adds silhouettes, sharp folds (over 35 degrees), positive crease tags
   and orange single-use edges to `Shaded`. Set `all_edges` to see all visible polygon edges.
-  Clipped edges are drawn against the sampled depths without changing the raw hits.
+  Rays check visibility at the clipped edges without changing the raw hits.
+  In a single view, a step between surfaces of one part facing the same way gets an outline only
+  if it exceeds four pixel widths in depth or has a boundary, crease tag or sharp fold,
+  so use the depth pass and other views to see shallower steps.
   Rose indicates back faces. `smooth` interpolates area-weighted vertex normals across creases.
 - `Parts` assigns colors in input order. `Groups { part }` isolates one part. The first group by name
-  wins overlaps and ungrouped faces are gray. Both passes include a legend.
+  wins overlaps and ungrouped faces are gray. Only the selected part can appear as a ghost in
+  `Groups`. Both passes include a legend.
 - `Depth` maps near to light and far to dark per panel. `Normal` maps world XYZ from [−1, 1] to RGB.
 - Set `focus` to `Part`, `Group` or an axis-aligned `Box`. Only partial groups need a temporary mesh.
-  Box focus clips rays without capping geometry. With `ghost`, other surfaces show through misses in gray.
+  Box focus clips rays without capping geometry.
+  A surface within eight rounding units (8 × `f64::EPSILON` × the absolute coordinate of the box face)
+  counts as inside that face.
+  With `ghost`, other surfaces show through misses in gray.
   Ghost hits count in visibility, raw data and comparisons. Group smoothing uses the original mesh.
 - `sheet.samples[i]` holds the row-major viewport of `description.panels[i]`, starting at its PNG
   `origin`. `Sample::hit()` distinguishes misses. Depth is ray distance in scene units, part indexes

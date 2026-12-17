@@ -140,12 +140,15 @@ impl Camera {
             unit(sub(self.target, self.eye)).ok_or("camera eye and target must be distinct")?;
         let side = cross(forward, self.up);
         let length = dot(side, side).sqrt();
+        let invalid_up = "camera up must be nonzero and independent of view direction";
         // With unit forward, |side| / |up| is the sine of the angle.
         if !length.is_normal() || length <= 32. * f64::EPSILON * dot(self.up, self.up).sqrt() {
-            return Err("camera up must be nonzero and independent of view direction".into());
+            return Err(invalid_up.into());
         }
-        let right = mul(side, 1. / length);
-        let up = cross(right, forward);
+        // Cancellation for a nearly parallel up can leave a forward component
+        // in side. Rebuild both image axes before using them in either direction.
+        let up = unit(cross(mul(side, 1. / length), forward)).ok_or(invalid_up)?;
+        let right = unit(cross(forward, up)).ok_or(invalid_up)?;
         let (span, perspective) = match self.projection {
             Projection::Orthographic { height } => (height, false),
             Projection::Perspective {
@@ -189,21 +192,29 @@ impl Camera {
 
 impl Frame {
     pub fn ray(&self, x: usize, y: usize) -> Option<(Point, Point)> {
-        let [w, h] = self.size.map(|n| n as f64);
-        let dx = x as f64 + 0.5 - w / 2.;
-        let dy = h / 2. - y as f64 - 0.5;
-        if dx.abs() >= self.half[0] || dy.abs() >= self.half[1] {
+        let [cx, cy] = self.center();
+        if (x as f64 - cx).abs() >= self.half[0] || (y as f64 - cy).abs() >= self.half[1] {
             return None;
         }
+        Some(self.ray_at(x as f64, y as f64))
+    }
+
+    fn center(&self) -> [f64; 2] {
+        self.size.map(|n| (n - 1) as f64 * 0.5)
+    }
+
+    // Clipped segments can end exactly on a frame border, between pixel centers.
+    pub fn ray_at(&self, x: f64, y: f64) -> (Point, Point) {
+        let [cx, cy] = self.center();
         let offset = add(
-            mul(self.right, dx * self.pitch),
-            mul(self.up, dy * self.pitch),
+            mul(self.right, (x - cx) * self.pitch),
+            mul(self.up, (cy - y) * self.pitch),
         );
         if self.perspective {
             let v = add(self.forward, offset);
-            Some((self.eye, mul(v, 1. / dot(v, v).sqrt())))
+            (self.eye, mul(v, 1. / dot(v, v).sqrt()))
         } else {
-            Some((add(self.eye, offset), self.forward))
+            (add(self.eye, offset), self.forward)
         }
     }
 
@@ -252,7 +263,7 @@ impl Frame {
             clip(w0 * span + x, w1 * span + y)?;
         }
         // Screen coordinates at pixel centers, plus axial depth.
-        let [cx, cy] = self.size.map(|n| (n - 1) as f64 * 0.5);
+        let [cx, cy] = self.center();
         let endpoint = |t: f64| {
             let p = add(mul(u, 1. - t), mul(v, t));
             let [x, y, z] = self.project(p)?;

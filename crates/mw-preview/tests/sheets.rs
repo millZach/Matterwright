@@ -205,6 +205,61 @@ fn subpixel_faces_still_outline_a_backed_opening() {
 }
 
 #[test]
+fn hidden_edges_cannot_paint_a_slope_or_spill_past_another_part() {
+    let o = top(Pass::Lines);
+    let square = shape("grid", json!({"width":2., "depth":2.}));
+    let quad = |r: f64, slope: f64, z: f64| {
+        square
+            .transform(|[x, y, _]| [r * x, r * y, slope * r * x + z])
+            .unwrap()
+    };
+    for (base, hidden, cover) in [
+        (quad(1.4, 2., 0.), quad(0.6, 2., -0.01), None),
+        (
+            quad(1.4, 0., -0.4),
+            quad(0.6, 0., 0.),
+            Some(quad(0.62, 0., 0.1)),
+        ),
+    ] {
+        let draw = |mesh: &Mesh| {
+            let mut parts = vec![("sheet", mesh)];
+            if let Some(other) = &cover {
+                parts.push(("cover", other));
+            }
+            render(&parts, &o).unwrap()
+        };
+        let mut both = MeshBuilder::default();
+        both.append(&base).unwrap();
+        both.append(&hidden).unwrap();
+        let before = draw(&base);
+        let after = draw(&both.finish().unwrap());
+        assert!(before.samples == after.samples);
+        assert!(before.png == after.png, "hidden edges changed the overlay");
+    }
+}
+
+#[test]
+fn both_open_edges_survive_fine_curved_tessellation() {
+    for (width, slope, left, shift) in
+        [(1.2, 2., 70, 0.), (0.12, 40., 97, 0.), (0.12, 40., 97, 1e8)]
+    {
+        let strip = shape("grid", json!({"width":width,"depth":2.,"x_divisions":1200}))
+            .transform(|[x, y, _]| [shift + x, y, shift + slope * x + 0.1 * x * x])
+            .unwrap();
+        let mut o = top(Pass::Lines);
+        o.cameras[0].eye = [shift, 0., shift + 4.];
+        o.cameras[0].target = [shift, 0., shift];
+        let sheet = render(&[("strip", &strip)], &o).unwrap();
+        let rgb = pixels(&sheet, 0);
+        for row in &rgb.as_chunks::<200>().0[50..150] {
+            for x in [left, left + 1, 198 - left, 199 - left] {
+                assert_eq!(row[x], [214, 75, 30], "column {x}, slope {slope}");
+            }
+        }
+    }
+}
+
+#[test]
 fn perspective_clips_open_sides_and_tagged_fold_before_projection() {
     let mesh = Mesh::new(
         vec![
@@ -240,6 +295,24 @@ fn perspective_clips_open_sides_and_tagged_fold_before_projection() {
     // The view cuts across the face at the top without adding an edge.
     assert_eq!(rgb[20 * 200 + 70], rgb[21 * 200 + 70]);
     assert!(rgb[..20 * 200].iter().all(|&c| c == rgb[0]));
+}
+
+#[test]
+fn nearly_parallel_up_keeps_the_outline_aligned_with_the_hits() {
+    let grid = shape("grid", json!({"width":2., "depth":2.}));
+    let mut o = top(Pass::Lines);
+    o.cameras[0].eye = [1e8, 3e8, 5e8];
+    o.cameras[0].up = [0., 0., 1.];
+    let reference = render(&[("plate", &grid)], &o).unwrap();
+    o.cameras[0].up = [1e8, 3e8, 5e8 + 1.];
+    let tilted = render(&[("plate", &grid)], &o).unwrap();
+    assert!(
+        reference.samples[0]
+            .iter()
+            .zip(&tilted.samples[0])
+            .all(|(a, b)| a.hit() == b.hit())
+    );
+    assert!(pixels(&reference, 0) == pixels(&tilted, 0));
 }
 
 #[test]
@@ -353,6 +426,29 @@ fn hidden_parts_groups_and_clipped_box_preserve_source_faces() {
 }
 
 #[test]
+fn a_hit_in_the_entrance_pad_cannot_hide_the_box_interior() {
+    let grid = shape("grid", json!({"width":2., "depth":2.}));
+    let plane = |z| grid.transform(|[x, y, _]| [x, y, z]).unwrap();
+    let inside = plane(1e6);
+    let mut o = top(Pass::Depth);
+    o.cameras[0].eye[2] = 901e6;
+    o.cameras[0].target[2] = 1e6;
+    o.focus = Some(Focus::Box {
+        min: [-0.5, -0.6, 1e6 - 0.25],
+        max: [0.7, 0.8, 1e6 + 0.25],
+    });
+    for gap in [4e-6, 1e-6] {
+        let outside = plane(1e6 + 0.25 + gap);
+        let sheet = render(&[("inside", &inside), ("outside", &outside)], &o).unwrap();
+        assert_eq!(
+            sheet.samples[0].iter().filter(|s| s.part == 0).count(),
+            4200
+        );
+        assert_eq!(sheet.description.not_visible, ["outside"]);
+    }
+}
+
+#[test]
 fn translated_box_includes_its_far_face_and_rejects_geometry_beyond_it() {
     let grid = shape("grid", json!({"width":2., "depth":2.}));
     for t in [1000., 1e9] {
@@ -384,6 +480,42 @@ fn translated_box_includes_its_far_face_and_rejects_geometry_beyond_it() {
                 assert!((a.depth - b.depth).abs() < 8. * f64::EPSILON * t);
             }
         }
+    }
+}
+
+#[test]
+fn groups_only_ghost_the_rest_of_the_selected_part() {
+    let grid = shape("grid", json!({"width":2., "depth":2., "x_divisions":2}));
+    let panel = Mesh::new(
+        grid.positions().to_vec(),
+        grid.indices().to_vec(),
+        grid.face_offsets().to_vec(),
+        [("L".into(), vec![0]), ("R".into(), vec![1])].into(),
+        vec![],
+    )
+    .unwrap();
+    let other = grid.transform(|[x, y, _]| [1.6 * x, 1.6 * y, 1.]).unwrap();
+    let mut o = top(Pass::Groups {
+        part: "panel".into(),
+    });
+    o.size[1] += 42;
+    o.ghost = true;
+    o.focus = Some(Focus::Group {
+        part: "panel".into(),
+        group: "L".into(),
+    });
+    for expected_ghosts in [5000, 0] {
+        let sheet = render(&[("panel", &panel), ("other", &other)], &o).unwrap();
+        assert_eq!(sheet.description.not_visible, ["other"]);
+        assert_eq!(sheet.description.panels[0].visible["panel"], 0.25);
+        assert_eq!(
+            pixels(&sheet, 0)
+                .iter()
+                .filter(|&&c| c == [205, 214, 219])
+                .count(),
+            expected_ghosts
+        );
+        o.focus = None;
     }
 }
 

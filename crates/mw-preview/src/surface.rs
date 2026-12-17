@@ -85,14 +85,20 @@ impl<'a> Surface<'a> {
 
     // Stream original edges over the completed image, even when no ray
     // happened to hit the narrow polygon that owns an edge.
-    pub fn lines(&self, frame: &Frame, part: u32, rays: &Rays<'_>, view: &mut View) {
+    pub fn lines(
+        &self,
+        frame: &Frame,
+        name: &str,
+        part: u32,
+        rays: &Rays<'_>,
+        view: &mut View,
+    ) -> Result<(), String> {
         let count = rays
             .subset
             .map_or(self.mesh.face_count(), |s| s.source.len());
         for index in 0..count {
             let face = rays.subset.map_or(index as u32, |s| s.source[index]);
             let [start, end] = range(self.mesh, face);
-            let mut normal = None;
             for i in start..end {
                 let (color, radius) = match (self.edges[i / 4] >> corner_shift(i)) & 3 {
                     CREASE => (INK, 0.85),
@@ -100,37 +106,64 @@ impl<'a> Surface<'a> {
                     _ => continue,
                 };
                 let j = if i + 1 == end { start } else { i + 1 };
-                let [a, b] = [i, j].map(|k| self.mesh.positions()[self.mesh.indices()[k] as usize]);
+                let edge = [self.mesh.indices()[i], self.mesh.indices()[j]];
+                let [a, b] = edge.map(|v| self.mesh.positions()[v as usize]);
                 let Some(segment) = frame.segment(a, b, rays.focus) else {
                     continue;
                 };
-                stroke(segment, radius, frame, |x, y, depth| {
-                    let k = y * frame.size[0] + x;
-                    let sample = view.samples[k];
-                    // Keep the stroke on the visible part. A hidden edge must
-                    // not bleed onto the background just beyond a silhouette.
-                    if sample.part != part || matches!(view.colors[k], GHOST | BOUNDARY) {
-                        return;
+                let incident = |hit: &Hit<'_>| {
+                    hit.part == name
+                        && (hit.face == face || {
+                            let other = polygon(self.mesh, hit.face);
+                            edge.iter().all(|v| other.contains(v))
+                        })
+                };
+                stroke(segment, radius, frame, |k, point| {
+                    if view.samples[k].part != part
+                        || matches!(view.colors[k], GHOST | BOUNDARY)
+                        || view.colors[k] == color
+                        || behind_surface(point, frame, view)
+                    {
+                        return Ok(());
                     }
-                    let Some((origin, dir)) = frame.ray(x, y) else {
-                        return;
-                    };
-                    let z = sample.depth * dot(dir, frame.forward);
-                    let error = 32. * f64::EPSILON * z.max(depth);
-                    // A pixel center on a slope can be nearer than its edge.
-                    // Accept the same plane across fine tessellation.
-                    if depth > z + error && sample.face != face {
-                        let n = *normal.get_or_insert_with(|| face_normal(self.mesh, face));
-                        let hit = add(origin, mul(dir, sample.depth));
-                        if dot(n, sub(hit, a)).abs() > error {
-                            return;
+                    // Compare depths on the edge ray itself. The destination
+                    // may be several small faces away on a curved surface.
+                    let [x, y, z] = point;
+                    let (origin, dir) = frame.ray_at(x, y);
+                    if let Some(hit) = rays.selected_hit(origin, dir)? {
+                        // Only incident faces get a roundoff allowance. A
+                        // distant eye must not make a real gap disappear.
+                        let gap = z - hit.distance * dot(dir, frame.forward);
+                        if gap > 32. * f64::EPSILON * z || (gap > 0. && !incident(&hit)) {
+                            return Ok(());
                         }
                     }
                     view.colors[k] = color;
-                });
+                    Ok(())
+                })?;
             }
         }
+        Ok(())
     }
+}
+
+// Cull only behind a continuous foreground face. Four nearer centers on
+// different faces could straddle a gap or the far side of a steep sheet.
+fn behind_surface([x, y, z]: Point, frame: &Frame, view: &View) -> bool {
+    let [w, h] = frame.size;
+    if x < 0. || y < 0. || x >= (w - 1) as f64 || y >= (h - 1) as f64 {
+        return false;
+    }
+    let k = y as usize * w + x as usize;
+    let first = view.samples[k];
+    [k, k + 1, k + w, k + w + 1].into_iter().all(|i| {
+        let s = view.samples[i];
+        // Ray distance bounds axial depth from above, even in perspective.
+        z - s.depth > 32. * f64::EPSILON * z
+            && s.part == first.part
+            && s.face == first.face
+            && view.colors[i] != GHOST
+    })
 }
 
 // Scan the long axis so work is proportional to length even for diagonals.
@@ -138,8 +171,8 @@ fn stroke(
     [a, b]: [Point; 2],
     radius: f64,
     frame: &Frame,
-    mut paint: impl FnMut(usize, usize, f64),
-) {
+    mut paint: impl FnMut(usize, Point) -> Result<(), String>,
+) -> Result<(), String> {
     let d = sub(b, a);
     let len2 = d[0] * d[0] + d[1] * d[1];
     let u = usize::from(d[1].abs() > d[0].abs());
@@ -176,9 +209,10 @@ fn stroke(
                 a[2] + t * d[2]
             };
             let [x, y] = if u == 0 { [i, j] } else { [j, i] };
-            paint(x, y, z);
+            paint(y * frame.size[0] + x, [a[0] + t * d[0], a[1] + t * d[1], z])?;
         }
     }
+    Ok(())
 }
 
 // Two bits per polygon corner, including on dense wireframe previews.

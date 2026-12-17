@@ -152,7 +152,9 @@ pub struct Rays<'a> {
 }
 
 impl<'a> Rays<'a> {
-    pub fn cast(&self, origin: Point, dir: Point) -> Result<Option<(Hit<'a>, bool)>, String> {
+    // Both pixel centers and feature points see the selection first. Ghosts
+    // fill missed pixels but never occlude an edge of the selection.
+    pub fn selected_hit(&self, origin: Point, dir: Point) -> Result<Option<Hit<'a>>, String> {
         let mut hit = if let Some(Focus::Box { min, max }) = self.focus {
             self.clipped(origin, dir, *min, *max)?
         } else {
@@ -163,6 +165,11 @@ impl<'a> Rays<'a> {
         {
             h.face = s.source[h.face as usize];
         }
+        Ok(hit)
+    }
+
+    pub fn cast(&self, origin: Point, dir: Point) -> Result<Option<(Hit<'a>, bool)>, String> {
+        let hit = self.selected_hit(origin, dir)?;
         if hit.is_none()
             && let Some(ctx) = if self.ghost_box {
                 Some(&self.scene)
@@ -201,21 +208,31 @@ impl<'a> Rays<'a> {
             return Ok(None);
         }
         let pad = 32. * f64::EPSILON * near;
-        let start = near - pad;
-        let entry = add(origin, mul(dir, start));
-        let mut hit = self.scene.cast_ray(entry, dir)?;
-        if let Some(ref mut h) = hit {
-            // Moving a short ray at large coordinates can round its origin by
-            // more than a distance-relative tolerance. Test the actual point.
-            h.distance += dot(sub(entry, origin), dir);
+        let mut entry = add(origin, mul(dir, near - pad));
+        'cast: while let Some(mut hit) = self.scene.cast_ray(entry, dir)? {
             for i in 0..3 {
-                let scale = origin[i].abs().max(h.point[i].abs()).max(entry[i].abs());
-                let slack = 8. * f64::EPSILON * scale;
-                if h.point[i] < min[i] - slack || h.point[i] > max[i] + slack {
+                // The allowance belongs to the face, independent of camera distance.
+                let below = min[i] - hit.point[i] > 8. * f64::EPSILON * min[i].abs();
+                let above = hit.point[i] - max[i] > 8. * f64::EPSILON * max[i].abs();
+                if (below && dir[i] > 0.) || (above && dir[i] < 0.) {
+                    // A surface in the pad hid the selection. Retry once at the
+                    // inclusive entrance, clamping roundoff back onto the box.
+                    let next = std::array::from_fn(|j| {
+                        dir[j].mul_add(near, origin[j]).clamp(min[j], max[j])
+                    });
+                    if dot(sub(next, entry), dir) <= 0. {
+                        return Ok(None);
+                    }
+                    entry = next;
+                    continue 'cast;
+                }
+                if below || above {
                     return Ok(None);
                 }
             }
+            hit.distance += dot(sub(entry, origin), dir);
+            return Ok(Some(hit));
         }
-        Ok(hit)
+        Ok(None)
     }
 }

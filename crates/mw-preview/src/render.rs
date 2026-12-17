@@ -30,15 +30,24 @@ pub fn views(
         .clone()
         .map(|(name, m)| Ok((name, Surface::new(m, o, legend)?)))
         .collect::<Result<BTreeMap<_, _>, String>>()?;
-    let scene =
-        RayScene::build(included.map(|(name, m)| (name, subset.as_ref().map_or(m, |s| &s.mesh))))?;
+    let scene = RayScene::build(
+        included
+            .clone()
+            .map(|(name, m)| (name, subset.as_ref().map_or(m, |s| &s.mesh))),
+    )?;
     let ghost_box = o.ghost && matches!(o.focus, Some(Focus::Box { .. }));
-    let context = if o.ghost && !ghost_box && selected.is_some() {
+    let context = if !o.ghost || ghost_box || selected.is_none() {
+        None
+    } else if matches!(o.pass, Pass::Groups { .. }) {
+        // Only a partial group can leave context within this isolated part.
+        subset
+            .as_ref()
+            .map(|_| RayScene::build(included))
+            .transpose()?
+    } else {
         Some(RayScene::build(parts.iter().copied().filter(
             |(name, _)| subset.is_some() || Some(*name) != selected,
         ))?)
-    } else {
-        None
     };
     let rays = Rays {
         scene,
@@ -111,7 +120,7 @@ pub fn views(
             Pass::Lines => {
                 outlines(&mut view, frame);
                 for (&name, surface) in &surfaces {
-                    surface.lines(frame, ids[name], &rays, &mut view);
+                    surface.lines(frame, name, ids[name], &rays, &mut view)?;
                 }
             }
             _ => {}
