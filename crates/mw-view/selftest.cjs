@@ -5,8 +5,8 @@ const vm = require("node:vm");
 const assert = require("node:assert/strict");
 const html = fs.readFileSync(path.join(__dirname, "src/viewer.html"), "utf8");
 const script = html.split("<script>")[1].split("</script>")[0];
-const {selftest, cast, covered, onSurface, spotTolerance, blockBounds, BLOCK, zoomAt} = vm.runInNewContext(
-    script + "\n({selftest, cast, covered, onSurface, spotTolerance, blockBounds, BLOCK, zoomAt})", {TextEncoder, TextDecoder});
+const {selftest, cast, covered, onSurface, spotTolerance, blockBounds, BLOCK, zoomAt, orbitCamera, depthRange} = vm.runInNewContext(
+    script + "\n({selftest, cast, covered, onSurface, spotTolerance, blockBounds, BLOCK, zoomAt, orbitCamera, depthRange})", {TextEncoder, TextDecoder});
 
 // A two-sided sheet at z=3. The ray from (2,3,7) reaches the sheet halfway
 // to (2,3,-1). Put an unrelated block of triangles outside the ray first.
@@ -120,18 +120,45 @@ assert.equal(covered({...shown,meshes:[distant,blocker]},grazing,farPin),true);
 const smooth = {...distant,vertices:distant.vertices.slice()};
 for (const i of [3,9,15]) smooth.vertices.set([0,1,-.75],i);
 const smoothPin = {...farPin,...cast([smooth],[.2,.3,z+3],[0,0,-1]),camera:{eye:grazing}};
+assert.deepEqual([...smoothPin.normal],[-0,-1/Math.sqrt(2),1/Math.sqrt(2)]);
 assert.equal(covered({...shown,meshes:[smooth]},grazing,smoothPin),false);
 
-// A half-distance zoom moves the eye four units forward. A pinch can
-// simultaneously move the midpoint, with parallax set by the picked depth.
-const from = [.25,-.5];
-const start = {from,distance:8,pan:[1,-2],depth:6};
+// The surface is eight units ahead of the eye, two units nearer than
+// the middle. The same wheel step must halve the surface distance twice.
+const from = [.25,-.5], pivot = [3,5,7];
+const start = {from,pivot,distance:8,pan:[-2,4],centerDepth:10,surface:true};
 const wheel = zoomAt(start,from,.5,2);
 assert.equal(wheel.distance,4);
-assert.deepEqual([...wheel.pan],[2,-4]);
-assert.deepEqual([...zoomAt(start,[.5,0],.5,2).pan],[1.5,-5]);
-assert.deepEqual([...zoomAt({...start,depth:8},[.5,0],.5,2).pan],[1,-6]);
-const limit = zoomAt({...start,distance:32,depth:30},from,.01,25);
-assert.equal(limit.distance,26.5);
-assert.deepEqual([...limit.pan],[2.375,-4.75]);
+assert.deepEqual([...wheel.pan],[-1,2]);
+const closer = zoomAt({...start,...wheel,centerDepth:6},from,.5,2);
+assert.equal(closer.distance,2);
+assert.deepEqual([...closer.pan],[-.5,1]);
+assert.deepEqual([...zoomAt(start,[.5,0],.5,2).pan],[-2,0]);
+const limit = zoomAt(start,from,0,2);
+assert.equal(limit.distance,1/128);
+assert.deepEqual([...limit.pan],[-1/512,1/256]);
+const stopped = zoomAt({...start,...limit,centerDepth:2+1/128},from,.5,2);
+assert.equal(stopped.distance,limit.distance);
+assert.deepEqual([...stopped.pan],[...limit.pan]);
+assert.equal(zoomAt(start,from,Infinity,2).distance,198);
+const empty = {...start,surface:false,distance:32,centerDepth:32,pan:[1,-2]};
+const guardZoom = zoomAt(empty,from,.01,25);
+assert.equal(guardZoom.distance,26.5);
+assert.deepEqual([...guardZoom.pan],[2.375,-4.75]);
+assert.equal(zoomAt({...empty,centerDepth:-1},from,.5,25).distance,32);
+
+// A quarter turn and a tilt keep the pivot at the same screen offsets.
+assert.deepEqual([...orbitCamera(wheel,0,0).eye],[2,1,9]);
+const turned = orbitCamera(wheel,Math.PI/2,0);
+assert.ok(turned.eye.every((x,i)=>Math.abs(x-[7,4,9][i])<1e-14));
+for (const c of [turned,orbitCamera(wheel,1,.4)]) {
+    const along = axis => axis.reduce((sum,v,i)=>sum+v*(pivot[i]-c.eye[i]),0);
+    assert.ok(Math.abs(along(c.right)-1)<1e-14);
+    assert.ok(Math.abs(along(c.up)+2)<1e-14);
+    assert.ok(Math.abs(along(c.back)+4)<1e-14);
+}
+assert.deepEqual([...depthRange(0)],[1/65536,1.01]);
+assert.deepEqual([...depthRange(3)],[1.99,4.01]);
+assert.deepEqual([...depthRange(100)],[98.99,101.01]);
+assert.deepEqual([...depthRange(-2)],[1/65536,1/256]);
 console.log(selftest());

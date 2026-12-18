@@ -42,10 +42,10 @@ canvas:active {cursor:grabbing}
 .marker[data-hidden=true] {opacity:.46;border-style:dashed;box-shadow:none}
 .marker.draft {box-shadow:0 0 0 6px #2356dc33}
 #guide,#info {position:absolute;left:22px;bottom:20px;color:var(--muted);font-size:14px}
-#info,#reset,nav,form {background:white;border-radius:12px;box-shadow:0 2px 9px #1a294013}
+#info,:where(#tools) button,nav,form {background:white;border-radius:12px;box-shadow:0 2px 9px #1a294013}
 #info {padding:9px 14px;color:inherit;max-width:calc(100% - 44px);overflow-wrap:anywhere}
-#reset {position:absolute;right:18px;top:18px}
-#message {position:absolute;top:20px;left:22px;padding:9px 0;max-width:calc(100% - 175px);color:var(--muted);font-weight:550}
+#tools {position:absolute;right:18px;top:18px;display:flex;gap:8px}
+#message {position:absolute;top:20px;left:22px;padding:9px 0;max-width:calc(100% - 265px);color:var(--muted);font-weight:550}
 #message.error,#failure {background:white;color:#9a2c24;border-radius:10px;padding:12px;z-index:3;pointer-events:auto}
 #failure {padding:0;font-size:14px}
 nav {position:absolute;top:16px;left:50%;transform:translateX(-50%);padding:4px;gap:2px}
@@ -82,10 +82,12 @@ textarea {background:var(--field);border:1px solid var(--line);border-radius:8px
   #toggle {padding:0 8px;gap:5px}
   #toggle span,#reset span,#mouse {display:none}
   #touch {display:inline}
-  #reset {padding:0;top:10px;right:12px}
+  #tools {top:10px;right:12px;gap:6px}
+  #reset {padding:0}
+  #facets {padding:0 10px}
   #guide {font-size:12px;left:0;right:0;text-align:center;bottom:12px}
   #info {left:12px;bottom:12px;font-size:13px}
-  #message {font-size:13px;left:14px;top:12px;max-width:calc(100% - 84px)}
+  #message {font-size:13px;left:14px;top:12px;max-width:calc(100% - 150px)}
   nav {top:8px;padding:2px}
   main {flex-direction:column}
   aside {width:100%;height:min(42dvh,360px);border:0;border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom)}
@@ -99,6 +101,7 @@ textarea {background:var(--field);border:1px solid var(--line);border-radius:8px
   form {width:calc(100% - 18px);padding:12px}
   #stage:has(form:not([hidden])) #guide {display:none}
 }
+@media(max-width:1120px) {nav {left:12px;transform:none}}
 @media(max-width:370px) {.brand span {display:none}}
 @media(max-height:520px) {
   #guide {display:none}
@@ -123,7 +126,10 @@ textarea {background:var(--field);border:1px solid var(--line);border-radius:8px
     <nav id="compare" aria-label="Compare revisions" hidden>
       <button id="before">Before</button><button id="after">After</button>
     </nav>
-    <button id="reset" aria-label="Reset view"><svg viewBox="0 0 24 24"><path d="M4 4v6h6M4 10a8.3 8.3 0 1 1 1 6"/></svg><span>Reset view</span></button>
+    <div id="tools">
+      <button id="facets" aria-pressed="false">Facets</button>
+      <button id="reset" aria-label="Reset view"><svg viewBox="0 0 24 24"><path d="M4 4v6h6M4 10a8.3 8.3 0 1 1 1 6"/></svg><span>Reset view</span></button>
+    </div>
     <form id="editor" hidden>
       <label for="note">What needs to change?<small id="part"></small></label>
       <textarea id="note" rows="3" required></textarea>
@@ -157,7 +163,7 @@ const toGlb = ([x,y,z]) => [x,z,-y];
 const STRIDE = 6;
 const clamp = (n,a,b) => Math.max(a,Math.min(n,b));
 
-// Only the interleaved, flat-normal GLB layout written by mw-io.
+// Only the interleaved GLB layout written by mw-io.
 // Share positions across face groups. Every index range uses the same buffer view.
 function readModel(bytes, revision) {
   const header = new DataView(bytes), size = header.getUint32(12,true);
@@ -270,9 +276,9 @@ function firstHit(parts,eye,direction,skipPart) {
 function cast(parts,eye,direction) {
   const hit=firstHit(parts,eye,direction);
   if (!hit) return null;
-  const {part,index,distance}=hit, i=part.indices[index]*STRIDE;
+  const {part,index,distance}=hit;
   return {part:part.name,point:plus(eye,times(direction,distance)),
-          normal:unit(fromGlb(part.vertices.subarray(i+3,i+6)))};
+          normal:unit(fromGlb(triangle(part,index).normal))};
 }
 
 // Allow for roundoff both along the ray and when adding a distant part origin.
@@ -347,14 +353,31 @@ function covered(model,eye,pin) {
          spotTolerance(pin.point,ray)*part.metersPerUnit;
 }
 
-// Screen offsets are in units of depth. A fixed pointer needs the same pan
-// correction at every depth. A moving midpoint also needs the picked depth.
+// The pivot is fixed in the model. Its offset from the optical axis is fixed
+// in camera coordinates, so turning preserves its pixel even off center.
+function orbitCamera({pivot,distance,pan},yaw,pitch) {
+  const right=[Math.cos(yaw),Math.sin(yaw),0];
+  const back=[Math.sin(yaw)*Math.cos(pitch),-Math.cos(yaw)*Math.cos(pitch),Math.sin(pitch)];
+  const up=cross(back,right);
+  const target=plus(pivot,plus(times(right,pan[0]),times(up,pan[1])));
+  return {right,back,up,target,eye:plus(target,times(back,distance))};
+}
+
+// Distances are measured along the optical axis. Keep the old sphere guard
+// on a miss. Inside it a miss may back out or pan, but never advance.
 function zoomAt(start,to,factor,radius) {
-  const distance=clamp(start.distance*factor,radius*1.06,radius*100);
-  const travel=start.distance-distance;
-  // Follow the midpoint at the picked depth, then offset the zoom at its new position.
-  const pan=start.pan.map((p,i)=>p+(start.from[i]-to[i])*start.depth+to[i]*travel);
-  return {distance,pan};
+  const {pivot,from,distance,pan,centerDepth,surface}=start;
+  const min=surface?radius/256:Math.max(radius/256,distance+1.06*radius-centerDepth);
+  const max=distance+100*radius-centerDepth;
+  const next=clamp(distance*factor,Math.min(min,distance),Math.max(max,distance));
+  // Follow the moving midpoint at the pivot depth as well as zooming.
+  return {pivot,distance:next,pan:pan.map((p,i)=>p+(from[i]*distance-to[i]*next))};
+}
+
+// Enclose both revisions along the actual viewing direction, in sphere radii.
+// Inside the bounds reserve just 1/256 of the closest zoom depth for clipping.
+function depthRange(centerDepth) {
+  return [Math.max(1/65536,centerDepth-1.01),Math.max(1/256,centerDepth+1.01)];
 }
 
 function selftest() {
@@ -386,7 +409,7 @@ const phone=matchMedia("(max-width:850px)");
 const fov=35, tangent=Math.tan(Math.PI*fov/360);
 let scene, records, current, renderer, center, radius, draft;
 // shown is the camera of the last picture. Picks and markers must use it.
-let yaw, pitch, distance, panX, panY, autoFit, shown, pending=false;
+let yaw, pitch, orbit, autoFit, shown, pending=false;
 
 function webgl() {
   const gl=canvas.getContext("webgl2",{antialias:true});
@@ -406,23 +429,23 @@ function webgl() {
     uniform vec3 right,up,back,offset;
     uniform float toView;
     uniform vec4 projection;
-    out vec3 n;
+    out vec3 n,p;
     vec3 camera(vec3 v) {return vec3(dot(v,right),dot(v,up),dot(v,back));}
     vec3 fromGlb(vec3 v) {return vec3(v.x,-v.z,v.y);}
     void main() {
-      // View space has the eye at its origin and the sphere around the models at radius 1,
-      // so 32-bit depth stays precise at any model size.
-      vec3 p=camera(offset+fromGlb(position)*toView);
+      p=camera(offset+fromGlb(position)*toView);
       gl_Position=vec4(p.xy*projection.xy,-p.z*projection.z+projection.w,-p.z);
       n=camera(fromGlb(normal));
     }`);
   shader(gl.FRAGMENT_SHADER,`
     precision highp float;
-    in vec3 n;
+    in vec3 n,p;
+    uniform bool facets;
     uniform vec3 base;
     out vec4 color;
     void main() {
-      vec3 normal=normalize(gl_FrontFacing?n:-n);
+      // Screen-space derivatives already face the eye on either side.
+      vec3 normal=normalize(facets?cross(dFdx(p),dFdy(p)):(gl_FrontFacing?n:-n));
       float key=max(0.,dot(normal,normalize(vec3(-0.5,0.85,0.45))));
       float fill=max(0.,dot(normal,normalize(vec3(0.7,0.4,-0.5))));
       float rim=pow(1.-clamp(normal.z,0.,1.),3.);
@@ -449,8 +472,8 @@ function webgl() {
   return (model,camera) => {
     gl.viewport(0,0,canvas.width,canvas.height);
     gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
-    // Depth just encloses that sphere, in the same view units.
-    const near=distance/radius-1.01, far=distance/radius+1.01;
+    gl.uniform1i(loc("facets"),$("facets").getAttribute("aria-pressed")==="true");
+    const [near,far]=depthRange(dot(minus(camera.eye,center),camera.back)/radius);
     gl.uniform4f(loc("projection"),canvas.height/canvas.width/tangent,1/tangent,
       (far+near)/(far-near),-2*far*near/(far-near));
     for (const axis of ["right","up","back"]) gl.uniform3fv(loc(axis),camera[axis]);
@@ -466,18 +489,12 @@ function webgl() {
 }
 
 function camera() {
-  const right=[Math.cos(yaw),Math.sin(yaw),0];
-  const back=[Math.sin(yaw)*Math.cos(pitch),-Math.cos(yaw)*Math.cos(pitch),Math.sin(pitch)];
-  const up=cross(back,right);
-  const target=plus(center,plus(times(right,panX),times(up,panY)));
-  return {right,back,up,target,eye:plus(target,times(back,distance))};
+  return orbitCamera(orbit,yaw,pitch);
 }
 
-// Pan only parallel to the image plane. Keep the eye outside the sphere
-// enclosing both revisions at every orbit angle, even after a pan.
 function reset() {
-  // Only the axes of this first camera are used. The distance follows from the fit.
-  yaw=.58; pitch=.48; panX=panY=0; distance=radius*4;
+  yaw=.58; pitch=.48;
+  orbit={pivot:center,distance:radius*4,pan:[0,0]};
   const c=camera(), aspect=canvas.clientWidth/canvas.clientHeight;
   let fit=radius*1.12;
   for (const model of [scene.before,scene.after]) {
@@ -491,7 +508,7 @@ function reset() {
       }
     }
   }
-  distance=fit; autoFit=true;
+  orbit.distance=fit; autoFit=true;
   draw();
 }
 
@@ -578,28 +595,36 @@ function inspect(hit) {
   $("guide").hidden=!!hit;
 }
 
+function anchor(x,y) {
+  // Wheel events can arrive faster than redraws. Pick with the latest eye.
+  const c=camera(), from=screenOffset(x,y), hit=pick(x,y,c);
+  const centerDepth=dot(minus(c.eye,center),c.back);
+  if (!hit) return {...orbit,from,centerDepth,surface:false};
+  const distance=dot(minus(c.eye,hit.point),c.back);
+  return {pivot:hit.point,distance,pan:times(from,-distance),from,centerDepth,surface:true};
+}
+
 function zoom(start,to,factor) {
-  autoFit=false;
   const next=zoomAt(start,to,factor,radius);
-  distance=next.distance;
-  [panX,panY]=next.pan;
+  // A wheel step uses the same offset object twice. Ignore tiny roundoff
+  // at a stop, but always apply a pinch returning to its starting span.
+  if (to===start.from && Math.abs(next.distance-start.distance)<=radius*1e-12) return;
+  autoFit=false;
+  orbit=next;
   redraw();
 }
 function move(dx,dy) {
-  const k=2*tangent*distance/canvas.clientHeight;
-  panX-=dx*k;panY+=dy*k;
+  const k=2*tangent*orbit.distance/canvas.clientHeight;
+  orbit.pan[0]-=dx*k;orbit.pan[1]+=dy*k;
 }
 
 function gestures() {
   const pointers=new Map(), surface=$("surface");
-  let tap=false, start, pan, hover, pinch, marker;
+  let tap=false, start, pan, hover, pinch, marker, cursor;
   const midpoint=()=>times(plus(...pointers.values()),.5);
   const span=()=>norm(minus(...pointers.values()));
-  const anchor=(from,depth=distance)=>({from,depth,distance,pan:[panX,panY]});
   function beginPinch() {
-    const point=midpoint(), c=camera(), hit=pick(...point,c);
-    const depth=hit?dot(minus(c.eye,hit.point),c.back):distance;
-    pinch={...anchor(screenOffset(...point),depth),span:span()};
+    pinch={...anchor(...midpoint()),span:span()};
   }
   surface.oncontextmenu=e=>e.preventDefault();
   surface.onwheel=e=>{
@@ -607,14 +632,19 @@ function gestures() {
     if (draft) return;
     tap=false;
     inspect(null);
-    const from=screenOffset(e.clientX,e.clientY);
-    zoom(anchor(from),from,Math.exp(e.deltaY*(e.deltaMode ? .04 : .0015)));
+    // Edge rounds wheel coordinates down to whole CSS pixels. A fraction
+    // lost here can grow to hundreds of pixels during a close approach.
+    const point=[e.clientX,e.clientY];
+    const samePixel=cursor && cursor.every((v,i)=>Math.floor(v)===point[i]);
+    const wheel=anchor(...(samePixel?cursor:point));
+    zoom(wheel,wheel.from,Math.exp(e.deltaY*(e.deltaMode ? .04 : .0015)));
     if (pointers.size===2) beginPinch();
   };
   surface.onpointerdown=e=>{
     if (draft) return;
     surface.setPointerCapture(e.pointerId);
     start=[e.clientX,e.clientY];
+    if (e.pointerType==="mouse") cursor=start;
     pointers.set(e.pointerId,start);
     marker=e.target.pin;
     if (pointers.size===2) beginPinch();
@@ -625,6 +655,7 @@ function gestures() {
   surface.onpointermove=e=>{
     if (draft) return;
     const point=[e.clientX,e.clientY], prev=pointers.get(e.pointerId);
+    if (e.pointerType==="mouse") cursor=point;
     if (!prev) {
       if (e.pointerType==="mouse" && !pointers.size) {
         cancelAnimationFrame(hover);
@@ -653,7 +684,7 @@ function gestures() {
     return true;
   }
   surface.onpointercancel=e=>{release(e);tap=false};
-  surface.onpointerleave=()=>{cancelAnimationFrame(hover);inspect(null)};
+  surface.onpointerleave=()=>{cursor=null;cancelAnimationFrame(hover);inspect(null)};
   surface.onpointerup=e=>{
     if (!release(e) || !tap || draft) return;
     tap=false;
@@ -669,16 +700,14 @@ function showPanel(open) {
   $("toggle").setAttribute("aria-expanded",open);
 }
 
-// Return to the view a note was made from. The orbit keeps its target on the plane
-// through the center that faces the eye. Slide the saved target onto that plane along
-// the view direction and lengthen the distance by the same amount.
+// The stored eye and direction define the picture. Orbit a recalled detail
+// about the note itself, keeping the original center for a fitted camera.
 function recall(pin) {
   const {eye,target}=pin.camera, back=unit(minus(eye,target));
   yaw=Math.atan2(back[0],-back[1]);pitch=clamp(Math.asin(clamp(back[2],-1,1)),-1.55,1.55);
-  distance=Math.max(radius*1.06,norm(minus(eye,target)));
-  const axes=camera(), offset=minus(target,center);
-  panX=dot(offset,axes.right);panY=dot(offset,axes.up);
-  distance=Math.max(radius*1.06,distance+dot(offset,back));
+  const pivot=target.every((x,i)=>x===center[i])?center:pin.point;
+  const offset=minus(eye,pivot), {right,up}=camera();
+  orbit={pivot,distance:dot(offset,back),pan:[dot(offset,right),dot(offset,up)]};
   autoFit=false;
   draw();
 }
@@ -841,6 +870,10 @@ async function openReview() {
   $("toggle").onclick=()=>showPanel(panel.hidden);
   $("close").onclick=()=>showPanel(false);
   $("reset").onclick=reset;
+  $("facets").onclick=({currentTarget:button})=>{
+    button.setAttribute("aria-pressed",button.getAttribute("aria-pressed")!=="true");
+    redraw();
+  };
   $("cancel").onclick=cancel;
   $("note").oninput=validate;
   form.onsubmit=e=>{

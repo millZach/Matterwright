@@ -1,7 +1,9 @@
 # mw-view
 
 Open a link, turn the model and tap a surface. Zoom keeps the spot under your pointer
-or between your fingers. The page saves each note and picture immediately. Tap a pin
+or between your fingers. Drag to turn around that spot. **Reset view** fits the model
+and restores the center of rotation. Switch on **Facets** to see the flat triangles
+of a smooth surface. The page saves each note and picture immediately. Tap a pin
 or anywhere on its note card to return to the saved view. Covered pins look faint
 but still respond to a tap. Before and After share the view and keep earlier pins in
 place. In After, a pin under its own part's new surface stays solid from the side you
@@ -21,9 +23,20 @@ mw review --stop
 These are design choices. See [the engine](../mw-engine/README.md) and
 [decision 0026](../../docs/adr/0026-review-viewer.md).
 
-- Write a verified, flat-shaded GLB to `model_path(root, id)`. Call `describe` to publish
+- Write a verified GLB to `model_path(root, id)`. Call `describe` to publish
   the units, bounds and size for each part. The file states its scale and the page undoes it.
   A unit label that GLB export does not know is carried one to one.
+- Only the review GLB uses a fixed smoothing angle of 30 degrees. Creases and sharper
+  bends stay crisp. Facets starts off and applies to both revisions. The shader takes
+  screen derivatives of view-space position for flat shading without another buffer.
+  A tap always records the geometric normal from the triangle's three corners.
+- Zoom multiplies depth to the picked surface down to 1/256 of the joint bounds'
+  radius. At the chosen 35-degree field of view even a detail one hundredth of the
+  diagonal can fill the view, with room to inspect its edges. The pivot stays at the
+  same pixel when turning. Recalling a close note uses its point as the pivot.
+  Background zoom stops at 1.06 radii from the center plane or stays put if already
+  closer. Zoom out stops at 100 radii. The depth range follows the bounds projected
+  along the view, with a near floor of 1/65,536 radius for close inspection.
 - `start` launches or reuses a server and returns a URL and process ID. `serve` runs
   inside that child. The default is loopback on a free port. To change the binding,
   `stop` first, then pass `--address <ip:port>`. With a wildcard IP the URL uses loopback.
@@ -61,6 +74,31 @@ These are design choices. See [the engine](../mw-engine/README.md) and
   screenshots use the optional [Edge driver](../../tools/review_drive.py).
 
 ## Measurements
+
+This project measured Windows release builds before (`5dce3c2`) and after close
+zoom and smooth shading. Each column shows the median of three fresh headless Edge
+launches with software WebGL on one laptop. Working sets in MiB count shared pages
+in every process. Each model was open alone, before notes, in the order shown.
+
+| Page | Browser before | Browser after | Server before | Server after |
+| --- | ---: | ---: | ---: | ---: |
+| Empty tab | 446.14 | 455.28 | — | — |
+| Plug gauge | 542.20 | 548.91 | 6.75 | 6.75 |
+| [Benchmark One](../mw-bench/README.md), 516,096 faces | 677.43 | 612.33 | 6.72 | 6.74 |
+
+For One, preparing the review GLB took 823.1 ms before and 1,144.6 ms after.
+The one-shot process peaked at 97.46 and 144.97 MiB respectively. This includes
+launch, mesh evaluation, writing, verification and server startup. The extra peak
+ends when that process exits. The server working set excludes it.
+
+Turning with ten pins, the median redraw callback took 1.1 ms before and 1.3 ms
+after on the gauge, and 1.4 ms before and 1.8 ms after on One. Median frame intervals
+including painting and input rose from 24.55 to 29.10 ms and 276.45 to 342.20 ms
+respectively. Timing varied with system load. One's new frame intervals ranged
+from 252.25 to 377.70 ms across runs. The browser figures also vary with prior
+activity and graphics backend.
+
+### Earlier measurements
 
 This project measured a release build on one Windows laptop with one dedicated headless
 Edge instance using software WebGL. The table sums the browser processes, including

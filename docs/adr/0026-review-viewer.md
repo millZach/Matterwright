@@ -9,7 +9,20 @@ The agent needs to distinguish a near hit from a bad pick without trusting the b
 Serve one embedded page. Its WebGL 2 reader handles only the GLB layout that Matterwright
 writes and reopens. The browser draws both sides, casts a ray through the tap and reverses
 the exporter's axis and unit conversion. It records the original view and a small PNG.
-Before and After share the camera and the original pin coordinates.
+Before and After share the camera, shading mode and original pin coordinates.
+
+Use the surface under the pointer or pinch midpoint as the pivot. Scale its depth on
+each step and keep its screen position during a turn. This lets the eye move inside
+the model bounds without crossing the picked face. Over empty space retain the old
+guard outside the bounds and allow no further approach from inside. Reset restores
+the model center. A pin still needs only the eye, target and up vector to recover
+that view. A recalled close view turns about the pinned spot.
+
+For the review GLB only, use the exporter's crease-aware smoothing with a chosen
+threshold of 30 degrees. **Facets** derives a face normal from the screen derivatives
+of view-space position. This avoids storing a second normals buffer. Picking always
+takes the cross product of the hit triangle's edges, so shading cannot change the
+saved side or the visibility test.
 
 Start a review server on demand. Give each link a random token scoped to its revision or
 pair. Bind to loopback by default. Stream files from the project and save evidence there.

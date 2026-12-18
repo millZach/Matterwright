@@ -61,7 +61,7 @@ impl Engine {
         // export does not know is carried one to one.
         let options = mw_io::ExportOptions {
             meters_per_unit: Some(mw_io::meters_per_unit(units).unwrap_or(1.)),
-            ..Default::default()
+            smooth_angle_degrees: Some(30.),
         };
         let (_, meshes) = self.write_glb(id, scene, &mw_view::model_path(&root, id), options)?;
         let model = Description {
@@ -134,4 +134,42 @@ impl Engine {
             json!({"revision":revision,"units":scene.settings().units,"pins":pins,"answers":answers}),
         )
     }
+}
+
+#[test]
+fn review_model_smooths_a_gentle_fold_and_keeps_a_right_angle() {
+    let root = std::env::temp_dir().join(format!("mw-review-fold-{}", std::process::id()));
+    fs::create_dir(&root).unwrap();
+    let mut engine = Engine::open(&root, crate::Options::default()).unwrap();
+    // An open sheet. The first triangle meets the second along X and the third along Y.
+    let script = "sheet=mesh vertices=[[0,0,0],[1,0,0],[0,1,0],[0,-1,0.25],[0,0,1]] \
+                  faces=[[0,1,2],[1,0,3],[0,2,4]]\npart fold=sheet\n";
+    let recipe = mw_lang::parse(script, engine.session.registry()).unwrap();
+    let scene = engine.session.prepare(recipe).unwrap();
+    let id = engine.session.save_revision(&scene, None).unwrap();
+    fs::create_dir(root.join("review")).unwrap();
+    // Publishing the model requires both in-memory and on-disk GLB verification.
+    engine.review_model(id, &scene).unwrap();
+    let bytes = fs::read(mw_view::model_path(&root, id)).unwrap();
+    fs::remove_dir_all(root).unwrap();
+
+    // Read the same interleaved GLB layout as the page, in triangle corner order.
+    let word = |i| u32::from_le_bytes(bytes[i..i + 4].try_into().unwrap()) as usize;
+    let end = 20 + word(12);
+    let doc: Value = serde_json::from_slice(&bytes[20..end]).unwrap();
+    let view = |i: usize| end + 8 + doc["bufferViews"][i]["byteOffset"].as_u64().unwrap() as usize;
+    let normal = |corner: usize| {
+        let start = view(1) + 24 * word(view(0) + 4 * corner) + 12;
+        [0, 4, 8].map(|offset| {
+            let i = start + offset;
+            f32::from_le_bytes(bytes[i..i + 4].try_into().unwrap())
+        })
+    };
+    assert_eq!(normal(0), normal(4));
+    assert_eq!(normal(1), normal(3));
+    let [x, y, z] = normal(0);
+    assert!(x == 0. && y > 0.9 && z < -0.1); // Between the faces in GLB's Y-up frame.
+    assert_eq!(normal(2), [0., 1., 0.]);
+    assert_eq!(normal(6), [1., 0., 0.]);
+    assert_eq!(normal(7), [1., 0., 0.]);
 }
