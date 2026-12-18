@@ -2,18 +2,23 @@
 
 18 December 2026 · Research snapshot · [Grading rules](../eval/README.md) · [Grader decision](adr/0023-independent-grader.md)
 
-**Have the grader write down why each verdict holds, and let a small separate checker confirm it.** Then prove that checker, not the grader. The search code in [`distance.py`](../eval/tools/distance.py) can then contain any bug without a wrong `pass` or `fail` getting past the checker, as long as the checker is right and sees the right triangles.
+**Strengthen the tests first, because that is where the defects were. To prove the promise, have the grader write down why each verdict holds and let a small separate checker confirm it.** Then prove that checker, not the grader. The search code in [`distance.py`](../eval/tools/distance.py) can then contain any bug without a wrong `pass` or `fail` getting past the checker, as long as the checker is right and sees the right triangles and limits. The first table weighs what a step would have caught against its cost. The second is about the proof alone.
 
-| Rank | Route | Why here |
+| What to do first | Would have caught, of the seven findings [below](#what-has-to-be-proved) | Cost (estimate) |
 | --- | --- | --- |
-| 1 | **Certificates** for `surface_error` | Covers the hardest code at the lowest cost. Needs no new tool. Can check every real grade, where tests check chosen examples. |
-| 2 | **Property, differential and mutation tests** beside it | Not a proof. The only route likely to have caught the three most serious review findings (OBJ reading, rounded seats, spent budget), because they lay outside the bounds. |
-| 3 | **A Lean 4 proof of the checker** | Turns route 1 from "small enough to read" into a theorem. Mathlib already defines the Hausdorff distance. |
-| 4 | Dafny, or a Rust port with Verus | Fallbacks for step 3. Dafny has the better published record with models. Verus needs a trusted or very young big-integer library. |
-| 5 | A proof of the whole grader, in any tool | About 17,000 lines of proof by the estimate [below](#effort). Most of it would cover search code that route 1 makes harmless. |
-| 6 | Verifying the Python as written, or Rattle | No Python tool found here can state the theorem. Rattle runs only on Linux and is an unmaintained preview. |
+| 1. **Property and differential tests** | Three, among them the most serious: OBJ reading, rounded seats, spent budget. Two more in part or with a test aimed at them | One pull request |
+| 2. **Certificates** for `surface_error` | None. They insure against a wrong bound, which nobody has seen. Finished trials used only the [simplest bounds](#which-rules-settle-real-comparisons) | One pull request for those bounds, two or three more for the rest |
+| 3. Mutation tests | One likely, one possible. Best aimed at the checker once it exists | One pull request |
 
-**First step, one pull request.** Add a checker of about 150 lines that shares no code with `distance.py`. Let `hausdorff2` record a witness for each `fail` above the upper limit, and for each `pass` settled by matching or paired faces, a parallelogram or one target triangle. That covers all 14 surface rows of the finished trials [measured below](#which-rules-settle-real-comparisons). Run it in the tests only, change no verdict, and print how many rows it certified. Damage the witnesses on purpose and require the checker to refuse each one. [Details](#the-first-pull-request).
+| What it takes to prove the promise | Why |
+| --- | --- |
+| 1. **Certificates** | The only route that can check every real grade. Tests check chosen examples, and no test proves a bound. |
+| 2. **A proof of the checker** in Lean, Dafny or Isabelle | Turns "small enough to read" into a theorem. The tools are [tied](#established-proof-tools) until a small comparison. |
+| 3. Independent reading of files and limits | A certificate says nothing about the wrong triangles or the wrong limit. |
+| Not advised: a proof of the whole grader | About 17,000 lines of proof by the estimate [below](#effort), mostly for search code that certificates make harmless. |
+| Not advised: a Rust port, the Python as written, or Rattle | Verus needs a trusted or very young big-integer library. No Python tool found here can state the theorem. Rattle runs only on Linux and is an unmaintained preview. |
+
+**First step, one pull request.** Add the five properties under [Stronger testing](#stronger-testing). Those for OBJ comments, seats and flat sheets must each fail on the grader as it was before pull request 47, 48 or 57 fixed the defect. The [first certificate pull request](#the-first-certificate-pull-request) follows.
 
 ## What has to be proved
 
@@ -23,9 +28,9 @@ The promise has three layers. They need different evidence.
 2. **The input.** The integers in memory are the triangles in the file, after transforms, selection and clipping.
 3. **The bound.** Every reported interval encloses the true value, and the verdict follows from the interval.
 
-`no_evidence` is never a wrong verdict. A route that proves layer 3 therefore says nothing about a grader that gives up too early.
+`no_evidence` is never a wrong verdict. A proof of layer 3 therefore says nothing about a grader that gives up too early.
 
-**The reviews found no wrong bound.** This project's [pull request 47](https://github.com/millZach/Matterwright/pull/47), [48](https://github.com/millZach/Matterwright/pull/48), [57](https://github.com/millZach/Matterwright/pull/57) and [issue 50](https://github.com/millZach/Matterwright/issues/50) record defects in the other layers and in completeness. Route 1 insures against the worst defect, which has not been seen. Route 2 addresses the defects that have.
+**The reviews found no wrong bound.** This project's [pull request 47](https://github.com/millZach/Matterwright/pull/47), [48](https://github.com/millZach/Matterwright/pull/48), [57](https://github.com/millZach/Matterwright/pull/57) and [issue 50](https://github.com/millZach/Matterwright/issues/50) record defects in the other layers and in completeness. Certificates insure against the worst defect, which has not been seen. Tests address the defects that have.
 
 | Finding | Layer | Certificate | Proof of the whole grader | Property or differential test | Mutation test |
 | --- | --- | --- | --- | --- | --- |
@@ -35,7 +40,7 @@ The promise has three layers. They need different evidence.
 | 48: a fold of zero thickness passes `footprint` | Rule | No | No. Writing the theorem may raise the question | No | No |
 | 48: tests missed rounded supports and the limits of the fallback | Tests | No | Not needed | Partly | **Likely** |
 | 57: covered triangles spent refinement rounds, so a flat sheet ended as `no_evidence` | Completeness | No | Only with a second theorem about budgets | **Yes**, against the previous version, or with small budgets | Possible |
-| 57: a distance within about 10⁻⁶⁰ of a limit ends as `no_evidence` | Completeness | No | Only with that second theorem | Unlikely | No |
+| 57: a distance within about 10⁻⁶⁰ of a limit (the decimal places kept by the code) ends as `no_evidence` | Completeness | No | Only with that second theorem | Unlikely | No |
 
 These entries are this note's judgment. Nobody has replayed the old defects. The other notes on issue 50 concern cost, duplicated code and the assignment checker. No route here addresses them.
 
@@ -44,7 +49,7 @@ These entries are this note's judgment. Nobody has replayed the old defects. The
 A certifying algorithm returns a witness with each answer, and a checker confirms that the witness proves the answer. [McConnell, Mehlhorn, Näher and Schweitzer](https://people.mpi-inf.mpg.de/~mehlhorn/ftp/CertifyingAlgorithms.pdf) argue that for complex tasks only such algorithms are satisfactory. They report that the planarity test of the LEDA 2.0 library was wrong. LEDA has since gained checkers for its matching, network and basic geometric algorithms.
 
 - **Checkers are small.** The same paper gives 26 lines for the checker of a 280-line matching module, and 130 for a 900-line planarity module (reported by that project).
-- **Small is not proved.** A later group verified three LEDA checkers and [found the matching checker incorrect](https://arxiv.org/pdf/1301.7462). It did not test that the matching was a subset of the graph's edges. This is the argument for route 3.
+- **Small is not proved.** A later group verified three LEDA checkers and [found the matching checker incorrect](https://arxiv.org/pdf/1301.7462). It did not test that the matching was a subset of the graph's edges. This is the argument for proving the checker.
 - **The pattern scales.** The [LRAT format](https://arxiv.org/abs/1612.02353) adds hints to SAT solver proofs so that checkers certified in Coq and ACL2 can validate them fast.
 
 ### Upper bound: every point of A is near B
@@ -56,10 +61,9 @@ near(S, witness):                          # S is a triangle with corners p0, p1
   Face(t, W)         W has one row (a, b, c) per corner, integers >= 0, k = a+b+c > 0
                      with target triangle t = (t0, t1, t2) require for each corner
                      |k*p - (a*t0 + b*t1 + c*t2)|^2 <= D*k^2
-  Corner(q0, q1, q2) three points of B, each a triangle corner or a row as in Face,
-                     and integers s, r >= 0 in the header
-                     3*s^2 >= longest squared edge of S
-                     |pi - qi|^2 <= r^2 for each corner, and (s + r)^2 <= D
+  Corner(q0, q1, q2) three points of B, each a triangle corner or a row as in Face
+                     e = longest squared edge of S, d = largest |pi - qi|^2
+                     require e + 3*d <= 3*D  and  12*e*d <= (3*D - e - 3*d)^2
   Cut(edge, m, n, left, right)
                      split that edge at m/n with 0 < m < n, then check both halves
 ```
@@ -71,7 +75,7 @@ sum wi*|di|^2 - |sum wi*di|^2  =  sum over i<j of wi*wj*|di - dj|^2  >=  0
 ```
 
 - **Face.** Take `di = pi - qi`, where `qi` is the point of triangle `t` given by row `i`. A point of S and the point of `t` with the same weights differ by `sum wi*di`, whose squared length is at most the largest `|di|^2`.
-- **Corner.** Take `di = pi - x` for a point `x` of S. The left side is the mean squared distance to the corners, at most one third of the longest squared edge. Some corner is that close, and its point `qi` is at most `r` further.
+- **Corner.** Take `di = pi - x` for a point `x` of S. The left side is the mean squared distance to the corners, at most one third of the longest squared edge. Some corner is that close, and its point `qi` is at most `sqrt(d)` further. The test is `sqrt(e/3) + sqrt(d) <= sqrt(D)`, squared twice so that no root is needed. The checker computes `e` and `d` for each triangle. One shared pair of bounds in a header would be wrong: a triangle with long edges and exact witnesses and one with short edges and distant witnesses can each pass alone and fail together.
 - **Cut.** The two halves cover S by construction.
 
 Nearly every bound in today's grader is one of these.
@@ -91,37 +95,54 @@ Nearly every bound in today's grader is one of these.
 ### Lower bound: one point of A is far from all of B
 
 ```text
-far(p, groups):   p lies on a named triangle of A, given by integer weights
-                  each triangle of B belongs to a group with one integer direction u
+far(p, groups):   p = (a*s0 + b*s1 + c*s2) / k on a named triangle s of one surface,
+                  integers a, b, c >= 0 with k = a+b+c > 0
+                  every triangle of the other surface is in a group with an integer direction u
                   for each of its corners q:  u.(q - p) > 0  and  (u.(q - p))^2 > D*|u|^2
 ```
 
-Each corner lies beyond a plane at distance more than `sqrt(D)` from `p`, so the whole triangle does. One direction often serves all of B, for example when a bounding box moved. A strict inequality on finitely many triangles gives the strict bound that a `fail` needs.
+Each corner lies beyond a plane at distance more than `sqrt(D)` from `p`, so the whole triangle does. One direction often serves the whole surface, for example when a bounding box moved. The condition `u.(q - p) > 0` also rules out `u = 0`, which would satisfy the second one with `>=`. The surface of `p` can be either one, since the distance is symmetric.
 
-**Only the verdict needs a witness.** A `pass` is proved by `near` in both directions at the upper limit, plus `far` with `>=` at the lower limit if that is above zero. A `fail` above the limit is proved by one `far` beyond the outer upper limit. The slack also allows small weights in place of exact nearest points. The printed interval stays uncertified this way. To certify it too, run the same rules at its two ends, with `>=` in `far`. Those witnesses need finer weights and sometimes more pieces.
+### What each verdict needs
 
-**A `fail` below a lower limit needs `near`, not `far`.** It claims that the whole distance is too small. Let `D` be the square of the outer lower limit. The witness is `near` in both directions, for every pair of parts, with `<` in place of `<=` against `D`: `< D*k^2` in `Face` and `(s + r)^2 < D` in `Corner`. There are finitely many records, so the largest of their bounds is also below `D`. No current assignment sets a lower limit above zero on this check.
+The checker must use the same limits as `grade.py`. For a length range, [`accepted`](../eval/tools/grade.py) widens the limits by the export allowance, which can involve an irrational square root. The *inner* limits use its lower bound and decide a `pass`. The *outer* limits use its upper bound, are widened again to the printed decimals, and decide a `fail`. Elsewhere the two are equal. The value is the largest distance over all pairs of parts and both directions.
 
-**An empty surface needs no distance.** Clipping can leave nothing of one surface, a `fail`, or of both, a `pass`. The checker only has to see the empty lists.
+| Verdict | Limits | Witness |
+| --- | --- | --- |
+| `pass` | Inner upper limit at least 0 | `near` for **every** pair in **both** directions, `D` = inner upper limit squared |
+| | Inner lower limit above 0 | Also `far` for **one** pair in **one** direction, with `>=` in the second condition, `D` = inner lower limit squared |
+| `fail` above | Outer upper limit at least 0 | `far` for **one** pair in **one** direction, `D` = outer upper limit squared |
+| | Outer upper limit below 0 | None. Every distance exceeds it |
+| `fail` below | Outer lower limit above 0 | `near` for **every** pair in **both** directions with `<` in place of `<=` against `D`, `D` = outer lower limit squared |
+| `fail`, one surface empty | Any | The two triangle lists of that pair, one empty |
+
+**Never square a negative limit.** With `min: 0` and an allowance, the outer lower limit is negative. Its square is positive, and a checker that used it would confirm a `fail` for two identical surfaces. A lower limit at or below 0 asks nothing and can never cause a `fail`.
+
+**Two empty surfaces have distance 0.** Clipping can leave nothing on either side. That pair then satisfies `near` without a witness and can never supply `far`. It does not make the row a `pass`. The limits and the other pairs still decide.
+
+**The strict `near` is sound** because there are finitely many records, so the largest of their bounds is also below `D`. No current assignment sets a lower limit above zero on this check. The slack allows small weights in place of exact nearest points. The printed interval stays uncertified this way. To certify it too, run the same rules at its two ends, with `>=` in `far`. Those witnesses need finer weights and sometimes more pieces.
 
 ### Which rules settle real comparisons
 
-This project **measured** this on 18 December 2026 with a throwaway instrumented copy of the grader. It counted the rule that settled each source triangle, in both directions. Statuses and values on the trials matched the unmodified grader, and the tests passed. The common box settled no row.
+This project **measured** this on 18 December 2026 with a throwaway instrumented copy of the grader at `e81d363`. It counted the rule that settled each source triangle, in both directions. Statuses and values on the trials matched the unmodified grader. The test rows come from 38 tests chosen by reading, not from the whole suite.
 
 | | Finished trials | Grader tests |
 | --- | ---: | ---: |
-| Rows that reach the distance code | 14, all `pass` | 72: 55 `pass`, 11 `fail`, 6 out of budget |
-| `pass` rows settled without projection or bisection | 14 of 14 | 43 of 55 |
-| `pass` rows that need projection / bisection | 0 / 0 | 10 / 3, one needs both |
-| Source triangles in `pass` rows | 589,292 | 4,960, of which 4,096 in one dense test |
-| Matching face, or pairing of sorted triangles | 100% | 544 |
-| Parallelogram / one target triangle | 0 / 0 | 88 / 16 |
-| Nearby vertices with the edge term (`Corner`) | 0 | 4,096, all in the dense test |
-| Projection / bisection | 0 / 0 | 196 / 20 |
+| Rows that reach the distance code | 14, all `pass` | 135: 116 `pass`, 13 `fail`, 6 out of budget |
+| `pass` rows that need only `Face` and the parallelogram `Cut` | 14 of 14 | 100 of 116 |
+| `pass` rows that need `Corner` / projection / bisection | 0 / 0 / 0 | 1 / 13 / 3, one needs the last two |
+| Source triangles in `pass` rows | 589,292 | 11,072 |
+| Same triangle on both sides | 5,760 | 6,464 |
+| Pairing of the sorted triangles | 583,532 | 124 |
+| Nearby vertices that form a target face | 0 | 8 |
+| Parallelogram / one target triangle | 0 / 0 | 88 / 46 |
+| Nearby vertices with the edge term (`Corner`) | 0 | 4,096, all in one dense test |
+| Projection / bisection | 0 / 0 | 226 / 20 |
 
-- **Real revisions kept their triangles.** Four rows compared identical surfaces. In the other ten, pairing the sorted triangles was enough. The nearest-point search, projection and bisection never ran. Certificates would so far have confirmed only the simplest bounds. Their value comes with revisions that change the triangles, so route 1 is cheap but not urgent.
-- **The sample is narrow.** It covers nine finished trials on three assignments, each comparing a first delivery with its revision. Two more finished trials have no revised delivery to compare. No row failed, and none compared a mirrored or supplied surface. The tests that do so often need projection, because the two sides are triangulated differently.
-- **The failures.** Ten of the 11 lie above the limit. Box extremes proved five, a nearest point three, and a point found by bisection two. `far` covers all ten. The other lies below a lower limit, and six of its eight triangles needed projection.
+- **Real revisions kept their triangles.** Four rows compared identical surfaces, and pairing settled the other ten. The nearest-point search, projection and bisection never ran.
+- **The sample is narrow.** The rows come from nine trials on `measured-locator` (4), `organic-molar` (4) and `organic-poppy` (6), each comparing a first delivery with its revision. Two more finished trials have no revised delivery. No row failed, and none compared a mirrored, supplied or newly meshed surface.
+- **Mirrored and supplied surfaces appear only in tests.** Projection was needed in 6 of 24 mirrored `pass` rows and 3 of 33 supplied ones. Ten tests grade hand-made models against eight of the nine assignments. Their ten mirrored city rows matched triangle for triangle, because the model was built as an exact mirror. Two of their 14 passing supplied rows needed projection. `verify_targets.py` checks the assignments' constants and reaches no surface comparison.
+- **The failures.** Twelve lie above the limit and `far` covers them. Box extremes proved seven, with one direction each. A nearest point proved three and a point found by bisection two. Those five need a direction for each target triangle, an extra pass. The last one lies below a lower limit and needed projection.
 
 ### Size and cost
 
@@ -130,23 +151,25 @@ All figures for 400,000 triangles are **estimates** for two surfaces of that siz
 | Witness | Bytes each | Total | Checking in Python |
 | --- | ---: | ---: | ---: |
 | `Face` at three corners of its target, one index and their order | 5 | 4 MB | about 0.3 s |
-| `Corner`, three 4-byte corner references | 13 | 10 MB | 0.5 to 1.5 s |
+| `Corner`, three 4-byte corner references | 13 | 10 MB | 0.7 to 0.9 s |
+| `Corner`, three points given by weights | 31 | 25 MB | not measured |
 | `Face`, one 4-byte index and nine 2-byte weights | 23 | 18 MB | 1.3 to 1.5 s |
 | Four pieces per triangle, three `Cut`s | about 104 | 83 MB | 5 to 6 s |
 | `far`, one shared direction | under 100 in all | under 1 KB | about 0.2 s |
 | `far`, a separate direction for each triangle | 12 | 5 MB | about 0.2 s |
 
-This project measured the per-record cost for this note with a throwaway script. It used 125,000 triangles with coordinates of about 32 bits, on one Windows laptop with Python 3.14 while other work was running. Repeated runs and one independent replication gave 0.7 to 1.9 µs for `Corner`, 1.6 to 1.9 µs for `Face` (one slow run took 2.6) and 0.4 to 0.6 µs for `far`. `Face` at three corners took 0.35 µs in this note's runs alone. The `Corner` loop tests all three edges of every triangle against `s`. Recomputing the longest edge and both roots for each triangle took 0.9 µs where the plain loop took 0.7. The top of the range comes from the replication, and the cause of the gap is not known. The table multiplies those figures. Decoding, wider coordinates and the fractions that clipping creates will add to them. For scale, this project [measured](../eval/README.md#surface-comparison-cost) 10 to 20 s to read both files of a similar pair and 2.5 to 7 s for its check.
+This project measured the per-record cost for this note with a throwaway script. It used 125,000 triangles with coordinates of about 32 bits, on one Windows laptop with Python 3.14 while other work was running. The best of three runs was 0.8 to 1.1 µs for `Corner` with the test above, 1.5 to 1.9 µs for `Face`, 0.35 µs for `Face` at three corners and 0.4 to 0.6 µs for `far`. An earlier independent run gave 1.9 µs for a `Corner` loop with shared bounds, against 0.7 here. The two loops do the same work and take the same time on the same data. The other data set has no zero differences and stores every point separately, which explains 0.9 against 0.7. The rest did not recur when the same script ran again (0.9), so other load on the machine is the likely cause. The table multiplies those figures. Decoding, wider coordinates and the fractions that clipping creates will add to them. For scale, this project [measured](../eval/README.md#surface-comparison-cost) 10 to 20 s to read both files of a similar pair and 2.5 to 7 s for its check.
 
-The checker can read witnesses as a stream, so a large one need not sit in memory. Neither the memory cost nor the time to produce witnesses has been measured.
+The checker can read witnesses as a stream, so a large one need not sit in memory. **Producing witnesses has no measured cost yet.** It cannot be measured before it is built. The grader sorts the triangles and settles them out of order, so recording needs an index back to the checker's order. The first certificate pull request must report added time and peak memory, with recording on and off, for a generated sheet of 409,600 triangles moved by 0.003 mm (pairing) and by more than the tolerance (`far`). The pull request that adds `Corner` must repeat it for the resampled pair in the [cost table](../eval/README.md#surface-comparison-cost).
 
 ### What stays trusted
 
-- The checker, until route 3, and Python's integers.
+- The checker, until it is proved, and the integers it computes with. A fault in the parser of the *witnesses* can only cause a refusal, because the rules hold for any witness. A separate process also needs a parser for the *triangles and limits*, and that one is trusted.
 - **The same triangles on both sides.** Reading, part selection, transforms, reflection and clipping happen before the certificate. A checker that reuses `glb.py`, `obj.py` and `clip` inherits their bugs. The OBJ finding of pull request 47 would have passed straight through. The paper's [section 6.2](https://people.mpi-inf.mpg.de/~mehlhorn/ftp/CertifyingAlgorithms.pdf) warns about this point.
-- **The limits.** The checker must compute `D` from the check file and the export allowance itself.
+- **The limits.** `D` rests on more than the check file. The allowance uses the largest stored coordinate, which the reader keeps from before the node transforms, and the boxes of the uncut parts. `ratio` uses the diagonal of the first delivery. Both need the common grid, the unit factors and the rounded square roots of `sqrt_bounds`. A checker that takes `D` from the grader trusts all of it.
+- **The compiled program.** See [big integers in Lean](#established-proof-tools).
 
-The 417,792-triangle pair from [pull request 57](https://github.com/millZach/Matterwright/pull/57) that runs out of budget stays undecided. A certificate records a proof that the grader found. It does not find new ones.
+The 417,792-triangle pair that runs out of budget, as measured in [pull request 57](https://github.com/millZach/Matterwright/pull/57), stays undecided. A certificate records a proof that the grader found. It does not find new ones.
 
 ### The other check kinds
 
@@ -159,16 +182,17 @@ The 417,792-triangle pair from [pull request 57](https://github.com/millZach/Mat
 | `contacts` on a plane | `Cut` trees in two dimensions, each piece inside one kept overlap. A miss is one uncovered point | Yes. Uses the same covering idea. |
 | `contours`, `occupied`, `radial_error`, widest section | Loops with crossing counts, or the list of events with a bound between neighbors | Later. Proving that no loop or event is missing is most of the work. |
 
-### The first pull request
+### The first certificate pull request
 
-1. Add the checker with `Face`, `Cut` and `far`, standard library only. Leave `Corner` out: no real row used it, and only one test row did.
-2. Record witnesses in `hausdorff2` behind an optional argument that defaults to off. Cover every `fail` above the limit, and a `pass` settled by matching or paired faces, a parallelogram or one target triangle. By the [counts above](#which-rules-settle-real-comparisons) that is all 14 real `pass` rows and 42 of 55 in the tests.
-3. Check witnesses for the surface comparisons that the existing tests already run. Count certified and uncertified rows.
-4. Corrupt each witness field in turn: a wrong index, a negative weight, a cut outside its edge, a missing triangle, a limit one step too small. The checker must refuse every one.
+1. Add the checker with `Face`, `Cut` and `far`, standard library only. An estimated 150 lines that share no code with `distance.py`.
+2. Compute inner and outer limits by the table under [What each verdict needs](#what-each-verdict-needs), including negative limits, empty surfaces and several pairs.
+3. Record witnesses in `hausdorff2` behind an optional argument that defaults to off. Cover every `fail` above the limit, and each `pass` settled by matching or paired faces, a parallelogram or one target triangle. Emit `far` for a `pass` with a lower limit above zero. Two test rows need that, and one axis direction serves both.
+4. Check witnesses for the surface comparisons that the existing tests already run. Count certified and uncertified rows and triangles.
+5. Corrupt each field in turn. The checker must refuse every one. *Geometry:* a wrong index, a negative weight, `k = 0`, a cut outside its edge, `u = 0`, a negative `u.(q - p)`, a limit one step too small. *Completeness:* a triangle missing from `near` or from the groups of `far`, a duplicate index that hides a skipped one, a missing direction, a missing pair of parts. *Types:* a boolean or a float where an integer belongs.
 
-A `fail` below a lower limit stays uncertified at first, because the one example needs projection. The second pull request records projection and adds the strict form of `near`. Mirrored and supplied surfaces need it most. `Corner` and bisection follow, for dense surfaces that were meshed again. After that `grade.py` can mark each row as certified. Making an uncertified `pass` count as `no_evidence` is a separate decision, to take once the share of certified rows is known.
+**Expected coverage.** All 14 real `pass` rows. In the tests, 100 of 116 `pass` rows, which hold 6,224 of 11,072 source triangles (56%, or 89% without the one dense test), and the 12 `fail` rows above the limit.
 
-**Estimate.** 300 to 500 changed lines including tests, one sitting for an agent and one review. Each kind added later is of similar size.
+**Later.** The second pull request records projection and adds the strict `near` for a `fail` below a lower limit, whose only example needs projection. `Corner` and bisection follow, for dense surfaces that were meshed again. After that `grade.py` can mark each row as certified. Making an uncertified `pass` count as `no_evidence` is a separate decision, to take once the share of certified rows is known. **Estimate:** 300 to 500 changed lines including tests, one sitting for an agent and one review. Each kind added later is of similar size.
 
 ## Established proof tools
 
@@ -186,20 +210,29 @@ Licenses, releases and activity come from each project's own pages or repository
 
 | Tool | License | Latest release | Windows | Material to build on | Models writing proofs |
 | --- | --- | --- | --- | --- | --- |
-| [Lean 4](https://github.com/leanprover/lean4), [Mathlib](https://github.com/leanprover-community/mathlib4) | Apache-2.0 | v4.37.1, 17 December 2026 | [Built and tested in its CI](https://lean-lang.org/doc/reference/latest/platforms/) | Hausdorff distance, [convexity of distance on a hull](https://github.com/leanprover-community/mathlib4/blob/master/Mathlib/Analysis/Normed/Module/Convex.lean), rationals, [arbitrary-precision integers](https://lean-lang.org/doc/reference/latest/Basic-Types/Integers/) in compiled code | [27%](https://arxiv.org/abs/2509.22908) of 7,141 tasks |
+| [Lean 4](https://github.com/leanprover/lean4), [Mathlib](https://github.com/leanprover-community/mathlib4) | Apache-2.0 | v4.37.1, 17 December 2026 | [Built and tested in its CI](https://lean-lang.org/doc/reference/latest/platforms/) | Hausdorff distance, [convexity of distance on a hull](https://github.com/leanprover-community/mathlib4/blob/master/Mathlib/Analysis/Normed/Module/Convex.lean), rationals, [arbitrary-precision integers](https://lean-lang.org/doc/reference/latest/Basic-Types/Integers/) in compiled code | [27%](https://arxiv.org/pdf/2509.22908) of 2,361 tasks. Best single model 18% |
 | [Rocq](https://github.com/rocq-prover/rocq) | LGPL-2.1 | 9.3.1, 15 December 2026 | [Through the Rocq Platform](https://rocq-prover.org/install) | [Exact rationals](https://github.com/rocq-prover/stdlib/blob/master/theories/QArith/QArith_base.v). [Flocq](https://flocq.gitlabpages.inria.fr/) (LGPL) and [CoqInterval](https://coqinterval.gitlabpages.inria.fr/) (CeCILL-C) concern floating point and real inequalities, which exact arithmetic avoids | [32%](https://arxiv.org/abs/2412.14063) of a benchmark of existing projects |
 | [Isabelle/HOL](https://isabelle.in.tum.de/) | BSD-style | Isabelle2026, October 2026 | Yes | [Distance to a set](https://isabelle.in.tum.de/library/HOL/HOL-Analysis/Elementary_Metric_Spaces.html), [intervals](https://isabelle.in.tum.de/library/HOL/HOL-Library/Interval.html), [affine arithmetic](https://www.isa-afp.org/entries/Affine_Arithmetic.html) | [65.7%](https://arxiv.org/abs/2303.04910) of 6,336 theorems, two tools together |
-| [Dafny](https://github.com/dafny-lang/dafny) | [MIT](https://github.com/dafny-lang/dafny/blob/master/LICENSE.txt) | v4.11.0, 25 August 2025 | [Tested on Windows Server](https://dafny.org/latest/Installation) | Exact `int` and `real`. No distance library found | [82%](https://arxiv.org/abs/2509.22908) of 3,029 tasks |
+| [Dafny](https://github.com/dafny-lang/dafny) | [MIT](https://github.com/dafny-lang/dafny/blob/master/LICENSE.txt) | v4.11.0, 25 August 2025 | [Tested on Windows Server](https://dafny.org/latest/Installation) | Exact `int` and `real`. No distance library found | [82%](https://arxiv.org/pdf/2509.22908) of 2,161 tasks. Best single model 68% |
 | [F*](https://github.com/FStarLang/FStar) | Apache-2.0 | v2026.12.06 | [Yes](https://github.com/FStarLang/FStar/blob/master/INSTALL.md) | Modules for rationals. [Reals exist only in proofs](https://github.com/FStarLang/FStar/blob/master/ulib/FStar.Real.fsti) | Its README calls agents proficient. No figure found |
 | [Why3](https://www.why3.org/) | [LGPL-2.1 with a linking exception](https://gitlab.inria.fr/why3/why3/-/raw/master/LICENSE) | 1.9.0, October 2026 | Not established | [Real arithmetic theory](https://www.why3.org/stdlib/real.html), extraction to OCaml | Nothing found |
 
 **No verified point-to-triangle distance or triangle-mesh Hausdorff distance turned up.** This covers Mathlib's file, the two geometry lists of Isabelle's Archive ([mathematics](https://www.isa-afp.org/topics/mathematics/geometry/), [algorithms](https://www.isa-afp.org/topics/computer-science/algorithms/geometry/)) and a few GitHub code searches. It is not a proof of absence. The certificate avoids the gap, because its checker computes no nearest point.
 
-**Lean is the first choice for the checker.** The theorem can refer to a definition of Hausdorff distance that this project did not write. Its manual explains how to [list the axioms](https://lean-lang.org/doc/reference/latest/ValidatingProofs/) a proof rests on and how to compare a submitted proof with a fixed statement. That matters when the author of the proof is a model. The checker would be written in Lean, compiled, and run as its own process on the witness file. The Python checker can stay as a fast second opinion. What would stay trusted: Lean's kernel for the theorem, its compiler and runtime for the execution, the statement and the definition of `surface`, and everything listed under [What stays trusted](#what-stays-trusted) about the input.
+**Lean, Dafny and Isabelle are tied for the checker.** In all three the checker would run as its own process on the witness file, with the Python checker as a fast second opinion. The differences pull in different directions.
 
-**Dafny is the fallback.** It compiles to Python, and its exact rational class there is a [subclass of `fractions.Fraction`](https://github.com/dafny-lang/dafny/blob/master/Source/DafnyRuntime/DafnyRuntimePython/_dafny/__init__.py). Its manual says the Python compiler is [still under development](https://dafny.org/latest/DafnyRef/DafnyRef). The theorem would use a hand-written squared distance, which is short and easy to review. The verifier, its solver and the compiler would all be trusted.
+| | Lean 4 | Dafny, compiled to C#, Go or Java | Isabelle/HOL |
+| --- | --- | --- | --- |
+| Statement | Refers to Mathlib's Hausdorff distance, which this project did not write | A hand-written squared distance, short and easy to review | Refers to the library's distance to a set |
+| Trusted for the proof | The kernel. The manual explains how to [list the axioms](https://lean-lang.org/doc/reference/latest/ValidatingProofs/) and compare a proof with a fixed statement | The verifier and its solver | The kernel |
+| Trusted to run it | Lean's compiler and runtime | Dafny's translator, then that language's compiler and [big integers](https://github.com/dafny-lang/dafny/blob/master/Source/DafnyRuntime/DafnyRuntime.cs) | The [code generator](https://isabelle.in.tum.de/doc/codegen.pdf) to SML, OCaml, Haskell or Scala, then that compiler |
+| Model record | Weakest of the three languages in the study below | Strongest there | Older models, not comparable |
 
-**Model figures need care.** The [same benchmark](https://arxiv.org/pdf/2509.22908) compares the three languages on task sets of different size, with models from 2025. In Lean it showed each model the proof state only five times per task. An [earlier Lean benchmark](https://arxiv.org/abs/2505.23135) reported 4.9% from a single trial per task. Nobody has tested this project's agents on either tool. The LRAT and LEDA work shows that people have verified checkers of this shape. It does not show how long a model needs.
+Dafny's manual calls its Python compiler [still under development](https://dafny.org/latest/DafnyRef/DafnyRef). It does not say that of C#, Go or Java, and lists unbounded integers and reals for all three. **To break the tie, have an agent prove the `Face` and `Corner` rules in each tool in one sitting.** Prefer Lean if it succeeds there, because its statement leaves the least to review. Otherwise take the tool that succeeds.
+
+**Big integers in Lean.** The stable v4.37.1 [links GMP statically](https://github.com/leanprover/lean4/blob/v4.37.1/script/prepare-llvm-mingw.sh) into compiled programs. Lean's own [license file](https://github.com/leanprover/lean4/blob/v4.37.1/LICENSES) gives GMP as LGPL-3.0. On 8 December 2026 Lean [replaced it](https://github.com/leanprover/lean4/pull/16240) with arithmetic written and proved correct in Lean. The release candidate v4.38.0-rc1 no longer builds against GMP. This project links LGPL code dynamically or runs it in a separate process. Waiting for v4.38 avoids the question and removes GMP from the trusted parts. With v4.37, the checker must stay a separate process, and anyone who ships the program must also meet the LGPL's terms for a static link.
+
+**Model figures need care.** The [same study](https://arxiv.org/pdf/2509.22908) compares Lean, Dafny and Verus on different task sets, with models from 2025. Its headline rates count a task as solved if any of nine models solved it. Every model had five attempts per task in all three languages, and ten on the big-number tasks. An [earlier Lean benchmark](https://arxiv.org/abs/2505.23135) reported 4.9% from a single trial per task. Nobody has tested this project's agents on any of these tools. The LRAT and LEDA work shows that people have verified checkers of this shape. It does not show how long a model needs.
 
 ### Effort
 
@@ -214,14 +247,14 @@ At that ratio the checker of about 150 lines needs about 1,000 lines of proof. `
 | What it does | Proves contracts on statically typed Python | Searches for counterexamples with symbolic inputs |
 | License | MPL-2.0 | [MIT for most files](https://github.com/pschanely/CrossHair/blob/main/LICENSE), with Apache and PSF parts |
 | Latest release | v1.3.1, 6 July 2026 | v0.0.118, 11 December 2026 |
-| Platform | Linux and Windows, Python 3.12 to 3.14, Java | Python. Windows not established |
+| Platform | Linux and Windows, Python 3.12 to 3.14, Java | Linux, macOS and [Windows](https://github.com/pschanely/CrossHair/blob/main/.github/workflows/test_crosshair.yml), tested there on Python 3.11 and 3.15 |
 | `Fraction` | No model found in its source | [Built from two symbolic integers](https://github.com/pschanely/CrossHair/blob/main/crosshair/libimpl/fractionlib.py) |
 | Loops over large lists | Loop invariants and [quantifiers over lists](https://github.com/viperproject/nagini/wiki) | Runs the loop on each path it explores |
 | Limit | Needs type annotations and contracts for everything called | "[The absence of a counterexample does not guarantee that the property holds](https://github.com/pschanely/CrossHair/blob/main/doc/source/limitations.rst)" |
 
 **Nagini cannot state today's theorem without first modeling rationals.** The grader also uses `heapq`, `lru_cache`, generators and closures, which would need contracts or replacement. A checker on plain integers and lists is a realistic target, with nonlinear integer facts left to its solver. A [2025 study](https://arxiv.org/pdf/2503.14183) verified 66% of 106 HumanEval programs in Nagini in its easiest mode, and 15% in its hardest.
 
-**CrossHair is a test tool and belongs to route 2.** It fits small pure functions such as `radius`, `corner_bound` and `decimal_interval`, and can [compare two versions of a function](https://github.com/pschanely/CrossHair/blob/main/README.md). By estimate that is one small pull request. Nagini on the checker would take an effort similar to Dafny, with less published experience. Of the review findings, Nagini would have caught the same ones as any whole-grader proof. CrossHair would probably have caught none, because they involve file parsing, whole meshes or paths.
+**CrossHair is a test tool.** It fits small pure functions such as `radius`, `corner_bound` and `decimal_interval`, and can [compare two versions of a function](https://github.com/pschanely/CrossHair/blob/main/README.md). By estimate that is one small pull request. Nagini on the checker would take an effort similar to Dafny, with less published experience. Of the review findings, Nagini would have caught the same ones as any whole-grader proof. CrossHair would probably have caught none, because they involve file parsing, whole meshes or paths.
 
 ## Porting the core to Rust
 
@@ -234,7 +267,7 @@ At that ratio the checker of about 150 lines needs about 1,000 lines of proof. `
 
 **Big integers are the obstacle.** Verus has unbounded integers, but [only in proofs](https://verus-lang.github.io/verus/guide/integers.html). They cannot be compiled. Running code needs a library whose contract is trusted or proved. One author publishes a verified [big integer](https://github.com/Phylliida/verus-bigint) and [rational](https://github.com/Phylliida/verus-rational) library for Verus under MIT. Both date from February 2026 and had at most one star. This note did not run or audit them. A search of Creusot's library folder found no big integer. Fixed-width integers would suffice only with a proved size limit. The checker multiplies coordinates by weights and squares the result. Files whose coordinates do not fit would get no certificate. Clipped vertices carry their own denominators and are the first to overflow. Kani [cannot handle unbounded loops](https://model-checking.github.io/kani/tutorial-loop-unwinding.html), so it could check one `Face` record but not the walk over a surface.
 
-What would be proved is the Rust code. What stays trusted is the verifier, its solver, the Rust compiler and the reader. Models do better in Verus than in Lean on [one benchmark](https://arxiv.org/abs/2509.22908) (44% of 2,334 tasks), and [AutoVerus](https://arxiv.org/abs/2409.13082) reports over 90% of 150 other tasks. Nothing comparable turned up for the other three. A port of the checker alone is an estimated 300 lines of Rust and 1,000 to 2,000 of proof. A port of the full distance code is several times that. It would replace a grader that works, and catch the same findings as any whole-grader proof.
+What would be proved is the Rust code. What stays trusted is the verifier, its solver, the Rust compiler and the reader. Models do better in Verus than in Lean on [one benchmark](https://arxiv.org/abs/2509.22908) (44% of 2,166 tasks, best single model 31%), and [AutoVerus](https://arxiv.org/abs/2409.13082) reports over 90% of 150 other tasks. Nothing comparable turned up for the other three. A port of the checker alone is an estimated 300 lines of Rust and 1,000 to 2,000 of proof. A port of the full distance code is several times that. It would replace a grader that works, and catch the same findings as any whole-grader proof.
 
 ## Rattle
 
@@ -263,13 +296,14 @@ Near A B D = (x : Point) → x ∈ surface A → ∥ (y : Point) × (y ∈ surfa
 
 ## Stronger testing
 
-**This is the cheapest route and it complements the first.** It proves nothing. It covers the readers, the seat rules and the budgets, where the real findings were.
+**This comes first.** It proves nothing. It covers the readers, the seat rules and the budgets, where the real findings were.
 
 - **Property tests.** [Hypothesis](https://github.com/HypothesisWorks/hypothesis) generates inputs and shrinks failures. It is [MPL-2.0](https://github.com/HypothesisWorks/hypothesis/blob/master/LICENSE.txt), needs Python 3.11 and released v6.177.1 on 17 December 2026. As a test dependency it is neither copied nor shipped. Useful properties:
   - Reordering or splitting triangles, or swapping A and B, never turns `pass` into `fail`.
   - Text in an OBJ comment never changes the geometry.
   - A change of one float32 step inside the allowance never turns a seat into a miss.
   - Smaller budgets can turn a verdict into `no_evidence` and never into the opposite verdict.
+  - A flat sheet whose triangles are split or flipped still passes with a refinement budget of zero.
 - **A second bound.** Sample each source triangle on a grid of rational points and compute each distance to B by brute force. The largest sample is a lower bound. Adding the grid spacing gives an upper bound, because distance to a set changes no faster than the point moves. The result must overlap the grader's interval. This is an estimated 50 lines without a library.
 - **Differential candidates.**
   - The previous revision of the grader is free and would have caught the budget finding of pull request 57.
@@ -283,7 +317,6 @@ Near A B D = (x : Point) → x ∈ surface A → ∥ (y : Point) × (y ∈ surfa
 ## Open questions
 
 - Does the share of simple `pass` rows hold for mirrored and supplied surfaces, and for an agent that meshes a part again? No finished trial shows it yet.
-- How much memory and time does recording a witness add? The first pull request measures it.
 - Should the checker read the files with its own code? That would cover the input layer too, at the price of a second GLB and OBJ reader.
-- Can a model prove the `Face` and `Corner` rules in Lean in one sitting? Give the same two lemmas to Lean and Dafny before choosing a tool.
+- Which of Lean, Dafny and Isabelle lets an agent prove the `Face` and `Corner` rules in one sitting?
 - Issue 50 asks for a tighter bound on very dense moved surfaces. Any new bound that yields `Face`, `Corner` or `Cut` needs no new proof.
