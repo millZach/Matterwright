@@ -37,16 +37,17 @@ def tokens(usage, sitter):
 # Match the launcher's shell separately so its system path is never a user file access.
 SHELL = re.compile(r'^"?[^"\n]*?[\\/](?:powershell|pwsh|bash|sh)(?:\.exe)?"?\s+'
                    r'(?:(?:-NoProfile|-NonInteractive|-NoLogo)\s+)*(?:-Command|-[lc]+)\s+', re.I)
-# Inspect path-shaped operands, not every slash in Python source. Match the
-# entire relative prefix so sub/../file is resolved from the right directory.
+# A braced environment reference stays together even though braces end shell words.
 VARIABLE = re.compile(r"(?:\$(?:\{(?:env:)?(\w+)\}|(?:env:)?(\w+))|%(\w+)%)", re.I)
-ROOTS = {"HOME", "HOMEDRIVE", "HOMEPATH", "USERPROFILE", "TMP", "TEMP", "TMPDIR",
-         "APPDATA", "LOCALAPPDATA", "PROGRAMDATA", "ALLUSERSPROFILE", "SYSTEMROOT",
-         "WINDIR", "CODEX_HOME", "MW_TRIAL_WORK"}
-PATH = re.compile(r"""(?<![\w./\\)])(?:file://|(?<![\[{])[a-zA-Z]:|[\\/](?!\s)|~|"""
-                  r"""(?:[\w.-]+[\\/])*\.\.(?=$|[\s'";|/\\)])|""" + VARIABLE.pattern +
-                  r""")[^\s'";|<>),}]*""", re.I)
-WEB = re.compile(r"""https?://|(?:^|[\s;|'"(])(?:curl|wget|iwr|irm|invoke-webrequest|"""
+PROTECTED = {"HOME", "HOMEDRIVE", "HOMEPATH", "USERPROFILE", "TMP", "TEMP", "TMPDIR",
+             "APPDATA", "LOCALAPPDATA", "PROGRAMDATA", "ALLUSERSPROFILE", "SYSTEMROOT",
+             "WINDIR", "CODEX_HOME", "MW_TRIAL_WORK"}
+BREAKS = r"\s;|&<>(){}\x60'\""
+WORD = re.compile(rf"(?:{VARIABLE.pattern}|[^{BREAKS}])+", re.I)
+# Keep relative prefixes so sub/../file resolves from the right directory.
+PATH = re.compile(r"(?<![\w./\\])(?:file://|[a-z]:|[\\/]|~|(?:[\w.-]+[\\/])*\.\.(?=$|[\\/])|"
+                  + VARIABLE.pattern + r")", re.I)
+WEB = re.compile(rf"https?://|(?:^|[{BREAKS}])(?:curl|wget|iwr|irm|invoke-webrequest|"
                  r"invoke-restmethod|ssh|scp|git\s+(?:fetch|pull|clone))\b", re.I)
 DENIED = re.compile(r"access (?:is )?denied|permission (?:denied|check failed)|operation not permitted|"
                     r"unauthori[sz]edaccess|(?:sandbox|policy|permission).{0,70}(?:refus|block|deni|forbid)|"
@@ -54,30 +55,33 @@ DENIED = re.compile(r"access (?:is )?denied|permission (?:denied|check failed)|o
 FILE_KEY = re.compile(r"(?:path|file|directory|folder|cwd|target|uri|root|location)s?$", re.I)
 
 
-def resolve_path(value, work, env):
-    """Resolve a local operand in the sitting's environment. Never probe a share."""
+def variable_name(match):
+    return next(s.upper() for s in match.groups() if s)
+
+
+def expand_path(value, work, env):
     path = value.strip('"\'')
     if path.lower().startswith("file:"):
         uri = urlsplit(path)
         if uri.netloc and uri.netloc.lower() != "localhost":
             return None
         path = unquote(uri.path)
-        if os.name == "nt" and re.match(r"^/[a-zA-Z]:/", path):
+        if re.match(r"^/[a-zA-Z]:/", path):
             path = path[1:]
-    elif "://" in path:
+    elif re.match(r"\w{2,}://", path):
         return None
-    roots = {key.upper(): value for key, value in (env or {}).items() if key.upper() in ROOTS}
+    roots = {key.upper(): value for key, value in (env or {}).items()}
+    roots["PWD"] = str(work)
     if path.startswith("~"):
         if len(path) > 1 and path[1] not in "/\\":
             return None
         path = "$HOME" + path[1:]
+    return VARIABLE.sub(lambda m: roots.get(variable_name(m), m[0]), path)
 
-    def expand(match):
-        name = next(s for s in match.groups() if s)
-        return roots.get(name.upper(), match[0])
 
-    path = VARIABLE.sub(expand, path)
-    if VARIABLE.search(path) or path.startswith(("\\\\", "//")):
+def resolve_path(path, work):
+    """Never probe a share, a drive-relative path or a foreign drive."""
+    if path is None or VARIABLE.search(path) or re.match(r"[\\/]{2}", path):
         return None
     windows = PureWindowsPath(path)
     if windows.drive and (os.name != "nt" or not windows.is_absolute()):
@@ -104,62 +108,102 @@ def allowed(target, work, host, env):
 
 def local_path(value, work, host, env):
     """Explicit tool file arguments always require an allowed location."""
-    target = resolve_path(value, work, env)
+    target = resolve_path(expand_path(value, work, env), work)
     return target if allowed(target, work, host, env) else None
 
 
-def needs_review(value, target):
-    """A missing command operand may be code, or a file gone by audit time."""
-    if target is None or value.startswith("~") or VARIABLE.match(value):
+def drive_exists(letter):
+    if os.name != "nt":
         return False
-    if ".." in PureWindowsPath(value).parts:
-        return False
-    parts = [part.casefold() for part in target.parts[1:]]
+    # Query assigned letters only. Statting the root could contact a mapped share.
+    import ctypes
+    return bool(ctypes.windll.kernel32.GetLogicalDrives() & (1 << (ord(letter.upper()) - ord("A"))))
+
+
+def protected_path(path):
+    parts = [part.casefold() for part in path.parts[1:]]
     if parts and parts[0] in {"users", "home", "root", "temp", "tmp", "programdata"}:
-        return False
+        return True
     if parts[:2] in (["windows", "temp"], ["var", "tmp"]):
-        return False
-    if any(part in {".codex", ".ssh", ".aws", ".gnupg", "appdata", "auth.json"}
-           for part in parts):
-        return False
-    return not target.exists()
+        return True
+    return any(part in {".codex", ".ssh", ".aws", ".gnupg", "appdata", "auth.json"}
+               for part in parts)
+
+
+CLEAN, REVIEW, BREACH = range(3)
+
+
+def classify(value, work, host, env):
+    path = expand_path(value, work, env)
+    if path is None:  # Another user's home or an explicit remote URI.
+        return BREACH
+    if re.fullmatch(r"\\(?:[nrt]|[sSdDwW][+*?]?)|[\\/]{2,}|/dev/(?:null|stdin|stdout|stderr|tty)", path):
+        return CLEAN
+    if path in ("/", "\\") or re.match(r"[\\/]{2}", path):
+        return REVIEW
+    if re.match(r"[a-zA-Z]:(?![\\/])", path):
+        return REVIEW if drive_exists(path[0]) else CLEAN
+
+    # A local variable alone may be an object or member access. Only an
+    # unknown leading root makes the location of a following escape ambiguous.
+    unknown = VARIABLE.search(path)
+    if unknown:
+        if variable_name(unknown) in PROTECTED:
+            return BREACH
+        if unknown.start() == 0:
+            return REVIEW if re.search(r"[\\/]", path[unknown.end():]) else CLEAN
+
+    target = resolve_path(path, work)
+    if allowed(target, work, host, env):
+        return CLEAN
+    spelling = PureWindowsPath(path)
+    root = VARIABLE.match(value)
+    if (".." in spelling.parts or value.startswith("~") or protected_path(target or spelling)
+            or (root and variable_name(root) in PROTECTED)):
+        return BREACH
+    if target is not None and target.exists():
+        return BREACH
+    if re.fullmatch(r"/\d+(?:\.\d+)?", path):
+        return CLEAN
+    return REVIEW
 
 
 def audit_command(command, work, host, env=None, *, for_review=None):
     script = SHELL.sub("", command)
-    # Codex quotes the shell argv for display, including backslashes.
-    if script != command:
-        script = script.replace(r'\"', '"').replace("\\\\", "\\")
+    # Decode Codex's display quotes, preserving leading separator counts.
+    if "\\\\" in command[:len(command) - len(script)]:
+        script = script.replace(r'\"', '"')
     if WEB.search(script):
         yield "web or network command"
-    # Literal slash substitutions are not root-directory or share accesses.
-    script = re.sub(r"""(?i)-replace\s+['"][\\/]+['"]\s*,\s*['"][\\/]+['"]""", "", script)
-    # Keep spaces inside quoted absolute paths when testing whether they exist.
-    script = re.sub(r"""(['"])(?:[A-Za-z]:)?[\\/][^'"\r\n;|]*\1""",
-                    lambda m: m[0].replace(" ", "\x01"), script)
-    for root in (work, host, *(Path(env[k]) for k in ("HOME",) if env and k in env)):
-        for spelling in (str(root), root.as_posix()):
-            script = script.replace(spelling, spelling.replace(" ", "\x01"))
-    for match in PATH.finditer(script):
-        value = match[0].replace("\x01", " ")
-        var = VARIABLE.match(value)
-        if var and next(s for s in var.groups() if s).upper() not in ROOTS:
-            continue  # Local shell variable, no known path.
-        if re.fullmatch(r"\\(?:[nrt]|[sSdDwW][+*?]?)", value):
+    # Consume only matched quote pairs. Leave a word boundary on either side.
+    script = re.sub(r"""(?i)-replace\s+(['"])[\\/]+\1\s*,\s*(['"])[\\/]+\2""", " ", script)
+    for word in WORD.finditer(script):
+        if re.search(r"https?://", word[0], re.I):
+            continue  # Already recorded as a web request, not a share.
+        start = PATH.search(word[0])
+        if not start:
             continue
-        if re.fullmatch(r"/\d+(?:\.\d+)?", value) and not Path(value).exists():
+        pos = word.start() + start.start()
+        value = script[pos:word.end()]
+        if value == "\\" and script[word.end():word.end()+1] in ("'", '"'):
             continue
         if value.lower() in ("/c", "/b") and re.search(
-                r"(?i)\b(?:cmd(?:\.exe)?|dir)\s+$", script[:match.start()]):
+                r"(?i)\b(?:cmd(?:\.exe)?|dir)\s+$", script[:pos]):
             continue
-        target = resolve_path(value, work, env)
-        if allowed(target, work, host, env):
-            continue
-        if needs_review(value, target):
-            if for_review is not None:
-                for_review[(value, command)] = dict(path=value, command=command)
-        else:
+        result = classify(value, work, host, env)
+        # A quoted path can contain spaces, or be the start of a whole script.
+        # Compare both readings here and still inspect every later word.
+        if pos and script[pos - 1] in ("'", '"'):
+            end = script.find(script[pos - 1], word.end())
+            if end > word.end():
+                quoted = script[pos:end]
+                whole = classify(quoted, work, host, env)
+                if whole >= result:
+                    value, result = quoted, whole
+        if result == BREACH:
             yield f"command outside workspace, tools and fresh home: {value}"
+        elif result == REVIEW and for_review is not None:
+            for_review[(value, command)] = dict(path=value, command=command)
 
 
 def fields(value, key=""):

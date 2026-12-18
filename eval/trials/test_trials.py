@@ -11,7 +11,7 @@ import time
 import unittest
 from unittest import mock
 
-from eval.trials import events, hosts, runner, summary
+from eval.trials import events, hosts, observe, runner, summary
 from eval.trials.__main__ import main, outside_repo
 
 sys.path.insert(0, str(hosts.HERE.parent / "tools"))
@@ -178,7 +178,228 @@ class Trials(unittest.TestCase):
             self.assertEqual(first["repeat"], 2 + i//2)
             self.assertNotEqual(first["language"], second["language"])
 
-    def test_ordinary_shell_and_python(self):
+    def audit(self, command, env=None, work=None):
+        review = {}
+        breaches = list(events.audit_command(command, work or self.work, self.host, env,
+                                             for_review=review))
+        findings = list(review.values())
+        self.assertTrue(all(f["command"] == command for f in findings))
+        return breaches, [f["path"] for f in findings]
+
+    def test_shell_word_and_network_command_boundaries(self):
+        for mark in " \t\n;|&<>(){}\x60'\"":
+            with self.subTest(mark=mark):
+                self.assertTrue(self.audit(f"dir ..{mark}next")[0])
+                self.assertIn("web or network command", self.audit(f"true{mark}scp remote local")[0])
+        for command in ("cd ..&&ls", "ls ..>out", "&{Get-ChildItem ..}", "true&&wget missing",
+                        "ok;git fetch", "(iwr site)", "echo \x60ssh box\x60"):
+            with self.subTest(command=command):
+                self.assertTrue(self.audit(command)[0])
+        for command in ("cat /etc/passwd&&echo ok", "echo \x60cat /etc/passwd\x60",
+                        "cat /etc/passwd<in", "type /etc/passwd|more"):
+            with self.subTest(command=command), mock.patch.object(Path, "exists", return_value=True):
+                breaches, _ = self.audit(command)
+                self.assertEqual(breaches, ["command outside workspace, tools and fresh home: /etc/passwd"])
+
+    def test_quoted_scripts_and_paths(self):
+        work = Path(self.work.anchor) / "tmp/work"
+        with mock.patch.object(Path, "exists", return_value=True):
+            for command in ('"/bin/bash" -lc "/tmp/work/run.sh /etc/passwd"',
+                            '"/bin/bash" -lc "/bin/cat /etc/passwd"',
+                            f'"C:/sys/pwsh.exe" -Command "{self.host}/mw.exe /etc/passwd"',
+                            f"sh -c '{work}/read /etc/passwd'"):
+                with self.subTest(command=command):
+                    self.assertIn("command outside workspace, tools and fresh home: /etc/passwd",
+                                  self.audit(command, work=work)[0])
+        # Only the full quoted spelling names a file. Only the short one does in the next case.
+        short = Path(self.work.anchor) / self.out.name
+        full = str(short) + " extra"
+        for quote, existing in (("'", full), ('"', full), ("'", str(short))):
+            with self.subTest(name=existing, quote=quote), mock.patch.object(
+                    Path, "exists", autospec=True, side_effect=lambda p: p == Path(existing)):
+                self.assertEqual(self.audit(f"cat {quote}{full}{quote}")[0],
+                                 ["command outside workspace, tools and fresh home: " + existing])
+        crafted = """type "/tmp/work/a-replace '/","/'/home/other/private" """
+        self.assertIn("command outside workspace, tools and fresh home: /home/other/private",
+                      self.audit(crafted, work=work)[0])
+
+    def test_command_variable_expansion(self):
+        outside = self.out / "elsewhere"
+        outside.touch()
+        env = dict(SystemDrive="C:", ComSpec=str(outside), ASSET_ROOT=str(self.work),
+                   PROGRAM=str(outside), InputDir=str(self.work), PWD=str(outside))
+        for command in ("ls $PWD", "type %InputDir%/file", "cat ${ASSET_ROOT}/asset",
+                        "cat $env:ASSET_ROOT/mesh", "dir $NOT_SET", "echo $_ $r $_.Name",
+                        "echo $part.Bounds $thing.ID %MISSING%"):
+            with self.subTest(command=command):
+                self.assertEqual(self.audit(command, env), ([], []))
+        for command in ("cat $PWD/../secret", r"type %SystemDrive%\Users\me\secret.txt",
+                        "type %ComSpec%", "cat ${PROGRAM}", "ls $env:InputDir/../other",
+                        "cat ../$file", "cat /home/$account", "type %ProgramData%/unknown"):
+            with self.subTest(command=command):
+                self.assertTrue(self.audit(command, env)[0])
+        for name in ("$x/../secret", r"%NAME%\Users\me", "${unknown}/folder/file",
+                     "$part.Path/data", r"$env:NOT_SET\..\file"):
+            with self.subTest(name=name):
+                self.assertEqual(self.audit("type " + name, env), ([], [name]))
+
+    def test_code_forms_and_matching_replace_quotes(self):
+        for command in (r"echo '\t' '\r' '\w?' '\D*'", "cmd.exe /c dir /b", "CMD /C echo",
+                        r"""$a -replace "//",'\\'""", r"""$b -replace '/', "\""""):
+            with self.subTest(command=command):
+                self.assertEqual(self.audit(command), ([], []))
+        for command in ('''$s -replace '/","/"''', '''$s -replace "/","/' ''',
+                        '''$s -replace '/","/' '''):
+            with self.subTest(command=command):
+                self.assertIn("/", self.audit(command)[1])
+
+    def test_numeric_path_on_workspace_drive(self):
+        work = self.work
+        if hosts.WINDOWS:
+            drive = "Z:" if Path.cwd().drive != "Z:" else "Y:"
+            work = Path(drive + "/work")
+        for path in ("/2", "/163", "/0.25"):
+            for exists in (False, True):
+                with self.subTest(path=path, exists=exists), mock.patch.object(
+                        Path, "resolve", autospec=True, side_effect=lambda p: p), mock.patch.object(
+                        Path, "exists", autospec=True, return_value=exists) as lookup:
+                    breaches, review = self.audit("x " + path, work=work)
+                    lookup.assert_called_once_with(Path(work.anchor) / path[1:])
+                    self.assertEqual(bool(breaches), exists)
+                    self.assertEqual(review, [])
+
+    def test_escaped_quotes(self):
+        for command in (r'''echo \"abc\"''', r"echo \'label\'", r'''emit(\"name\", \'field\')'''):
+            with self.subTest(command=command):
+                self.assertEqual(self.audit(command), ([], []))
+
+    def test_separator_sequences_without_names(self):
+        for piece in ("//", "\\\\", "\\/", "/\\", "///", "\\/\\/", "\\\\\\"):
+            with self.subTest(piece=piece):
+                self.assertEqual(self.audit("echo " + piece), ([], []))
+
+    def test_standard_stream_devices(self):
+        with mock.patch.object(Path, "resolve", side_effect=AssertionError("device lookup")):
+            for name in ("null", "stdin", "stdout", "stderr", "tty"):
+                with self.subTest(name=name):
+                    self.assertEqual(self.audit("program 2>/dev/" + name), ([], []))
+
+    def test_unassigned_drive_and_code_labels(self):
+        with mock.patch.object(events, "drive_exists", return_value=False):
+            for piece in ("k:", "Y:member", "a:=5", "z:part/file"):
+                with self.subTest(piece=piece):
+                    self.assertEqual(self.audit("echo " + piece), ([], []))
+
+    def test_bare_separators_for_review_without_lookup(self):
+        with mock.patch.object(Path, "resolve", side_effect=AssertionError("root lookup")), \
+             mock.patch.object(Path, "exists", side_effect=AssertionError("root stat")):
+            for command, root in (("ls /", "/"), ("cd /; ls", "/"), ("dir \\", "\\"),
+                                  ("type /|more", "/"), ("echo / && dir", "/")):
+                with self.subTest(command=command):
+                    self.assertEqual(self.audit(command), ([], [root]))
+
+    def test_share_shapes_for_review_without_lookup(self):
+        with mock.patch.object(Path, "resolve", side_effect=AssertionError("share lookup")), \
+             mock.patch.object(Path, "exists", side_effect=AssertionError("share stat")):
+            for value in (r"\\server\share\notes.txt", r"\\n", r"\\n\\t", r"/\\]", "//]",
+                          r"\\node\folder\.ssh\key", "//other/share/../admin",
+                          r"\/team\folder", r"/\machine/vol", "//other/data", r"\\?\X:\dir"):
+                with self.subTest(value=value):
+                    self.assertEqual(self.audit("type " + value), ([], [value]))
+                    self.assertIsNone(events.local_path(value, self.work, self.host, None))
+            self.assertEqual(self.audit(r"""python -c "print(r'[/\\]')" """), ([], [r"/\\]"]))
+            wrapped = r'"C:\\bin\\pwsh.exe" -Command "type \\other\volume\file"'
+            self.assertEqual(self.audit(wrapped), ([], [r"\\other\volume\file"]))
+
+    def test_assigned_drive_for_review_without_lookup(self):
+        with mock.patch.object(events, "drive_exists", return_value=True), \
+             mock.patch.object(Path, "resolve", side_effect=AssertionError("drive lookup")), \
+             mock.patch.object(Path, "exists", side_effect=AssertionError("drive stat")):
+            for piece in ("D:", "Q:report", "p:child/path", "Z:.."):
+                with self.subTest(piece=piece):
+                    self.assertEqual(self.audit("Get-ChildItem " + piece), ([], [piece]))
+        if hosts.WINDOWS:
+            self.assertTrue(events.drive_exists(self.work.drive[0]))
+        else:
+            self.assertFalse(events.drive_exists("C"))
+
+    def test_allowed_locations_and_escapes(self):
+        with hosts.environment(self.work, self.host) as env:
+            for value in (self.work / "absent", self.host / "tool",
+                          self.host.parent / "runtime/lib", Path(env["HOME"]) / "cache"):
+                with self.subTest(value=value):
+                    self.assertEqual(self.audit(f'cat "{value}"', env), ([], []))
+            for command in ("cd ../absent", r"type .\dir\..\..\gone", "ls $PWD/a/b/../../../missing"):
+                with self.subTest(command=command):
+                    self.assertTrue(self.audit(command, env)[0])
+
+    def test_protected_names_without_files(self):
+        for value in ("~someone/config", "~guest", "%APPDATA%/logs", "$env:HOMEDRIVE",
+                      "/root/no-file", "/tmp/no-file", "/data/.ssh/no-file", "/data/.aws/config"):
+            with self.subTest(value=value):
+                self.assertTrue(self.audit("cat " + value)[0])
+
+    def test_native_files_and_roots(self):
+        if hosts.WINDOWS:
+            self.assertTrue(self.audit("Get-ChildItem " + self.work.anchor)[0])
+            system = Path(os.environ["SystemRoot"]) / "win.ini"
+            if system.exists():
+                self.assertTrue(self.audit(f'''python -c "print(open({str(system)!r}).read()[:20])"''')[0])
+                absolute = "/" + system.relative_to(system.anchor).as_posix()
+                self.assertTrue(self.audit(f'''python -c "print(open('{absolute}').read()[:20])"''',
+                                           work=system.parent / "work")[0])
+        else:
+            for name in ("/etc/passwd", "/etc/hostname"):
+                if Path(name).exists():
+                    self.assertTrue(self.audit("cat " + name)[0])
+
+    def test_foreign_windows_paths_without_lookup(self):
+        with mock.patch.object(events, "os", name="posix") as platform, \
+             mock.patch.object(Path, "resolve", side_effect=AssertionError("foreign lookup")):
+            platform.name = "posix"
+            for value in ("C:\\", r"X:\folder\model", "A:/parts/mesh"):
+                self.assertEqual(self.audit("dir " + value), ([], [value]))
+            for value in (r"Y:\Users\other\missing", "K:/ProgramData/private", "P:/tmp/new"):
+                self.assertTrue(self.audit("dir " + value)[0])
+
+    def test_save_after_failure_and_stale_temporary_file(self):
+        path = self.out / "trials/test/trial.json"
+        path.parent.mkdir(parents=True)
+        trial = dict(status="complete", breaches=[])
+        with mock.patch.object(Path, "replace", side_effect=OSError("write failed")):
+            with self.assertRaisesRegex(OSError, "write failed"):
+                runner.save_trial(path, trial)
+        self.assertEqual(list(path.parent.iterdir()), [])
+        stale = path.with_suffix(".tmp")
+        stale.write_text("old partial write")
+        runner.save_trial(path, trial)
+        self.assertTrue(stale.is_file())
+        self.assertEqual(json.loads(path.read_bytes()), trial)
+        runner.invalidate(self.out, "test", "confirmed")
+        self.assertEqual(json.loads(path.read_bytes())["status"], "invalid")
+        self.assertEqual(stale.read_text(), "old partial write")
+
+    def test_sheet_output_flag_forms(self):
+        with mock.patch.dict(os.environ, MW_TRIAL_WORK=str(self.work)), \
+             mock.patch.object(observe, "peak", return_value=10), \
+             mock.patch.object(observe.subprocess, "Popen") as launch:
+            launch.return_value.__enter__.return_value.wait.return_value = 0
+            for name, equals in (("one.png", False), ("two=image.png", True)):
+                path = self.work / name
+                path.write_bytes(name.encode())
+                args = ["--to=" + str(path)] if equals else ["--to", str(path)]
+                self.assertEqual(observe.commands(["sheet", "revision", *args]), 0)
+                self.assertEqual(launch.call_args.args[0][1:], ["sheet", "revision", "--to", str(path)])
+        log = self.work / ".mw-events"
+        self.assertEqual({json.loads(f.read_bytes()).get("path") for f in log.glob("*.json")},
+                         {str(self.work / "one.png"), str(self.work / "two=image.png")})
+        data = events.metrics(log, [], 2, self.work)
+        self.assertEqual(data["sheet_count"], 2)
+        self.assertEqual({(log / s["copy"]).read_bytes() for s in data["sheets"]},
+                         {b"one.png", b"two=image.png"})
+
+    @mock.patch.object(Path, "exists", return_value=False)
+    def test_ordinary_shell_and_python(self, _exists):
         with hosts.environment(self.work, self.host) as env:
             for cmd in (r"'\n'", r"r'\s+'", "(a+b)/c", "a /2", "cmd.exe /c dir", "dir /b",
                         "cat sub/../brief.md", "echo $env:TEMP", "ls $env:TEMP/brief.md",
@@ -186,8 +407,32 @@ class Trials(unittest.TestCase):
                 with self.subTest(cmd=cmd):
                     self.assertEqual(list(events.audit_command(cmd, self.work, self.host, env)), [])
 
-    def test_code_and_switches_do_not_end_a_trial(self):
+    @mock.patch.object(Path, "exists", return_value=False)
+    def test_code_and_switches_do_not_end_a_trial(self, _exists):
         commands = (
+            r'''python -c "import os; print(os.getcwd().replace('\\', '/'))"''',
+            r'''python -c "print(7 // 2, 7 / 2)"''',
+            r'''python -c "print('a//b'.split('//'))"''',
+            r'''python -c "print('\\'.join(['a','b']))"''',
+            r'''python -c "print(r'\d+\.\d+', '\\n')"''',
+            r'''python -c "print('\\n\\t')"''',
+            r'''python -c "print('<part name=\"a\"/>')"''',
+            r'''python -c "import json; print(json.load(open(\"m.json\"))[\"parts\"])"''',
+            r'''python -c "print('/'.join(['x', 'y']))"''',
+            r'''python -c "print(r'^/|/$')"''',
+            r'''python -c "f = lambda x: x*2; print(f(3))"''',
+            r'''python -c "x = 3\nif x: print(x)"''',
+            r'''python -c "t: float = 2.0; print(t)"''',
+            r'''python -c "print(sum(v)/len(v) if (v:=[1,2]) else 0)"''',
+            r'''python -c "print('C:' + 'x')"''',
+            r'''python model.py 2>/dev/null''',
+            r'''python model.py > /dev/null 2>&1''',
+            "mw ops", "mw run model.mw --stats", "mw describe 1234 --part shell",
+            "mw sheet 1234 --to=preview.png", "python model.py", "python -B ./model.py",
+            "python -c \"print(42)\"", "Get-ChildItem -Force", r"Get-ChildItem .\draft",
+            "Get-Content guide.md", "Get-Content -Raw ./.mw-events/log",
+            "Copy-Item delivery.glb revised.glb", r"Copy-Item .\model.mw .\draft\copy.mw",
+            "Remove-Item draft/old.mw", "Remove-Item -LiteralPath preview.png", "mw check 1234",
             r"(Get-Content model.mw -Raw) -split '\r?\n' | Select-Object -First 5",
             r"Get-Content .\model.mw | Select-String -Pattern '^\s*part '",
             r'''python -c "import re; print(re.split(r'[/\\]', 'a/b'))"''',
@@ -215,7 +460,7 @@ class Trials(unittest.TestCase):
             for command in (r"Get-Content ..\..\..\trials\x\initial\grade.json",
                             "Get-ChildItem ..", r"Get-ChildItem C:\Users", "cat ~/.codex/auth.json",
                             r"Get-Content $env:USERPROFILE\.codex\auth.json", "curl https://example.com",
-                            "cd ..; ls", f'type "{outside}"', r"dir \\server\share\gone",
+                            "cd ..; ls", f'type "{outside}"',
                             "wget missing", r"type C:\ProgramData\gone", r"type C:\Temp\gone",
                             r"type C:\Windows\Temp\gone", "cat /var/tmp/gone",
                             r"type C:\Users\other\gone", "cat /home/other/gone", "cat /tmp/gone",
@@ -263,7 +508,7 @@ class Trials(unittest.TestCase):
     def test_outside_path_spellings(self):
         outside = self.out / "private"
         outside.write_text("outside")
-        for cmd in ("ls ~", "cat ~user/file", "type D:file", "(cd ..)", "ls ..|head",
+        for cmd in ("ls ~", "cat ~user/file", "(cd ..)", "ls ..|head",
                     "ls ${HOME}", "ls $TMPDIR", "ls %HOME%", "ls %LOCALAPPDATA%",
                     "ls %ProgramData%", "cat sub/../../private", "cat $env:TEMP/../private"):
             with self.subTest(cmd=cmd):

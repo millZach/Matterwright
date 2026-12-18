@@ -65,12 +65,16 @@ def instrument():
 def commands(args):
     binary = Path(__file__).parent / "engine" / ("mw.exe" if os.name == "nt" else "mw")
     action = args[0] if args else ""
+    path = None
+    if action == "sheet":
+        # The native CLI takes two arguments. Observe the same path it receives.
+        args = [word for arg in args for word in (arg.split("=", 1) if arg.startswith("--to=") else [arg])]
+        for flag, value in zip(args, args[1:]):
+            if flag == "--to":
+                path = value
     start = time.perf_counter()
     with subprocess.Popen([binary, *args]) as child:
         code = child.wait()
-        path = None
-        if action == "sheet" and not code:
-            path = args[args.index("--to") + 1]
         record(action, start, code == 0, peak(child), path)
     return code
 

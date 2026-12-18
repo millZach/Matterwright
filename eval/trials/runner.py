@@ -9,6 +9,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 
 from . import hosts
@@ -258,10 +259,15 @@ def phase_run(trial, phase, task, tools, dest, work, names):
 
 def save_trial(path, trial):
     data = json.dumps(trial, indent=2, allow_nan=False) + "\n"
-    tmp = path.with_suffix(".tmp")
-    with tmp.open("x", encoding="utf8") as stream:
-        stream.write(data)
-    tmp.replace(path)
+    stream = tempfile.NamedTemporaryFile(mode="w", encoding="utf8", dir=path.parent,
+                                         prefix="trial-", suffix=".tmp", delete=False)
+    tmp = Path(stream.name)
+    try:
+        with stream:
+            stream.write(data)
+        tmp.replace(path)
+    finally:
+        tmp.unlink(missing_ok=True)
 
 
 def invalidate(out, name, reason):
