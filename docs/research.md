@@ -145,3 +145,5 @@ Stage 1 can test the geometry edits in the first two examples. The lit product s
 3. **A lit product shot.** Change only the light size and camera angle. Confirm that geometry and any existing motion stay unchanged. Time the preview and the final Cycles render separately.
 
 These examples do not replace the [broader evaluation plan](plan.md).
+
+A later note, [Stating computed shapes in the command language](research-command-language.md), reports the first trial figures. It separates which interfaces to keep from which operations to add and proposes an experiment that can fail.
