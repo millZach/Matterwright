@@ -2,7 +2,7 @@
 
 18 December 2026 · Research snapshot · [Current language](adr/0017-command-language.md) · [Plan](plan.md)
 
-**Keep the grammar and add operations.** The gap the trials show is in the operations. A script has no way to bend a surface by a formula or to join rows of points without listing every face. Two new operations could close much of that gap (untested), and both hosts would get them from the [one registry](adr/0002-one-registry.md). Variables, loops and an embedded language cost more and have less evidence behind them so far.
+**Keep the grammar and add operations.** The gap the trials show is in the operations. A script has no way to bend a surface by a formula or to join rows of points without listing every face. Two new operations could close much of that gap (untested), and both hosts would get them from the [one registry](adr/0002-one-registry.md). Variables, loops and an embedded language cost more and have less evidence behind them so far. Keeping only Python is a real alternative, and the running comparison decides it.
 
 ## Recommendation
 
@@ -10,10 +10,21 @@
 | ---: | --- | --- |
 | 1 | **C. Richer operations** | Add `deform` (move every vertex by a formula) and `net` (join rows of points into faces). The language stays flat. Node identities stay portable because they hash the formula text. |
 | 2 | **A. Leave it as it is** | The default until C proves itself. With the current commands both models delivered accepted organic shapes. Computing in Python already works. |
-| 3 | **F. Computed data by reference** | A small aid for arrays an agent has already computed elsewhere. It shortens scripts and leaves the calculation outside the stored model. |
-| 4 | **B. Constants and arithmetic** | Helps linked dimensions. It does nothing for a surface, and no completed sitting needed it. |
-| 5 | **E. Embed a language** | Gives full computing power at the cost of a second language to learn, a larger core and the same floating-point problem. Python already fills this role. |
-| 6 | **D. Our own loops and functions** | Shortest for repeated parts. It turns a notation into a programming language that this project must design, document and maintain. |
+| 3 | **G. Python only** | Already computes, and verified in all six complete organic sittings. Gives up the short form, replay without running code and a host without Python. Moves to first if Python also wins the dimensioned and invented briefs. |
+| 4 | **F. Computed data by reference** | A small aid for arrays an agent has already computed elsewhere. It shortens scripts and leaves the calculation outside the stored model. |
+| 5 | **B. Constants and arithmetic** | Helps linked dimensions. It does nothing for a surface, and no completed sitting needed it. |
+| 6 | **E. Embed a language** | Gives full computing power at the cost of a second language to learn, a larger core and the same floating-point problem. Python already fills this role. |
+| 7 | **D. Our own loops and functions** | Shortest for repeated parts. It turns a notation into a programming language that this project must design, document and maintain. |
+
+**The choice in three lines.**
+
+| Choice | What speaks for it | What it costs |
+| --- | --- | --- |
+| Keep both interfaces | Commands were shorter and faster on the dimensioned subject. Python kept the calculation on the organic ones. | Two guides, two sets of tests and an agent that must pick |
+| Keep only Python (G) | One guide. Loops, formulas and constants exist today. | The losses listed under G, and about 11 to 15 MiB more memory per process |
+| Let the command language compute (C first, then B, D or E) | A delivered script would keep its calculation and stay free of side effects. | New code and a longer reference. No trial has tested it. |
+
+C does not depend on this choice, because Python would get the same operations.
 
 **Smallest experiment.** Run it after the full language comparison ends, in this order.
 
@@ -23,20 +34,27 @@
 
 Fix the rule for success before starting. A suggested rule: verification does not fall on any brief, models choose the new operations unprompted on the organic and invented briefs, the delivered source contains the calculation instead of its results, and output tokens or revision time fall there. The assembly brief can only show that a longer reference does no harm.
 
-**Wait for the full comparison** before changing anything the trials use. [The comparison](plan.md) holds the operations constant, so adding one midway would spoil it. Its result also decides whether B, D and E matter at all. If Python wins overall, they are unnecessary.
+**Wait for the full comparison** before changing anything the trials use. [The comparison](plan.md) holds the operations constant, so adding one midway would spoil it. Its result also decides whether B, D, E and F matter at all. If Python wins overall, G makes them unnecessary.
 
 ## What this project measured
 
-**Ten trials were complete at 18:03 UTC on 18 December 2026.** Each has an initial sitting and a revision, so this covers 20 sittings. Four trials are measured (one dimensioned locator) and six are organic (a tooth and a petal). **No invented assignment had finished.** Two organic trials were invalid and are excluded, one per interface, both from GPT-6.3-Astra. Every cell is one repeat. Nothing here is a significance claim.
+**Eleven trials were complete at 18:17 UTC on 18 December 2026.** Ten have an initial sitting and a revision and one stopped after its initial sitting, so this covers 21 sittings. Four trials are measured (one dimensioned locator), six are organic (a tooth and a petal) and one is invented, in commands only. Two organic trials were invalid and are excluded, one per interface, both from GPT-6.3-Astra. Every cell is one repeat. Nothing here is a significance claim.
 
-| This project measured | Measured, commands | Measured, Python | Organic, commands | Organic, Python |
-| --- | ---: | ---: | ---: | ---: |
-| Sittings | 4 | 4 | 6 | 6 |
-| Verified | 4 | 4 | 5 | 6 |
-| Source size, characters | 380–441 | 3,289–12,398 | 11,541–66,253 | 9,549–22,660 |
-| Sitting time, seconds | 37–341 | 60–409 | 354–1,200 | 122–633 |
-| Output tokens, reasoning included | 731–36,053 | 1,500–44,359 | 20,859–76,299 (one missing) | 3,448–78,672 |
-| Engine runs / failed | 11 / 0 | 37 / 0 | 35 / 2 | 56 / 1 |
+| This project measured | Measured, commands | Measured, Python | Organic, commands | Organic, Python | Invented, commands |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Sittings | 4 | 4 | 6 | 6 | 1 |
+| Verified | 4 | 4 | 5 | 6 | 0 |
+| Source size, characters | 380–441 | 3,289–12,398 | 11,541–66,253 | 9,549–22,660 | 12,238 |
+| Delivered triangles | 780–2,060 | 784–2,060 | 8,192–173,568 (5 files) | 5,824–221,184 | none delivered |
+| Sitting time, seconds | 37–341 | 60–409 | 354–1,200 | 122–633 | 1,200 |
+| Output tokens, reasoning included | 731–36,053 | 1,500–44,359 | 20,859–76,299 (one missing) | 3,448–78,672 | 148,094 |
+| Engine runs / failed | 11 / 0 | 37 / 0 | 35 / 2 | 56 / 1 | 26 / 0 |
+| Peak memory of an engine run, MiB: median (range) | 6.6 (5.9–6.8) | 21.1 (20.5–23.3) | 6.6 (5.2–88.3) | 25.8 (20.2–244.4) | 7.5 (6.1–7.9) |
+| Peak memory of a sitting, MiB | 24.1–61.5 | 39.7–60.1 | 24.2–88.3 | 46.0–544.7 | 31.9 |
+
+**Triangles.** The grade files hold file sizes and no triangle counts. Command counts come from the engine's export reports. For Python, five of ten deliveries have a logged triangle or face count. The other five are inferred from file size, either because it matches a counted file or because the exporter writes 84 bytes per triangle plus a short header when no vertices are shared. Density followed the model and its subdivision level more than the interface: on the petal and the tooth, Gemini 4 Neon delivered 5,824 to 47,104 triangles and Astra 173,568 to 221,184.
+
+**Memory.** The two interfaces are not measured alike. Each command is a fresh process. A Python figure is the peak of the whole script so far, including the interpreter and any sheet or comparison it made earlier. The locator is the fairest pair because its meshes match in size.
 
 The organic columns hold different mixes of model and subject. Only these sets match in model and subject across interfaces.
 
@@ -57,21 +75,24 @@ The organic columns hold different mixes of model and subject. Only these sets m
 | Tooth first sitting and both petal sittings, commands, Gemini (3) | Computed beside the language in shell scripts, rounded to at most four decimals and written in as literals. | Recorded commands and delivered source |
 | Tooth revision, commands, Gemini (1) | The earlier literals were kept and edited directly. | Recorded edits |
 | Tooth, commands, Astra (2) | Very likely computed beside the language, then patched for the revision. | Inference, below |
+| Invented subject, commands, Gemini (1) | Written straight into the file: 154 points and 29 boxes placed one by one. The log shows no calculating command. | Recorded commands and delivered source |
 | Tooth and petal, Python (6) | Computed inside the interface from small tables and formulas. | Delivered source |
 
-**File size does not show that a model typed the numbers.** Astra's tooth script holds 1,717 points in 66,033 characters, about 40,500 proxy tokens. The whole sitting reported 20,859 output tokens, and the file was written five times. Of its coordinates, 491 carry 11 or 12 decimals. The log names a code tool without recording what it ran. The numbers therefore probably came from code. A petal sitting reported earlier, with an 18 by 49 cage thought to be typed by hand, falls outside this count and was not examined. Check it the same way before relying on it.
+**File size does not show that a model typed the numbers.** Astra's tooth script holds 1,717 points in 66,033 characters, about 40,500 proxy tokens. The whole sitting reported 20,859 output tokens, and the file was written five times. Of its coordinates, 491 carry 11 or 12 decimals. The log names a code tool without recording what it ran. The numbers therefore probably came from code. An excluded Astra petal trial shows the same pattern, as this project measured. In its first sitting the script, with an 18 by 49 cage, was written whole 11 times while the sitting reported 15,219 output tokens, 5,427 of them reasoning. Beside it were 52 calls to a code tool whose input the log does not record. That cage was therefore computed beside the language too. No sitting shows a dense cage typed out. The invented sitting did write its 154 points directly, all in small hand-shaped meshes.
 
 **What the records say**
 
-- **A third of every organic script is face indices.** They take 33–38% of the proxy tokens in all six delivered organic command scripts. Nearly all the rest is vertices. Python sources build the faces in a loop.
+- **A third of every organic script is face indices.** They take 33–38% of the proxy tokens in all six organic command scripts and 23% of the invented one. Nearly all the rest is vertices. Python sources build the faces in a loop.
 - **The calculation is lost.** The delivered command script keeps the results without the formula. In the Gemini petal revision, the model parsed its own script text to recover the cage before it could edit it. That revision took 673 seconds against 547 in Python. This is one pair.
 - **A local edit did not need it.** Both tooth revisions patched a few lines of the existing script. One changed a single scale factor on a named piece and added two face selections.
 - **The missing calculation did not stop delivery.** All three organic command trials delivered an accepted shape in the first sitting.
-- **The one failed sitting is not evidence against the language.** It hit the 1,200-second limit while waiting for a self-intersection test over about 15 billion triangle pairs.
+- **The unfinished organic revisions are not evidence against the language.** In both, the model was ready within three minutes and the rest went to a self-intersection test that compares every pair of triangles ([issue 58](https://github.com/millZach/Matterwright/issues/58)). The tooth revision finished its last engine call 45 seconds in and spent the other 19 minutes on one test of 15.1 billion pairs (173,568 triangles). The excluded petal revision ended the same way. Its checks ran 166 seconds in, a test of 87.3 billion pairs (417,792 triangles) then ended without a result after about 14 minutes, and a test of 341 million pairs on a coarser copy (26,112 triangles) was still running when time ran out.
+- **The invented sitting failed for another reason.** It reached the limit without exporting a file. Of its 26 engine runs, 17 were small test scripts, mostly looking for the cuts that left self-intersections. Its points were never the obstacle.
+- **The invented source asks for `net` more than for a loop.** All five of its meshes are rows of points joined into closed tubes, and four of them repeat one face list. Those four shrink from 30 to 12 mm tall, but each has its own proportions. Its 29 boxes have 27 different sizes and follow no visible rule. A loop or a scaling `repeat` would have saved it little.
 - **Dimensioned work favours the short form so far.** Commands took less time for both models. The Python files also carry checks, cameras and export code around a few modelling calls.
 - **One formula would not hold a delivered petal.** Astra's petal source defines 12 functions and has 21 loops or comprehensions. It samples an outline by arc length, applies a table of folds and normalizes against a maximum. `deform` covers the height formula. It does not cover that outline.
 
-**What they cannot say.** There is no repeat, no invented subject and one dimensioned subject. The two models report tokens differently, so compare interfaces within a model only. The trial kit counted 11,725 characters for the command reference and 11,344 for Python.
+**What they cannot say.** There is no repeat, one dimensioned subject and one invented sitting without its Python counterpart. The two models report tokens differently, so compare interfaces within a model only. The trial kit counted 11,725 characters for the command reference and 11,344 for Python.
 
 **What the petal alone cannot show.** It is one open sheet, which is the ideal case for a formula over a grid. It says nothing about branching, closed ends, exact dimensions, holes, separate parts or repetition with a changing size.
 
@@ -150,6 +171,7 @@ Proxy tokens follow [0017](adr/0017-command-language.md). These scripts were wri
 | D. Comprehensions | 94 | 211 | 97 |
 | E. Starlark or similar | 129 | 228 | 128 |
 | F. Array by reference | 104 | 49, plus 224 for a program beside it | 437 |
+| G. Python only | 140 | 243 | 139 |
 
 ### A. Leave the language as it is
 
@@ -194,7 +216,8 @@ fins=box size=[10,1,3] | translate offset=[6,0,0] | repeat count=12 offset=[0,0,
 - **Identities.** The node hashes the formula text and its input. The ID is the same on every platform. Reformatting a formula changes the ID and costs one recomputation. With a pinned maths library the mesh should match too. Any change to a function's results needs a new operation version, as for any evaluator.
 - **Errors.** Text parameters stop at 256 bytes, so formulas need their own value kind and a larger limit. Check the syntax when the script is read, in both hosts, and report the position inside the formula. For a non-finite result, name the expression, the vertex and its position. This must not widen the gap in [issue 31](https://github.com/millZach/Matterwright/issues/31).
 - **Cost (estimate).** A draft of the added reference text is 560 characters, about 5% of today's command reference. The code might be 500 to 700 lines plus `libm`, which the lock file already holds. Memory grows with the mesh alone. All of this must be measured.
-- **Trials.** For: all three complete organic Python trials build their cage from section tables or height formulas, which is what `net` and `deform` state. Against: the delivered petal outlines need more than one formula. Unknown: whether a model would choose `deform` or go on computing in its shell.
+- **Write the evaluator or reuse one.** [exmex](https://github.com/bertiqwerty/exmex) is the closest fit: [MIT](https://github.com/bertiqwerty/exmex/blob/main/LICENSE-MIT) or Apache-2.0, active this month, and the host supplies [its own operator table](https://github.com/bertiqwerty/exmex/blob/main/src/operators.rs), `sin` included. It would add `regex` and `smallvec` and about 7,400 lines (this project counted) to replace perhaps 200 to 300 of ours (estimate). Assignments, name checks and error positions would still be ours. [fasteval](https://github.com/likebike/fasteval) is [MIT](https://github.com/likebike/fasteval/blob/master/LICENSE) without dependencies, but [built-in names win over the host's](https://github.com/likebike/fasteval/blob/master/src/parser.rs) and its `sin` is [Rust's own](https://github.com/likebike/fasteval/blob/master/src/evaler.rs). Current [evalexpr](https://github.com/ISibboI/evalexpr/blob/main/Cargo.toml) is AGPL-3.0 and ruled out. Writing a small one looks better, with exmex as a cross-check in tests.
+- **Trials.** For: all three complete organic Python trials build their cage from section tables or height formulas, which is what `net` and `deform` state, and the five invented meshes are all `net` shapes. Against: the delivered petal outlines need more than one formula. Unknown: whether a model would choose `deform` or go on computing in its shell.
 
 ### D. Loops, comprehensions or functions of our own
 
@@ -239,11 +262,38 @@ petal=mesh vertices={"file":"petal.points.json"} faces={"file":"petal.faces.json
 - **Cost (estimate).** 150 lines and 150 characters of reference. The parser reads no files today, so the engine should resolve the name.
 - **Trials.** For: it matches what the models already do beside the language. Against: it keeps the calculation outside the model, the weakness the petal revision exposed.
 
+### G. Python only
+
+The ladder reads as in E, with an import, a `Scene` and a closing `run()`.
+
+**What could go, and what stays** (this project counted the lines)
+
+| Piece | Today | With Python only |
+| --- | --- | --- |
+| [Language crate](../crates/mw-lang/README.md) | 686 lines, plus 486 of tests | The parser and the signature guide go, about 600 lines. `print` is 26 lines and could stay. |
+| `show` and `import` | Print a script | Need another text. The recipe JSON exists already. Generated Python would be new code. |
+| Stored revision | Normalized recipe JSON | No change and no migration. It never held a script. |
+| `mw run` | Reads a script, or a recipe if the name ends in `.json` | Reads recipes only. Python already sends recipes. |
+| Rebuilding a delivery | `mw` runs the script and exports it | Python runs the delivered file |
+| Examples | Three scripts (24 lines), the same three in Python (60), four JSON recipes | The scripts go. Tests that compare the pairs need a recipe instead. |
+| Python guide (105 lines) | Takes signatures from the catalog and slices notes out of the engine's command reference | The notes need a home of their own, and its worked example starts from a script |
+| Benchmark and review driver | Write scripts | Move to recipes |
+
+- **Writing it.** Computes today, with one familiar language. Dimensioned work pays for it: the locator took 3,289 to 12,398 characters against 380 to 441, and 25% more seconds and 24% more output tokens in the matched totals. A large part of those files is checks, cameras and export code that the guide could shorten.
+- **Identities.** No change to the format. Sines computed in the script keep the platform problem described above. The saved recipe keeps the numbers.
+- **Errors.** Already good: argument checks at the call, and the file and line for failures in `run()`.
+- **Replay without running code.** A script can only describe a graph. The parser opens no files and evaluates nothing, so reading one from a stranger is safe, though evaluating its geometry can still use memory and time. Delivered Python is a program with the reader's rights. This project's trial runner already refuses to run submitted Python outside a sandbox, though it sandboxes scripts too. Delivering the recipe beside the Python would restore safe replay. It costs about three times the proxy tokens of a script (521 against 151 for [the twelve-call assembly](adr/0017-command-language.md)), and large arrays are stored by reference, so it would need them written out. A host without Python would have only that JSON. `mw` is one program. The Python host needs CPython 3.11 or later and a wheel, and review still needs `mw`.
+- **Memory.** [This project's measurements](../crates/mw-py/README.md#measurements) put the Python host 10.6 MiB above `mw` on a box and 10.8 MiB above it on a 2-million-quad grid. In the locator trials the medians differ by 14.5 MiB. That triples a small run and hardly matters for a large mesh. The larger risk is a long script that keeps everything in one process, as in the 544.7 MiB sitting. A helper process moves the geometry out and leaves 16 MiB in the host.
+- **Cost (estimate).** Removing about 600 lines and 486 of tests, against 200 to 400 lines of rewiring. The gain is one guide and one interface to teach. It adds no capability.
+- **Trials.** For: six of six organic sittings verified. The calculation survives in the source. Against: commands were cheaper on the one dimensioned subject. Unknown: the invented group in Python.
+
+A middle way is to stop teaching commands and keep the crate, so `show` and safe replay stay as they are. It saves no code. It still leaves one language to learn.
+
 ## Open questions
 
 - Do `sphere`, `rotate` and `revolve` give identical mesh bytes on Windows and Linux today?
-- Do the invented assignments ask for repetition with a changing size? That would lift D, or a `repeat` that can scale each step.
-- How did Astra produce its coordinates? The trial log records the tool without its input.
+- Will other invented sources need repetition with a changing size? The first one did not. One source from one model cannot settle it.
+- Does the short form's advantage hold on a larger assembly? Only one dimensioned subject is measured, and G depends on it.
 - Should a saved revision also keep the authored source? Comments, constants and Python code are all lost today.
 - Does `net` alone carry most of the benefit? Step 1 of the experiment can tell.
 
