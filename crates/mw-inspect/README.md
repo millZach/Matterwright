@@ -10,9 +10,11 @@ Use scene coordinates, zero-based polygon and vertex IDs, and planes given by `o
   boundary paths with lengths, face group sizes (each face once) and bounds, and indexed topology findings.
   Coincident vertices have identical coordinates. Winding conflicts traverse a shared edge in the same direction.
   A branched or inconsistently wound boundary has null loops and a reason. Empty groups have null bounds.
-  `None` skips self-intersection. `Some(limit)` bounds triangle pairs and the estimated cubic work of
-  ear clipping large polygons. A skipped test says `not checked`. A completed test reports the first
-  intersecting pair or null. A repeated ID means a crossing within one polygon. Ordinary joints are excluded.
+  `None` skips self-intersection. `Some(limit)` runs exact tests only on triangle pairs with
+  overlapping axis-aligned boxes, capping exact pair tests at `limit`, broad-phase work at
+  `64 * limit` and the estimated cubic work of ear clipping large polygons at `limit`. A skipped
+  test says `not checked`. A completed test reports the first intersecting pair or null. A repeated
+  ID means a crossing within one polygon. Ordinary joints are excluded.
   Volume follows `mw-geom` even when intersection testing is off. Check both when solidity matters.
 - `relate(a, b, tolerance)` finds the closest surface points and distance, even for containment.
   All surfaces contribute to distance. Only closed shells contribute occupied intervals along

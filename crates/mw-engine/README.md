@@ -37,7 +37,7 @@ The following fields, limits and defaults are interface choices. A question mark
 | `reference` | None | `text` with syntax, operation signatures and requests |
 | `run` | `script` or `recipe`, `parts?`, `parent?`, `stats?` | Revision, units and selected node IDs with fresh or stored measurements. All calls are saved without source locations. |
 | `show` | `revision` | Pinned script, parent, units, part IDs and recorded inputs. Keep the store for literals. |
-| `describe` | `revision`, `parts?`, `pair_budget?` | [Descriptions](../mw-inspect/README.md). Without a budget, self-intersection is `not checked`. |
+| `describe` | `revision`, `parts?`, `pair_budget?` | [Descriptions](../mw-inspect/README.md). Without a budget, self-intersection is `not checked`; with one, `pair_budget` caps exact tests on box-overlapping triangle pairs (plus broad-phase and ear work). |
 | `check` | `revision`, [`checks`](../mw-inspect/README.md#checks), `before?` | Ordered findings. With `before` the earlier names have a reserved `before:` prefix. A failed check is a finding in a successful request. |
 | `sheet` | `revision`, `path`, [`options?`](../mw-preview/README.md), `before?` | PNG file record and description. Supply `before` for shared comparison views. |
 | `review` | `revision`, `before?`, `address?` or just `stop: true` | Private `url`, server `pid`, revision, before and units. Stop returns `stopped`. |

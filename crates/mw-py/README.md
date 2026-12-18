@@ -53,6 +53,7 @@ print(first.id, first.parts["body"]["measurements"])
   [result dictionaries](../mw-engine/README.md#json-interface). Pass lists and dictionaries directly.
   Write sheets and GLBs outside the project and avoid recorded inputs.
   Open an import with `mw.revision(result["revision"], project=...)` and call `describe()` for measurements.
+  Pass `pair_budget` to `describe()` to cap exact self-intersection tests on box-overlapping triangle pairs (plus broad-phase and ear work).
 - `rev.review(before=None, address=None)["url"]` opens a private review link.
   `rev.pins(wait_seconds=None)` reads checked notes and answers, optionally waiting that
   long for a change. Both use the configured helper or `mw` on PATH.

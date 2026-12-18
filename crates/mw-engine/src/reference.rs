@@ -43,7 +43,9 @@ Usually use script. Its JSON object form is recipe, e.g. {{"nodes":{{"x":{{"op":
 Use result.revision (64 hex digits) or a unique prefix of at least eight digits for revision, parent or before.
 To record an edit, run the new script with parent set to the original revision. For compare, set
 revision to the new ID and before to the original. All requests with before require matching unit labels.
-parts is an array of names. stats is a boolean. pair_budget caps the number of triangle pairs.
+parts is an array of names. stats is a boolean.
+pair_budget caps exact tests on overlapping-box triangle pairs (plus broad-phase/ear work).
+Measured on one laptop: ~1 s per million tested pairs, ~9 per triangle on a sheet.
 Use positive integer samples (compare defaults to 1024 per direction).
 GLB export accepts m, mm, cm, km, in or ft. A positive meters_per_unit overrides any label.
 Normals are flat unless smooth_angle_degrees is supplied (0 to 180 inclusive).
