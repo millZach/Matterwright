@@ -215,6 +215,10 @@ def multiply(a, b):
 
 
 def world_points(matrix, points):
+    if tuple(map(tuple, matrix)) == IDENTITY:
+        for x, y, z in points:
+            yield x, -z, y
+        return
     # Clear the denominators once, so transforming a large mesh uses integer products.
     d = math.lcm(*(v.denominator for row in matrix for v in row))
     m = [[int(x*d) for x in row] for row in matrix[:3]]

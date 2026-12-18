@@ -101,13 +101,17 @@ def clip(faces, region):
     if not region:
         yield from faces
         return
+    # Clear plane denominators once. Until a cut creates a new vertex,
+    # all the signed distances on the delivery grid are then integers.
+    planes = [(i, sign*x.denominator, sign*x.numerator)
+              for i, pair in region.items() for x, sign in zip(pair, (1, -1))
+              if x is not None]
     for face in faces:
         poly = face
-        for i, (lo, hi) in region.items():
-            if lo is not None:
-                poly = cut(poly, lambda p: p[i]-lo)
-            if hi is not None:
-                poly = cut(poly, lambda p: hi-p[i])
+        for i, k, offset in planes:
+            poly = cut(poly, lambda p: k*p[i]-offset)
+            if not poly:
+                break
         if poly:
             while len(poly) < 3:
                 poly.append(poly[-1])
@@ -185,19 +189,25 @@ class Tree:
             mid = len(order)//2
             self.children = Tree(order[:mid]), Tree(order[mid:])
 
-    def nearby(self, box, limit):
+    def nearby(self, box, limit, visit=None):
+        if visit is not None:
+            visit()
         if box_distance(self.box, box) <= limit:
             yield from self.faces
             for child in self.children:
-                yield from child.nearby(box, limit)
+                yield from child.nearby(box, limit, visit)
 
-    def nearest(self, p, best=None):
+    def nearest(self, p, best=None, visit=None):
+        if visit is not None:
+            visit()
         if best and box_distance(self.box, (p, p)) >= best[0]:
             return best
+        if visit is not None and self.faces:
+            visit(len(self.faces))
         for f in self.faces:
             d = point_face(p, f)
             if best is None or d < best[0]:
                 best = d, f
         for child in sorted(self.children, key=lambda t: box_distance(t.box, (p, p))):
-            best = child.nearest(p, best)
+            best = child.nearest(p, best, visit)
         return best

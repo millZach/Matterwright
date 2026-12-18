@@ -61,8 +61,8 @@ An unreadable first file only blocks revision checks using `against: initial` or
 Usage errors and missing or malformed checks give exit code 2 and a diagnostic on stderr.
 Use self-contained GLBs. Required extensions other than mesh quantization are unsupported.
 The reader normalizes node quaternions with lengths in [0.995, 1.005]. Other lengths give `no_evidence`.
-The reader limits each accessor to 10 million entries. Surface comparison stops after
-12,000 refinement steps per pair and reports unresolved bounds as `no_evidence`.
+The reader limits each accessor to 10 million entries. Each surface comparison has a
+[work budget](#surface-comparison-cost) shared by all its parts.
 The grader ignores points, lines, skins, morph targets and animations. It measures stored
 triangle surfaces under scene transforms. Visual intent and view delivery require separate review.
 
@@ -171,3 +171,29 @@ Set `obj` to one sibling file name ending in `.obj` in the checks directory. On 
 The grader reads UTF-8 OBJ with lines ended by LF or CRLF, fields separated by spaces or tabs, blank lines, `#` comments, ignored `o` labels, `v` followed by three finite decimal coordinates and `f` followed by three positive one-based indices into preceding vertices. Other records, external references and a carriage return elsewhere are unsupported. Coordinates are exact in the check's frame and units. At least one triangle must have nonzero area before clipping.
 
 A numerical pass establishes only the measured requirements. In particular, a view-only edit is checked for unchanged geometry here. Delivery of the new view is separate review evidence.
+
+### Surface comparison cost
+
+The grader first tries to bound whole triangles using nearby vertices of the other surface. It includes the distance from the interior to a corner, so matching vertices alone cannot hide a hole. It searches for exact nearest points and subdivides only where the bounds still leave the verdict open.
+
+This project sets the following limits per `surface_error` check, shared across parts and both directions.
+
+| Budget | Limit | What counts |
+| --- | ---: | --- |
+| Triangle | 2,000,000 | Input triangles plus triangles collected after selection, including unchanged ones |
+| Assessment | 600,000 | Nonmatching triangles examined and children examined after subdivision |
+| Search | 9,000,000 | Tree nodes visited during nearest-point and projection searches |
+| Point-to-triangle | 2,000,000 | Exact distance tests at tree leaves and against individual candidate faces |
+| Projection | 150,000 | Candidate triangles plus vertices of pending polygons tested against them |
+| Refinement | 12,000 | Queued triangles that the other surface does not cover at the proved distance, taken for the tolerance projection or subdivision |
+
+If another operation would exceed a limit before a verdict is proved, the row gives `no_evidence` and names the exhausted budget. The comparison remains undecided. The limits count work, so elapsed time varies with the machine and the complexity of exact coordinates. Reading the deliveries and running other checks are separate costs.
+
+This project measured the following times during development with Python 3.14 on one Windows laptop. Each generated open sheet was 48 mm long with 409,600 triangles. The check compared the first half at a tolerance of 0.15 mm after flipping every diagonal. The agreeing pair needed 410,240 triangle assessments across both directions and no tree search or refinement. The coordinate extrema proved the larger shift exceeded tolerance.
+
+| Generated pair | Reading both GLBs | One check after reading | Verdict |
+| --- | ---: | ---: | --- |
+| Raised by 0.004 mm | 19.87 s | 6.77 s | `pass` |
+| Raised by 0.35 mm | 19.99 s | 2.51 s | `fail` |
+
+On the same Windows laptop this project also resampled a generated 48 mm sheet from 204,800 to 205,440 triangles, changed the diagonals and raised it by 0.003 mm. Reading both GLBs took 10.65 s. The check passed in 5.35 s after reading, with 410,880 assessments and no tree search or refinement. The assessment budget leaves room for both directions at this density plus local subdivision where needed.
