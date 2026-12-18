@@ -125,6 +125,15 @@ def scratch(**kwargs):
 
 
 @contextmanager
+def workspace(out):
+    # Keep the first two parents private to one trial (or one clean rebuild).
+    with scratch(dir=out) as root:
+        work = root / "sandbox" / "work"
+        work.mkdir(parents=True)
+        yield work
+
+
+@contextmanager
 def environment(work, host, *, auth=False):
     with scratch(dir=work.parent, prefix="home-") as home:
         directory = str(home)
@@ -189,6 +198,39 @@ def sandbox(args):
             "sandbox", "--permission-profile", ":workspace", "--", *args]
 
 
+def resume_child(kernel, pid):
+    """Popen closes the primary thread handle. Reopen it by owner while suspended."""
+    import ctypes as c
+    from ctypes import wintypes as w
+
+    class ThreadEntry(c.Structure):
+        _fields_ = [("size", w.DWORD), ("usage", w.DWORD), ("tid", w.DWORD),
+                    ("owner", w.DWORD), ("base", w.LONG), ("delta", w.LONG), ("flags", w.DWORD)]
+
+    kernel.CreateToolhelp32Snapshot.restype = kernel.OpenThread.restype = w.HANDLE
+    snapshot = w.HANDLE(kernel.CreateToolhelp32Snapshot(0x4, 0))  # TH32CS_SNAPTHREAD
+    if snapshot.value == w.HANDLE(-1).value:
+        raise c.WinError(c.get_last_error())
+    try:
+        entry = ThreadEntry(c.sizeof(ThreadEntry))
+        more = kernel.Thread32First(snapshot, c.byref(entry))
+        while more:
+            if entry.owner == pid:
+                thread = w.HANDLE(kernel.OpenThread(0x2, False, entry.tid))  # THREAD_SUSPEND_RESUME
+                if not thread:
+                    raise c.WinError(c.get_last_error())
+                try:
+                    if kernel.ResumeThread(thread) == -1:
+                        raise c.WinError(c.get_last_error())
+                    return
+                finally:
+                    kernel.CloseHandle(thread)
+            more = kernel.Thread32Next(snapshot, c.byref(entry))
+        raise OSError("cannot find suspended child thread")
+    finally:
+        kernel.CloseHandle(snapshot)
+
+
 @contextmanager
 def process_tree(args, **kwargs):
     """Own descendants even on timeout or Ctrl-C. Redirect both streams to files."""
@@ -200,10 +242,12 @@ def process_tree(args, **kwargs):
         if not job:
             raise c.WinError(c.get_last_error())
         try:
-            with subprocess.Popen(args, **kwargs) as proc:
+            # CREATE_SUSPENDED closes the race between spawn and job membership.
+            with subprocess.Popen(args, creationflags=0x4, **kwargs) as proc:
                 try:
                     if not kernel.AssignProcessToJobObject(job, c.c_void_p(proc._handle)):
                         raise c.WinError(c.get_last_error())
+                    resume_child(kernel, proc.pid)
                     yield proc
                 finally:
                     kernel.TerminateJobObject(job, 1)

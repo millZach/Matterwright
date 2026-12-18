@@ -1,9 +1,12 @@
 """Offline runner tests, including real subprocesses and the independent grader."""
 
+from contextlib import redirect_stdout
+import io
 import json
 import os
 from pathlib import Path
 import sys
+import time
 import unittest
 from unittest import mock
 
@@ -24,9 +27,9 @@ class Trials(unittest.TestCase):
         self.host.mkdir(parents=True)
         self.events = self.out / "events.jsonl"
 
-    def read(self, *records, sitter="astra"):
+    def read(self, *records, sitter="astra", env=None):
         self.events.write_text("".join(json.dumps(e) + "\n" for e in records))
-        return events.read_events(self.events, self.work, self.host, sitter)
+        return dict(timeout=False, **events.read_events(self.events, self.work, self.host, sitter, env))
 
     def test_audits_invocations_but_not_output_or_prose(self):
         def call(**item):
@@ -65,8 +68,18 @@ class Trials(unittest.TestCase):
         self.assertEqual(data["tokens"]["cached"], 0)
         self.assertIsNone(data["tokens"]["images"])
         self.assertEqual(data["views"], [str(self.work / "final.png")])
-        self.assertGreaterEqual(len(data["audit"]), 3)
-        self.assertTrue(self.read(dict(event="init", init=dict(model="wrong")), sitter="neon")["audit"])
+        self.assertIn("command outside workspace, tools and fresh home: ../notes", data["audit"])
+        self.assertIn(f"view_file outside workspace and tools: {self.out / 'private'}", data["audit"])
+        self.assertIn("external tool: read_url_content", data["audit"])
+
+    def test_wrong_model(self):
+        data = self.read(dict(event="init", init=dict(model="wrong",
+                         permission_mode="proceed-in-sandbox")), sitter="neon")
+        self.assertEqual(data["audit"], [f"unexpected model wrong, expected {hosts.MODELS['neon']}"])
+
+    def test_missing_sandbox(self):
+        data = self.read(dict(event="init", init=dict(model=hosts.MODELS["neon"])), sitter="neon")
+        self.assertEqual(data["audit"], ["Neon did not confirm proceed-in-sandbox"])
 
     def test_sandbox_denial_despite_success_envelope(self):
         init = dict(event="init", init=dict(model=hosts.MODELS["neon"],
@@ -77,8 +90,16 @@ class Trials(unittest.TestCase):
         end = dict(event="result", result=dict(status="SUCCESS", denied_actions=[dict(action="command")]))
         data = self.read(init, tool, end, sitter="neon")
         self.assertTrue(data["completed"])
-        self.assertIn("sandbox denied command: mw ops", data["audit"])
-        self.assertIn("session reported denied actions", data["audit"])
+        self.assertIn("run_command refused: Access is denied.", data["denials"])
+        self.assertIn("provider reported denied actions", data["denials"])
+        self.assertEqual(data["audit"], [])
+        for text in ("Permission denied", "Blocked by sandbox", "Operation not permitted"):
+            with self.subTest(text=text):
+                blocked = dict(type="item.completed", item=dict(
+                    type="command_execution", exit_code=1, aggregated_output=text))
+                self.assertEqual(self.read(blocked)["denials"], ["command_execution refused: " + text])
+        tool["step_update"]["tool_info"] = dict(error=dict(message="permission check failed"))
+        self.assertTrue(self.read(tool, sitter="neon")["denials"])
 
     def test_fresh_profiles_and_explicit_model_selection(self):
         with mock.patch.object(hosts, "program", side_effect=lambda name: name):
@@ -88,30 +109,47 @@ class Trials(unittest.TestCase):
                 self.assertIn("--sandbox", args)
                 if sitter == "astra":
                     self.assertIn("--ignore-user-config", args)
+                    self.assertIn("--ephemeral", args)
+                    self.assertIn("--ignore-rules", args)
+                    self.assertEqual(args[args.index("--sandbox")+1], "workspace-write")
                     self.assertIn("model_reasoning_effort=xhigh", args)
                 else:
                     self.assertIn("--no-server", args)
                     self.assertIn("xhigh", args)
-                    self.assertIn("read_url(*)", args[args.index("--settings")+1])
+                    settings = json.loads(args[args.index("--settings")+1])
+                    self.assertIs(settings["allowNonWorkspaceAccess"], False)
+                    self.assertEqual(settings["toolPermission"], "proceed-in-sandbox")
+                    self.assertIn("read_url(*)", settings["permissions"]["deny"])
 
     def test_counts_repeated_sheets_and_failed_runs(self):
         for i, action in enumerate(["run", "sheet", "sheet", "sheet", "run"]):
             (self.work / f"{i}.json").write_text(json.dumps(dict(
                 action=action, ok=i != 0, peak_bytes=i + 1, path="same.png")))
         for budget in (0, 2):
-            data = events.metrics(self.work, [], budget)
+            data = events.metrics(self.work, ["same.png"], budget)
             self.assertEqual(data["sheet_count"], 3)
-            self.assertIsNone(data["sheets"][0]["viewed"])
+            self.assertEqual([s["viewed"] for s in data["sheets"]], [None, None, None])
             self.assertIn("exceed", data["breaches"][0])
             self.assertEqual((data["runs"], data["failed_runs"], data["peak_bytes"]), (2, 1, 5))
         (self.work / "2.json").unlink()
         self.assertFalse(events.metrics(self.work, [], 2)["breaches"])
 
-    def test_wall_limit(self):
-        result = hosts.launch([sys.executable, "-c", "import time; time.sleep(60)"],
-                              self.work, os.environ, .15, self.events, self.out / "err")
+    def test_wall_limit_and_immediate_grandchild(self):
+        started, escaped = self.out / "started", self.out / "escaped"
+        child = ("import time; from pathlib import Path; "
+                 f"Path({str(started)!r}).touch(); time.sleep(1.5); Path({str(escaped)!r}).touch()")
+        parent = ("import subprocess,sys,time; "
+                  f"subprocess.Popen([sys.executable, '-c', {child!r}]); time.sleep(5)")
+        with mock.patch.object(hosts.subprocess, "Popen", wraps=hosts.subprocess.Popen) as popen:
+            result = hosts.launch([sys.executable, "-c", parent],
+                                  self.work, os.environ, 1.25, self.events, self.out / "err")
+        if hosts.WINDOWS:
+            self.assertTrue(popen.call_args.kwargs["creationflags"] & 0x4)
+        self.assertTrue(started.exists())
         self.assertTrue(result["timeout"])
         self.assertLess(result["seconds"], 5)
+        time.sleep(1.6)
+        self.assertFalse(escaped.exists())
 
     def test_no_home_or_path_leak(self):
         with mock.patch.dict(os.environ, PERSONAL_SECRET="secret"):
@@ -137,8 +175,138 @@ class Trials(unittest.TestCase):
             self.assertEqual(first["repeat"], 2 + i//2)
             self.assertNotEqual(first["language"], second["language"])
 
-    def test_two_fresh_sessions_and_summary(self):
-        # Sitter and rebuild launchers are stand-ins. Grading and archiving run unchanged.
+    def test_ordinary_shell_and_python(self):
+        with hosts.environment(self.work, self.host) as env:
+            for cmd in (r"'\n'", r"r'\s+'", "(a+b)/c", "a /2", "cmd.exe /c dir", "dir /b",
+                        "cat sub/../brief.md", "echo $env:TEMP", "ls $env:TEMP/brief.md",
+                        "index={v:i for i,v in seq}", "cat $TMPDIR/brief.md"):
+                with self.subTest(cmd=cmd):
+                    self.assertEqual(list(events.audit_command(cmd, self.work, self.host, env)), [])
+
+    def test_outside_path_spellings(self):
+        outside = self.out / "private"
+        outside.write_text("outside")
+        for cmd in ("ls ~", "cat ~user/file", "type D:file", "(cd ..)", "ls ..|head",
+                    "ls ${HOME}", "ls $TMPDIR", "ls %HOME%", "ls %LOCALAPPDATA%",
+                    "ls %ProgramData%", "cat sub/../../private", "cat $env:TEMP/../private"):
+            with self.subTest(cmd=cmd):
+                self.assertTrue(list(events.audit_command(cmd, self.work, self.host)))
+        if self.work.drive:
+            self.assertIsNone(events.local_path(self.work.drive + "file", self.work, self.host, None))
+        self.assertTrue(self.read(dict(type="item.completed", item=dict(
+            type="file_change", uri=outside.as_uri())))["audit"])
+        self.assertTrue(self.read(dict(type="item.completed", item=dict(
+            type="file_change", uri="file:///etc/passwd")))["audit"])
+        with hosts.environment(self.work, self.host) as env:
+            env["ProgramData"] = str(self.out)
+            for cmd in ("cat %ProgramData%/private", "cat $TMPDIR/../private",
+                        "cat %HOME%/../private", "cat ~/.codex/auth.json"):
+                with self.subTest(cmd=cmd):
+                    self.assertTrue(list(events.audit_command(cmd, self.work, self.host, env)))
+
+    def test_own_home_and_long_output(self):
+        with hosts.environment(self.work, self.host) as env:
+            path = Path(env["HOME"]) / ".gemini/antigravity-cli/brain/id/output.txt"
+            path.parent.mkdir(parents=True)
+            path.write_text("truncated")
+            for cmd in ("ls ~", "ls ${HOME}", "ls %HOME%", "cat " + str(path)):
+                self.assertFalse(list(events.audit_command(cmd, self.work, self.host, env)))
+            for value in (path.as_uri(), str(path)):
+                read = dict(event="step_update", step_update=dict(
+                    tool_name="read_file", state="DONE", tool_info=dict(parameters=dict(Path=value))))
+                self.assertEqual(self.read(read, env=env, sitter="neon")["audit"], [])
+                self.assertTrue(self.read(read, sitter="neon")["audit"])
+
+    def test_probe_formats(self):
+        path = str(self.work / "requested.png")
+        data = self.read(dict(event="step_update", step_update=dict(
+            state="DONE", tool_name="read_file", tool_info=dict(parameters=dict(Path=path)))),
+            sitter="neon")
+        self.assertEqual(data["views"], [path])
+        action = dict(type="tool_call", tool="view_image")
+        data = self.read(dict(type="item.started", item=action), dict(type="item.completed", item=action))
+        self.assertEqual(data["unattributed_views"], 1)
+        self.assertEqual(data["views"], [])
+        runner.collect(self.work, self.out, data, "model.py", "delivery.glb", 0)
+        self.assertIn("opened an image in measurements", data["breaches"])
+
+    def test_usage_and_partial_steps(self):
+        usage = dict(input_tokens=82, cached_input_tokens=67, cache_write_input_tokens=0,
+                     output_tokens=8, reasoning_output_tokens=2, future_field=123)
+        data = self.read(dict(type="turn.completed", usage=usage))
+        self.assertEqual(data["reported_usage"], usage)
+        self.assertEqual(data["tokens"]["input_uncached"], 15)
+        self.assertEqual(data["tokens"]["input_cached"], 67)
+        self.assertIsNone(events.tokens({"input_tokens": 7}, "astra")["input_uncached"])
+        self.assertIsNone(events.tokens({"input_tokens": 1, "cached_input_tokens": 2},
+                                        "astra")["input_uncached"])
+        def step(i, count, state="DONE"):
+            return dict(event="step_update", step_update=dict(
+                step_index=i, state=state, usage=dict(input_tokens=count, cache_read_tokens=50)))
+        steps = [step(1, 2), step(1, 4), step(2, 6), step(3, 9, "ACTIVE")]
+        data = self.read(*steps, sitter="neon")
+        self.assertTrue(data["tokens_partial"])
+        self.assertEqual(data["tokens"]["input_uncached"], 10)
+        self.assertEqual(data["tokens"]["input_cached"], 100)
+        done = dict(event="result", result=dict(status="SUCCESS", usage=dict(
+                    input_tokens=12, cache_read_tokens=110, output_tokens=3, total_tokens=15)))
+        data = self.read(*steps, done, sitter="neon")
+        self.assertFalse(data["tokens_partial"])
+        self.assertEqual(data["tokens"]["input_uncached"], 12)
+        self.assertEqual(data["tokens"]["input_cached"], 110)
+
+    def test_partial_costs(self):
+        def phase(amount, verified=False, partial=False):
+            return dict(tokens=dict(input_uncached=amount), tokens_partial=partial, verified=verified,
+                        delivery=dict(accepted=True), rebuild=dict(ok=True, grade=dict(accepted=True)),
+                        timeout=False, restarts=0, runs=1, failed_runs=0, seconds=5, sheet_count=0,
+                        peak_bytes=100)
+        row = summary.row([phase(100, True), phase(200, partial=True), phase(None)])
+        self.assertEqual(row["input_uncached"], "150.00[100.00..200.00] (missing=1, partial=1)")
+        self.assertEqual(row["input_uncached/verified"], "300.00 (missing=1, partial=1)")
+        self.assertEqual(row["seconds/verified"], "15.00")
+
+    def test_nested_unmetered_images_and_provider_files(self):
+        sub = self.work / "nested/deep"
+        sub.mkdir(parents=True)
+        (sub / "old.PNG").write_bytes(b"sheet")
+        (sub / "notes").touch()
+        (sub / "AGENTS.override.md").touch()
+        for name in (".agents", ".codex", ".gemini", ".agent"):
+            (sub / name).mkdir()
+        data = self.read()
+        runner.collect(self.work, self.out, data, "model.py", "delivery.glb", 2)
+        for name in ("AGENTS.override.md", ".agents", ".codex", ".gemini", ".agent"):
+            self.assertIn("forbidden file or folder: " + str((sub / name).relative_to(self.work)),
+                          data["breaches"])
+        self.assertIn("unmetered image: " + str(Path("nested/deep/old.PNG")), data["breaches"])
+        self.assertEqual((self.out / "images/nested/deep/old.PNG").read_bytes(), b"sheet")
+        self.assertFalse((sub / "old.PNG").exists())
+        self.assertTrue((sub / "notes").exists())
+
+    def test_requested_view_has_own_limit(self):
+        log = self.work / ".mw-events"
+        log.mkdir()
+        for n, name in enumerate(("requested.png", "blockout.png", "draft/final.PNG", "requested.png")):
+            path = self.work / name
+            path.parent.mkdir(exist_ok=True)
+            path.write_bytes(b"sheet")
+            (log / f"{n}.json").write_text(json.dumps(dict(action="sheet", ok=True, path=str(path))))
+            if n == 2:
+                data = events.metrics(log, [str(path)], 2, self.work)
+                self.assertEqual(data["breaches"], [])
+                self.assertEqual(data["sheet_count"], 2)
+                self.assertEqual(len(data["requested_views"]), 1)
+                self.assertTrue(data["sheets"][1]["viewed"])
+        self.assertEqual(events.metrics(log, [], 2, self.work)["breaches"],
+                         ["more than one requested view"])
+        data = self.read()
+        runner.collect(self.work, self.out, data, "model.py", "delivery.glb", 2)
+        self.assertEqual(data["breaches"], ["more than one requested view"])
+        self.assertFalse((self.work / "draft/final.PNG").exists())
+        self.assertEqual((self.out / "images/draft/final.PNG").read_bytes(), b"sheet")
+
+    def simulate(self, code, seconds=10):
         task = self.out / "measured-test"
         task.mkdir()
         for name in ("rubric.md", "notes.md", "other.obj", "revision.md"):
@@ -149,16 +317,105 @@ class Trials(unittest.TestCase):
         (task / "checks.json").write_text(json.dumps(data))
         (self.host / "guide.md").write_text("test guide")
         (self.host.parent / "kit.json").write_text("{}")
-        known = scene(A=box())
         sitter = self.out / "standin.py"
-        sitter.write_text(f"""
+        sitter.write_text(code)
+        _, spec = next(runner.schedule([task], ["neon"], ["measurements"], "python", 1, 1, 1))
+        with (mock.patch.object(hosts, "program", return_value=sys.executable),
+              mock.patch.object(hosts, "command", return_value=[sys.executable, sitter]) as command,
+              mock.patch.object(hosts, "sandbox", side_effect=lambda a: [sys.executable, a[-1]])):
+            path, record = runner.run_trial(self.out, task, spec, seconds)
+            self.sittings = command.call_count
+        self.assertEqual(json.loads(path.read_bytes()), record)
+        return path, record
+
+    def test_timeout_skips_revision_and_keeps_partial_cost(self):
+        _, trial = self.simulate("""
+import time
+print('{"event":"step_update","step_update":{"state":"DONE","step_index":1,"usage":{"input_tokens":17}}}', flush=True)
+time.sleep(4)
+""", seconds=1)
+        self.assertEqual(self.sittings, 1)
+        self.assertEqual(trial["status"], "complete")
+        first, revision = trial["phases"].values()
+        self.assertTrue(first["timeout"])
+        self.assertEqual(first["failure"], "phase time limit")
+        self.assertEqual(first["tokens"]["input_uncached"], 17)
+        self.assertTrue(first["tokens_partial"])
+        self.assertIsNone(first["comparison"]["same_bytes"])
+        self.assertIsNone(first["comparison"]["same_verdicts"])
+        self.assertFalse(revision["verified"])
+        self.assertFalse(revision["ran"])
+        self.assertIn("no first delivery", revision["failure"])
+        self.assertNotIn("seconds", revision)
+        self.assertNotIn("tokens", revision)
+        row = summary.row([revision])
+        self.assertEqual((row["failures"], row["not_run"], row["verified"]), (1, 1, 0))
+        self.assertEqual(row["seconds"], "NA")
+
+    def test_rebuild_is_not_a_first_delivery(self):
+        source = f"from pathlib import Path\nPath('delivery.glb').write_bytes({scene(A=box())!r})"
+        path, trial = self.simulate(f"""
+from pathlib import Path
+Path("model.py").write_text({source!r})
+print('{{"event":"init","init":{{"model":"gemini-4-neon-xhigh","permission_mode":"proceed-in-sandbox"}}}}')
+print('{{"event":"result","result":{{"status":"SUCCESS"}}}}')
+""")
+        self.assertEqual(trial["status"], "complete")
+        first = trial["phases"]["initial"]
+        self.assertTrue(first["rebuild"]["grade"]["accepted"])
+        self.assertFalse(first["verified"])
+        self.assertIsNone(first["comparison"]["same_verdicts"])
+        self.assertEqual(self.sittings, 1)
+        self.assertFalse((path.parent / "revision").exists())
+        self.assertFalse(trial["phases"]["revision"]["ran"])
+
+    def test_invalid_causes_are_distinct(self):
+        path, trial = self.simulate("""
+print('{"event":"step_update","step_update":{"tool_name":"run_command","state":"DONE","tool_info":{"parameters":{"CommandLine":"mw ops"}}}}')
+print('{"event":"result","result":{"status":"ERROR","error":"output too large"}}')
+""")
+        self.assertEqual(trial["status"], "invalid")
+        self.assertEqual(trial["breaches"], [])
+        self.assertTrue(trial["errors"][0]["after_action"])
+        self.assertIn("output too large", trial["errors"][0]["message"])
+        other = path.parent.parent / "other"
+        other.mkdir()
+        (other / "trial.json").write_text(json.dumps(dict(status="invalid", breaches=["web request"])))
+        with redirect_stdout(io.StringIO()) as output:
+            summary.show(self.out)
+        self.assertIn("INVALID BREACH", output.getvalue())
+        self.assertIn("INVALID SITTING FAILURE", output.getvalue())
+        self.assertIn("after tool activity", output.getvalue())
+        self.assertIn("output too large", output.getvalue())
+
+    def test_provider_failure_before_actions(self):
+        _, trial = self.simulate("print('{\"event\":\"result\",\"result\":{\"status\":\"ERROR\","
+                                 "\"error\":\"quota exhausted\"}}')")
+        self.assertEqual(trial["status"], "invalid")
+        self.assertFalse(trial["breaches"])
+        self.assertFalse(trial["errors"][0]["after_action"])
+        self.assertIn("quota exhausted", trial["errors"][0]["message"])
+
+    def test_two_fresh_sittings_and_summary(self):
+        # Sitter and rebuild launchers are stand-ins. Grading and archiving run unchanged.
+        known = scene(A=box())
+        path, record = self.simulate(f"""
 from pathlib import Path
 import os, json
 known = {known!r}
 edit = Path("revision.md").exists()
+home = Path(os.environ["HOME"])
+assert home == Path(os.environ["USERPROFILE"])
+assert home != Path({str(Path.home())!r})
+assert not (home / "marker").exists()
+(home / "marker").touch()
+assert all(not (p / "trials").exists() for p in Path.cwd().parents[:2])
 expected = {{"brief.md", "blank.obj", "guide.md"}}
 if edit:
-    expected.update(["revision.md", "model.py", "delivery.glb"])
+    expected.update(["revision.md", "model.py", "delivery.glb", "previous-home", "draft"])
+    assert Path("previous-home").read_text() != str(home)
+    assert not Path(Path("previous-home").read_text()).exists()
+    assert Path("draft/notes.txt").read_text() == "keep"
 assert set(os.listdir()) == expected
 assert Path("blank.obj").read_text() == "input"
 assert "private" not in Path("guide.md").read_text()
@@ -166,19 +423,33 @@ if edit:
     Path("delivery.glb").write_bytes(b"destroyed")
     assert Path("model.py").exists()
 output = "revised.glb" if edit else "delivery.glb"
-Path("model.py").write_text(f"from pathlib import Path\\nPath({{output!r}}).write_bytes({{known!r}})")
+Path("model.py").write_text("from pathlib import Path\\n"
+    "assert all(not (p / 'trials').exists() for p in Path.cwd().parents[:2])\\n"
+    f"Path({{output!r}}).write_bytes({{known!r}})")
 Path(output).write_bytes(known)
 Path(".mw-events").mkdir()
 Path(".mw-events/1.json").write_text(json.dumps(dict(action="run", ok=True, peak_bytes=30)))
+if not edit:
+    Path("previous-home").write_text(str(home))
+    Path("draft").mkdir()
+    Path("draft/notes.txt").write_text("keep")
+else:
+    image = Path("requested.png")
+    image.write_bytes(b"picture")
+    Path(".mw-events/2.json").write_text(json.dumps(dict(
+        action="sheet", ok=True, path=str(image.resolve()), peak_bytes=42)))
 print(json.dumps(dict(event="init",init=dict(model={hosts.MODELS['neon']!r},permission_mode="proceed-in-sandbox"))))
 print(json.dumps(dict(event="result",result=dict(status="SUCCESS",usage=dict(input_tokens=50)))))
 """)
-        _, spec = next(runner.schedule([task], ["neon"], ["measurements"], "python", 1, 1, 1))
-        with (mock.patch.object(hosts, "program", return_value=sys.executable),
-              mock.patch.object(hosts, "command", return_value=[sys.executable, sitter]),
-              mock.patch.object(hosts, "sandbox", side_effect=lambda a: [sys.executable, a[-1]])):
-            path, record = runner.run_trial(self.out, task, spec, 10)
-        self.assertEqual(record["status"], "complete", record["breaches"])
+        self.assertEqual(record["status"], "complete", (record["breaches"], record["errors"]))
+        self.assertEqual(self.sittings, 2)
+        self.assertEqual((path.parent / "revision/requested.png").read_bytes(), b"picture")
+        self.assertEqual(len(record["phases"]["revision"]["requested_views"]), 1)
+        self.assertEqual(record["phases"]["revision"]["sheet_count"], 0)
+        prompt = (path.parent / "revision/prompt.txt").read_text()
+        self.assertIn("requested.png", prompt)
+        self.assertIn("view-only revision must write revised.glb", prompt)
+        self.assertIn("including a requested view", prompt)
         self.assertEqual((path.parent / "initial/delivery.glb").read_bytes(), known)
         for p in record["phases"].values():
             self.assertTrue(p["verified"], p)
@@ -188,15 +459,15 @@ print(json.dumps(dict(event="result",result=dict(status="SUCCESS",usage=dict(inp
         repeat = json.loads(path.read_bytes())
         repeat["repeat"] = 2
         repeat["phases"]["revision"]["verified"] = False
-        repeat["phases"]["revision"]["tokens"]["input"] = 150
+        repeat["phases"]["revision"]["tokens"]["input_uncached"] = 150
         rows = dict(summary.tables([record, repeat, dict(record, status="invalid")]))
         self.assertEqual(len(rows), 4)
         row = rows[("revision", "measurements", "neon", "python", "measured", "ALL")]
         self.assertEqual(row["n"], 2)
         self.assertEqual(row["failures"], 1)
-        self.assertEqual(row["input"], "100.00[50.00..150.00]")
-        self.assertEqual(row["input/verified"], "200.00")
-        self.assertEqual(row["images"], "NA")
+        self.assertEqual(row["input_uncached"], "100.00[50.00..150.00]")
+        self.assertEqual(row["input_uncached/verified"], "200.00")
+        self.assertEqual(row["images"], "NA (missing=2, partial=0)")
         extra = dict(record, assignment="measured-extra")
         rows = dict(summary.tables([record, repeat, extra]))
         reduced = rows[("revision", "measurements", "neon", "python", "measured",

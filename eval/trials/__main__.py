@@ -64,7 +64,8 @@ def main():
         for task, spec in runner.schedule(tasks, args.sitter, args.condition, args.language,
                                           args.repeat, args.repeats, args.seed):
             path, trial = runner.run_trial(out, task, spec, args.seconds)
-            print(path, trial["status"], *trial["breaches"], flush=True)
+            print(path, trial["status"], *trial["breaches"],
+                  *(error["message"] for error in trial["errors"]), flush=True)
             failed |= trial["status"] == "invalid"
         return int(failed)
 

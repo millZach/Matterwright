@@ -1,9 +1,11 @@
 """Read provider events, never treating command output or assistant prose as tool calls."""
 
+from collections import Counter
 import json
 import os
 from pathlib import Path, PureWindowsPath
 import re
+from urllib.parse import unquote, urlsplit
 
 from .hosts import MODELS
 
@@ -17,10 +19,17 @@ TOKEN_FIELDS = {
 }
 
 
-def tokens(usage):
+def tokens(usage, sitter):
     result = {}
     for name, keys in TOKEN_FIELDS.items():
         result[name] = next((usage[k] for k in keys if isinstance(usage.get(k), int)), None)
+    key = "cached_input_tokens" if sitter == "astra" else "cache_read_tokens"
+    result["input_cached"] = usage.get(key) if isinstance(usage.get(key), int) else None
+    uncached = result["input"]
+    if sitter == "astra":
+        cached = result["input_cached"]
+        uncached = uncached - cached if None not in (uncached, cached) and uncached >= cached else None
+    result["input_uncached"] = uncached
     return result
 
 
@@ -28,48 +37,90 @@ def tokens(usage):
 # Match the launcher's shell separately so its system path is never a user file access.
 SHELL = re.compile(r'^"?[^"\n]*?[\\/](?:powershell|pwsh|bash|sh)(?:\.exe)?"?\s+'
                    r'(?:(?:-NoProfile|-NonInteractive|-NoLogo)\s+)*(?:-Command|-[lc]+)\s+', re.I)
-PATH = re.compile(r"""(?<![\w.])(?:[a-zA-Z]:[\\/]|[\\/]{1,2}(?!\s)|~[\\/]|(?:\.\.[\\/])+|"""
-                  r"""\.\.(?=$|[\s'";]))[^\s'";|<>),}]*""")
-WEB = re.compile(r"https?://|(?:^|[\s;|])(?:curl|wget|iwr|irm|invoke-webrequest|"
+# Inspect path-shaped operands, not every slash in Python source. Match the
+# entire relative prefix so sub/../file is resolved from the right directory.
+VARIABLE = re.compile(r"(?:\$(?:\{(?:env:)?(\w+)\}|(?:env:)?(\w+))|%(\w+)%)", re.I)
+ROOTS = {"HOME", "USERPROFILE", "TMP", "TEMP", "TMPDIR", "APPDATA", "LOCALAPPDATA",
+         "PROGRAMDATA", "SYSTEMROOT", "WINDIR", "CODEX_HOME", "MW_TRIAL_WORK"}
+PATH = re.compile(r"""(?<![\w./\\)])(?:file://|(?<![\[{])[a-zA-Z]:|[\\/](?!\s)|~|"""
+                  r"""(?:[\w.-]+[\\/])*\.\.(?=$|[\s'";|/\\)])|""" + VARIABLE.pattern +
+                  r""")[^\s'";|<>),}]*""", re.I)
+WEB = re.compile(r"""https?://|(?:^|[\s;|'"(])(?:curl|wget|iwr|irm|invoke-webrequest|"""
                  r"invoke-restmethod|ssh|scp|git\s+(?:fetch|pull|clone))\b", re.I)
-ENV = re.compile(r"(?i)(?:\$(?:env:)?(?:home|userprofile|appdata|temp|tmp|codex_home)\b|"
-                 r"%(?:userprofile|appdata|temp|tmp|codex_home)%)")
+DENIED = re.compile(r"access (?:is )?denied|permission (?:denied|check failed)|operation not permitted|"
+                    r"unauthori[sz]edaccess|(?:sandbox|policy|permission).{0,70}(?:refus|block|deni|forbid)|"
+                    r"(?:refus|block|deni|forbid).{0,70}(?:sandbox|policy|permission)", re.I)
 FILE_KEY = re.compile(r"(?:path|file|directory|folder|cwd|target|uri|root|location)s?$", re.I)
 
 
-def external(path, work, host):
-    path = path.strip('"\'').removeprefix("file://")
-    if ENV.search(path) or path.startswith("~") or path.startswith(("\\\\", "//")):
-        return True
-    if os.name != "nt" and PureWindowsPath(path).drive:
-        return True
+def local_path(value, work, host, env):
+    """Return the canonical allowed path. Never resolve a network share."""
+    path = value.strip('"\'')
+    if path.lower().startswith("file:"):
+        uri = urlsplit(path)
+        if uri.netloc and uri.netloc.lower() != "localhost":
+            return None
+        path = unquote(uri.path)
+        if os.name == "nt" and re.match(r"^/[a-zA-Z]:/", path):
+            path = path[1:]
+    elif "://" in path:
+        return None
+    roots = {key.upper(): value for key, value in (env or {}).items() if key.upper() in ROOTS}
+    if path.startswith("~"):
+        if len(path) > 1 and path[1] not in "/\\":
+            return None
+        path = "$HOME" + path[1:]
+
+    def expand(match):
+        name = next(s for s in match.groups() if s)
+        return roots.get(name.upper(), match[0])
+
+    path = VARIABLE.sub(expand, path)
+    if VARIABLE.search(path) or path.startswith(("\\\\", "//")):
+        return None
+    windows = PureWindowsPath(path)
+    if windows.drive and (os.name != "nt" or not windows.is_absolute()):
+        return None
     try:
         target = (work / path.replace("\\", "/")).resolve()
-        return not (target.is_relative_to(work) or target.is_relative_to(host))
+        allowed = [work, host, host.parent / "runtime"]
+        if "HOME" in roots:
+            home = Path(roots["HOME"])
+            # A fresh home can contain credentials as well as agy's long-output files.
+            if target.is_relative_to(home / ".codex"):
+                return None
+            allowed.append(home)
+        if any(target.is_relative_to(folder) for folder in allowed):
+            return target
     except (ValueError, OSError, RuntimeError):
-        return True
+        pass
+    return None
 
 
-def audit_command(command, work, host):
+def audit_command(command, work, host, env=None):
     script = SHELL.sub("", command)
-    # Codex displays the shell's argv quoted for the terminal, even in JSON.
-    # Remove that layer before interpreting .\\file or an embedded JSON literal.
+    # Codex quotes the shell argv for display, including backslashes.
     if script != command:
         script = script.replace(r'\"', '"').replace("\\\\", "\\")
     if WEB.search(script):
         yield "web or network command"
-    if ENV.search(script):
-        yield "command references a private or temporary directory"
-    # Protect allowed roots containing spaces while retaining any subsequent traversal.
-    for root in (work, host):
+    for root in (work, host, *(Path(env[k]) for k in ("HOME",) if env and k in env)):
         for spelling in (str(root), root.as_posix()):
             script = script.replace(spelling, spelling.replace(" ", "\x01"))
     for match in PATH.finditer(script):
         value = match[0].replace("\x01", " ")
-        if re.fullmatch(r"//?\d+(?:\.\d+)?", value) and match.start() and script[match.start()-1] in ")]":
-            continue  # Numeric division after a function call or subscript.
-        if external(value, work, host):
-            yield f"command outside workspace and tools: {value}"
+        var = VARIABLE.match(value)
+        if var and next(s for s in var.groups() if s).upper() not in ROOTS:
+            continue  # Local shell variable, no known path.
+        if re.fullmatch(r"\\(?:[nrt]|[sSdDwW][+*?]?)", value):
+            continue
+        if re.fullmatch(r"/\d+(?:\.\d+)?", value) and not Path(value).exists():
+            continue
+        if value.lower() in ("/c", "/b") and re.search(
+                r"(?i)\b(?:cmd(?:\.exe)?|dir)\s+$", script[:match.start()]):
+            continue
+        if local_path(value, work, host, env) is None:
+            yield f"command outside workspace, tools and fresh home: {value}"
 
 
 def fields(value, key=""):
@@ -83,13 +134,15 @@ def fields(value, key=""):
         yield key, value
 
 
-def read_events(events, work, host, sitter):
+def read_events(events, work, host, sitter, env=None):
     with events.open("rb") as stream:
-        return parse(stream, work, host, sitter)
+        return parse(stream, work, host, sitter, env)
 
 
-def parse(stream, work, host, sitter):
-    usage, reasons, views = {}, [], []
+def parse(stream, work, host, sitter, env=None):
+    usage, reasons, views, denials = {}, [], [], []
+    steps = {}
+    unattributed_views = 0
     completed, failure, observed_model = False, None, None
     actions = 0
     for index, line in enumerate(stream, 1):
@@ -105,7 +158,7 @@ def parse(stream, work, host, sitter):
             result = event.get("result", event)
             usage = result.get("usage") or {}
             if result.get("denied_actions"):
-                reasons.append("session reported denied actions")
+                denials.append("provider reported denied actions")
             completed = result.get("status", "SUCCESS") == "SUCCESS"
             if not completed:
                 failure = result.get("error") or result.get("status")
@@ -120,13 +173,16 @@ def parse(stream, work, host, sitter):
 
         if kind == "step_update":
             step = event["step_update"]
+            if step.get("usage") and step.get("state") == "DONE":
+                steps[step["step_index"]] = step["usage"]
             if step.get("subagent_info"):
                 reasons.append("subagent used")
             info = step.get("tool_info") or {}
             name = info.get("name") or step.get("tool_name", "")
             params = info.get("parameters") or {}
-            if name == "run_command" and "Access is denied." in info.get("output", ""):
-                reasons.append("sandbox denied command: " + params.get("CommandLine", "")[:120])
+            diagnostic = str(info.get("error") or "")
+            if name == "run_command":
+                diagnostic += "\n" + (info.get("output") or "")
             success = step.get("state") == "DONE" and not info.get("error")
         elif kind in ("item.started", "item.updated", "item.completed"):
             item = event["item"]
@@ -134,6 +190,9 @@ def parse(stream, work, host, sitter):
             if name == "tool_call":
                 name = item.get("tool", "")
             params = item
+            diagnostic = str(item.get("error") or "")
+            if item.get("exit_code") or item.get("status") == "failed":
+                diagnostic += "\n" + (item.get("aggregated_output") or "")
             success = kind == "item.completed" and item.get("status", "completed") == "completed"
         else:
             continue
@@ -141,31 +200,51 @@ def parse(stream, work, host, sitter):
         if not name or name in ("agent_message", "reasoning", "todo_list", "plan_update"):
             continue
         actions += 1
+        if DENIED.search(diagnostic):
+            denials.append(f"{name} refused: {diagnostic.strip()[:240]}")
         if re.search("web|url|browser|mcp|subagent|collab|search_online|fetch|generate_image|"
                      "send_message|schedule|marketplace|resource|plugin|run_workflow", name):
             reasons.append(f"external tool: {name}")
+        opened = False
         for key, value in fields(params):
             if key.lower() in ("command", "commandline", "cmd", "script"):
-                reasons.extend(audit_command(value, work, host))
+                reasons.extend(audit_command(value, work, host, env))
             elif FILE_KEY.search(key):
-                if external(value, work, host):
+                path = local_path(value, work, host, env)
+                if path is None:
                     reasons.append(f"{name} outside workspace and tools: {value}")
-                elif success and name in ("view_image", "view_file", "open_image"):
-                    views.append(str((work / value).resolve()))
+                elif success and name in ("view_image", "view_file", "open_image", "read_file"):
+                    if path.suffix.lower() == ".png":
+                        views.append(str(path))
+                        opened = True
             elif "url" in key.lower():
                 reasons.append(f"web request: {name}")
+        if success and name in ("view_image", "open_image") and not opened:
+            unattributed_views += 1
     if observed_model and observed_model != MODELS[sitter]:
         reasons.append(f"unexpected model {observed_model}, expected {MODELS[sitter]}")
     if sitter == "neon" and completed and not observed_model:
         reasons.append("missing Neon model and sandbox initialization event")
     if not completed and not failure:
         failure = "no terminal success event"
-    return dict(tokens=tokens(usage), reported_usage=usage, actions_seen=actions,
+    partial = not usage and bool(steps)
+    if partial:
+        # agy reports deltas per step. Count the last DONE update of each step once.
+        totals = Counter()
+        for data in steps.values():
+            totals.update({k: v for k, v in data.items() if isinstance(v, int)})
+        usage = dict(totals)
+    return dict(tokens=tokens(usage, sitter), reported_usage=usage, tokens_partial=partial,
+                actions_seen=actions, denials=list(dict.fromkeys(denials)),
+                unattributed_views=unattributed_views,
                 model_reported=observed_model, views=views, completed=completed,
                 failure=failure if not completed else None, audit=list(dict.fromkeys(reasons)))
 
 
-def metrics(log, views, budget):
+REQUESTED = "requested.png"
+
+
+def metrics(log, views, budget, work=None):
     calls, sheets, breaches = [], [], []
     for entry in sorted(log.glob("*.json")):
         record = json.loads(entry.read_text(encoding="utf8"))
@@ -175,16 +254,23 @@ def metrics(log, views, budget):
             sheets.append(dict(path=record.get("path"), copy=record.get("copy"), viewed=viewed))
         if record["action"] in ("request", "serve", "review", "pins", "review-server"):
             breaches.append("unmetered or interactive interface: " + record["action"])
-    if len(sheets) > budget:
-        breaches.append(f"sheet count {len(sheets)} exceeds limit {budget}")
+    counts = Counter(sheet["path"] for sheet in sheets)
     for sheet in sheets:
-        if sum(s["path"] == sheet["path"] for s in sheets) > 1:
+        if counts[sheet["path"]] > 1:
             sheet["viewed"] = None
         if sheet["viewed"] is None:
             sheet["view_missing"] = "no unambiguous successful image open in provider events"
+    requested = []
+    if work is not None:
+        requested = [s for s in sheets if Path(s["path"]) == work / REQUESTED]
+        sheets = [s for s in sheets if Path(s["path"]) != work / REQUESTED]
+    if len(requested) > 1:
+        breaches.append("more than one requested view")
+    if len(sheets) > budget:
+        breaches.append(f"sheet count {len(sheets)} exceeds limit {budget}")
     runs = [r for r in calls if r["action"] == "run"]
     peaks = [r.get("peak_bytes") for r in calls]
     peak = max(peaks) if peaks and all(peaks) else None
     return dict(runs=len(runs), failed_runs=sum(not r["ok"] for r in runs),
                 peak_bytes=peak, sheet_count=len(sheets), sheets=sheets, breaches=breaches,
-                engine_calls=calls)
+                requested_views=requested, engine_calls=calls)

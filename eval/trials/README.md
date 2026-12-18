@@ -16,52 +16,39 @@ python -m unittest discover -s eval/trials
 
 ## Protocol
 
-- Prepare builds locked release `mw` and a maturin wheel, installs the wheel in a clean
-  venv and captures each engine guide plus shared conventions. On Windows it copies the
-  installed CPython runtime without site packages. Use a fresh folder for each build.
-- Defaults are one pair starting at `--repeat 1`, seed 1, measurements only and
-  600 seconds per phase. The repeat number, assignment name, sitter, condition and seed
-  determine the language order. One loopback port (48237, never listening) locks the
-  machine. A duplicate trial directory stops the run. No automatic retries.
-- The first workspace contains only the guide, assignment and named sibling mesh inputs
-  (simple file names ending in OBJ, STL, PLY or GLB). The prompt includes the same guide.
-  A final answer ends a session. The wall limit terminates the process tree.
-  Archive before adding the revision request. Keep the working source, GLB and project.
-- Each phase gets an empty home and a minimal environment. Codex uses an ephemeral
-  workspace-write session, a temporary copy of its file login, disabled network,
-  web search, personal config, rules, project instructions, apps, hooks and plugins.
-  Windows requires MXC. Neon uses a fresh embedded server, OS sign-in, disabled slash
-  expansion, accept-edits with proceed-in-sandbox and denied URL and MCP access.
-  Neither uses a resume flag. Built-in tools, system policies and runtime directories
-  can still exist. Run only on hosts supporting the requested sandboxes.
-- A breach invalidates the trial and stops further phases. Review the JSONL and stderr.
-  The audit checks visible shell commands, file arguments and external tools. It can
-  misread quoting or miss computed paths, script internals, implicit reads and hidden
-  tool activity. The sandboxes permit some reads beyond the workspace. Keep logs private.
-- The command launcher and Python request hooks count completed engine runs, failures
-  and saved sheets, including overwrites. Measurements are unlimited. Images permits
-  one blockout and one final sheet. Measurements permits none. A reported image open
-  is evidence of access only. Unknown views stay null. Raw requests, interactive review
-  and servers are outside the protocol. Instrumentation in the workspace is auditable
-  but not tamper-proof. Bypassing a launcher or killing a process can lose observations.
-- Rebuilds start with just the source and original mesh inputs in a clean Codex sandbox,
-  with a separate budget equal to the phase limit. Commands import inputs in scene units,
-  run the script and export its revision. Python runs the submitted file. Both deliveries
-  and rebuilds use the same archived first GLB for preservation checks.
+- Prepare builds locked release `mw` and a maturin wheel, installs the wheel in a clean venv and captures each engine guide plus shared conventions. On Windows it copies the installed CPython runtime without site packages. Use a fresh folder for each build.
+- Defaults are one pair starting at `--repeat 1`, seed 1, measurements only and 600 seconds per phase. The repeat number, assignment name, sitter, feedback condition and seed determine language order. A loopback port (48237, never listening) locks the machine. A duplicate trial directory stops the run. There are no automatic retries.
+- The first workspace contains the guide, assignment and named sibling mesh inputs (simple file names ending in OBJ, STL, PLY or GLB). The prompt includes the guide. A final answer ends the sitting. At the limit the runner stops the Windows job or POSIX process group. A POSIX descendant that starts a new session can escape the group.
+- A missing or empty first GLB skips the revision sitting and counts as a revision failure, even if a clean build succeeds. Otherwise the runner archives the first delivery before adding the revision request. It retains source, the GLB and working files. It removes PNGs at every depth and rejects provider folders and instruction files.
+- The command launcher and Python request hooks count completed engine runs, failures and saved sheets, including overwrites. Both conditions allow unlimited measurements. With images, use at most one blockout and one final review sheet. Measurements alone permits no review sheets. In either condition the sitter can use the sheet operation once more to deliver an explicitly requested view as `requested.png` at the workspace root. In measurements it must never open an image. Even a view-only edit must deliver `revised.glb`.
+- Rebuilds start with just the source and original mesh inputs in a clean Codex sandbox, with a separate budget equal to the phase limit. Commands import inputs in scene units, run the script and export its revision. Python runs the submitted file. Both revision grades compare against the same archived first GLB.
+
+## Isolation and event evidence
+
+The sitting and each rebuild work in separate `<out>/<random>/sandbox/work` folders. The two nearest parents hold no results. Three levels up is the output root. The sandboxes can allow other reads, including through absolute paths. Each sitting gets a fresh home and a minimal environment. Run only on machines supporting the requested sandboxes. Keep event files private.
+
+| Program | Isolation and evidence from this project's probes |
+| --- | --- |
+| Codex | Ephemeral workspace-write sitting with a temporary file login, disabled network and web search, no personal config, rules, project instructions, apps, hooks or plugins. Windows requires MXC. JSONL includes shell commands, output and exit codes, changed paths, tool names and final usage. It did not echo the pinned model or sandbox mode or list denied actions separately. A completed `view_image` had no path. The runner records that open without attributing it to a particular sheet. |
+| agy | Fresh embedded server, OS sign-in, no slash expansion, accept-edits with proceed-in-sandbox, URL and MCP denies. The initial event confirms the model and permission mode. Steps show tool parameters, command text, some output, tool errors and usage. The result can report denied actions even on success. A successful `read_file` for a PNG identifies its path. A path used for multiple sheets leaves each view unknown. |
+
+The audit checks reported commands, explicit file paths and file URIs, web requests and external tools. It expands known directory variables from the sitting, resolves relative paths and permits the workspace, active tools, runtime and fresh home (including agy's long-output files, excluding `.codex`). It flags explicit outside attempts even if the file is gone, unresolved home paths and drive-relative names. It tolerates common string escapes, arithmetic and command switches. Quoting and ambiguous operands can still cause false alarms or hide access.
+
+Neither program gives a complete trace of reads, computed paths, actions inside scripts or hidden tools. An image open cannot establish perception. Built-in tools and system policies can still exist. Bypassing instrumentation or killing a process can lose observations. Raw requests, interactive review and servers are outside the protocol.
 
 ## Reading results
 
-`trials/<assignment>.<sitter>.<condition>.<repeat>.<language>/trial.json` links results
-by phase. Each phase has its prompt, events, diagnostics, submitted artifacts,
-engine observations, rebuild and both grader reports. Compare pass status separately
-from byte identity. A changed revision ID can change the GLB without changing geometry.
+`trials/<assignment>.<sitter>.<condition>.<repeat>.<language>/trial.json` records the phases. Each sitting has a prompt, events, diagnostics, available delivered files, engine observations and both grader reports. Compare verdicts separately from byte identity. A revision ID can change without changing geometry.
 
-The tab-separated summary gives counts and mean[min..max] by task and group.
-Verified phases finished in time and passed both grades. Costs divide all recorded
-phase time or tokens by verified phases. No money conversion. Each group with several
-tasks also drops the task with the highest pooled verification rate for that sitter,
-phase and condition (alphabetical tie break). Invalid trials appear separately.
-NA means incomplete data or no verified denominator. Provider token definitions
-differ. Never add cached or reasoning fields to totals. The runner reports the
-maximum observed single engine process peak in bytes (Python includes its host),
-not combined helper memory. Startup and edit latency cannot be separated here.
+A breach stops the trial. Provider and runner failures also invalidate a trial and appear separately from breaches. Check failures after tool activity for sitter-induced causes such as excessive output. The lead reruns an invalid trial under a new repeat number. Invalid trials are excluded from the tab-separated tables.
+
+The summary gives counts and mean[min..max] by task and group. Verified phases finished in time and passed both grades. Skipped phases count under `not_run` and failures and contribute no measurements. A second group row removes the task with the highest pooled verification rate for that sitter, phase and condition (alphabetical tie break) when several tasks exist.
+
+| Provider | Input not read from cache (`input_uncached`) | Input read from cache (`input_cached`) |
+| --- | --- | --- |
+| Codex | `input_tokens - cached_input_tokens` | `cached_input_tokens` |
+| agy | `input_tokens` | `cache_read_tokens` |
+
+Keep the raw usage fields. Do not add reasoning or cached tokens to reported totals. Codex supplied usage only on completion. Without final usage, the runner sums agy's last completed update per step and marks the counts partial. Each spread includes available values. An incomplete cell gives the counts of missing and partial values among sittings that ran.
+
+Each `/verified` cell divides the sum of available sitting seconds, uncached input tokens, cached input tokens or output tokens respectively by the number of verified phases in that row. The numerator includes failed sittings and partial values. Missing values are omitted, so incomplete costs can understate usage. NA means no available values or no verified denominator for a cost. There is no money conversion. Peak bytes are the maximum observed single engine process working set, including the Python host where applicable. Separate helper memory, startup and routine edit latency remain unmeasured.

@@ -64,5 +64,10 @@ Use the same terms for measured objects and imaginary ones.
 | Reopen check | Comparison of decoded file contents with the expected parts, measurements and tolerances. |
 | Stage | A step in the build plan. For example, the Light stage adds the Cycles helper, materials and lights. Before moving on, test each stage on a measured assembly, a deforming organic form and an invention described only in words. |
 | Held-out task | An independently defined brief kept unseen while a capability is designed. Its result tests whether that capability transfers. |
+| Trial | One assignment worked by one sitter in one language under one feedback condition, as a first delivery and a revision. |
+| Sitter | The agent under test in a trial, identified by its model and effort. |
+| Sitting | One fresh run of a sitter for one phase of a trial, with no memory of any earlier run. |
+| Feedback condition | What a sitter may use to judge its own work in a trial: measurements alone, or measurements and a limited number of review sheets. |
+| Breach | An action in a sitting that the trial protocol forbids. It makes the trial invalid. |
 
 Separate judgments about **fidelity** to supplied material, **intent** in an open brief, **technical correctness** for the intended use and **appearance** under the intended lighting. Success on one does not establish success on the others.

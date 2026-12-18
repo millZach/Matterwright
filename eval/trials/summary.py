@@ -4,32 +4,45 @@ from collections import defaultdict
 import json
 from statistics import mean
 
-from .events import TOKEN_FIELDS
+from .events import tokens
 from .runner import DELIVERIES
 
+TOKEN_COLUMNS = ("input_uncached", "input_cached", "output", "reasoning", "images", "total")
 
-def spread(values):
-    if any(value is None for value in values):
-        return "NA"
-    return f"{mean(values):.2f}[{min(values):.2f}..{max(values):.2f}]"
+
+def figure(values, partial=0, denominator=None):
+    known = [n for n in values if n is not None]
+    missing = len(values) - len(known)
+    if not known or denominator == 0:
+        text = "NA"
+    elif denominator is not None:
+        text = f"{sum(known)/denominator:.2f}"
+    else:
+        text = f"{mean(known):.2f}[{min(known):.2f}..{max(known):.2f}]"
+    if missing or partial:
+        text += f" (missing={missing}, partial={partial})"
+    return text
 
 
 def row(phases):
     count = len(phases)
-    verified = sum(p["verified"] for p in phases)
-    accepted = sum(p["delivery"]["accepted"] for p in phases)
-    rebuilt = sum(p["rebuild"]["grade"]["accepted"] and p["rebuild"]["ok"] for p in phases)
-    result = dict(n=count, accepted=accepted, rebuilt=rebuilt, verified=verified,
-                  failures=count - verified, timeouts=sum(p["timeout"] for p in phases),
-                  restarts=sum(p["restarts"] for p in phases))
-    for key in ("seconds", "runs", "failed_runs", "sheet_count", "peak_bytes"):
-        result[key] = spread([p[key] for p in phases])
-    for key in TOKEN_FIELDS:
-        result[key] = spread([p["tokens"][key] for p in phases])
-    for key in ("seconds", "input", "output"):
-        values = [p[key] if key == "seconds" else p["tokens"][key] for p in phases]
-        result[key + "/verified"] = (f"{sum(values)/verified:.2f}"
-                                     if verified and None not in values else "NA")
+    ran = [p for p in phases if p.get("ran", True)]
+    verified = sum(p["verified"] for p in ran)
+    accepted = sum(p["delivery"]["accepted"] for p in ran)
+    rebuilt = sum(p["rebuild"]["grade"]["accepted"] and p["rebuild"]["ok"] for p in ran)
+    result = dict(n=count, not_run=count - len(ran), accepted=accepted, rebuilt=rebuilt,
+                  verified=verified, failures=count - verified, timeouts=sum(p["timeout"] for p in ran),
+                  restarts=sum(p["restarts"] for p in ran))
+    for key in ("seconds", "runs", "failed_runs", "sheet_count", "peak_bytes", *TOKEN_COLUMNS):
+        if key in TOKEN_COLUMNS:
+            values = [p["tokens"].get(key) for p in ran]
+            partial = sum(p.get("tokens_partial", False) and n is not None
+                          for p, n in zip(ran, values))
+        else:
+            values, partial = [p[key] for p in ran], 0
+        result[key] = figure(values, partial)
+        if key in ("seconds", "input_uncached", "input_cached", "output"):
+            result[key + "/verified"] = figure(values, partial, verified)
     return result
 
 
@@ -67,8 +80,20 @@ def show(out):
     for path in paths:
         trial = json.loads(path.read_bytes())
         if trial["status"] != "complete":
-            print("INVALID", path, *(trial["breaches"] or ["interrupted"]), sep="\t")
+            if trial["breaches"]:
+                print("INVALID BREACH", path, *trial["breaches"], sep="\t")
+            for error in trial.get("errors", []):
+                stage = ""
+                if "after_action" in error:
+                    stage = "after tool activity" if error["after_action"] else "before tool activity"
+                print("INVALID " + error["kind"].upper() + " FAILURE", path, error.get("phase", ""),
+                      stage, " ".join(error["message"].split()), sep="\t")
+            if not trial["breaches"] and not trial.get("errors"):
+                print("INVALID INTERRUPTED", path, sep="\t")
         else:
+            for phase in trial["phases"].values():
+                if "reported_usage" in phase and "input_cached" not in phase["tokens"]:
+                    phase["tokens"] = tokens(phase["reported_usage"], trial["sitter"])
             trials.append(trial)
     for i, (key, values) in enumerate(tables(trials)):
         if not i:

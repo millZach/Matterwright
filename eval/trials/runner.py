@@ -12,17 +12,21 @@ import sys
 import time
 
 from . import hosts
-from .events import metrics, read_events
+from .events import REQUESTED, metrics, read_events
 
 DELIVERIES = {"initial": "delivery.glb", "revision": "revised.glb"}
 FEEDBACK = {
     "images": "Make and inspect up to two neutral sheets, one at blockout and one before "
               "delivery. Include the whole object and a second view. Say if you cannot view them.",
-    "measurements": "Use measurements alone. Do not make or view any images.",
+    "measurements": "Use measurements alone. Do not make review sheets or open any image, "
+                    "including a requested view.",
 }
 PROMPT = """Read brief.md{edit}. Use {tool} on PATH to model and measure the result.
 Save all modeling source in {source}. It must regenerate {delivery} from scratch
 with just that source and the supplied inputs. Leave both files here.
+Even a view-only revision must write revised.glb. Copy delivery.glb if the geometry is unchanged.
+If the assignment itself requests a picture, use the sheet operation to deliver it as
+requested.png. You may deliver one such view per phase, separate from review sheets.
 Use only the current directory for files, plus the supplied tool for this language.
 Do not use the network, other agents, background processes or interactive review.
 Use only the public modeling calls or named commands, without a server or raw requests.
@@ -92,7 +96,7 @@ def rebuild(folder, tools, lang, source, names, archive, glb, limit):
     host = hosts.host_dir(tools, lang)
     calls = []
     start = time.monotonic()
-    with hosts.scratch(dir=tools.parent) as work:
+    with hosts.workspace(tools.parent) as work:
         for path in [source, *(archive / name for name in names)]:
             shutil.copyfile(path, work / path.name)
         with hosts.environment(work, host) as env:
@@ -132,8 +136,30 @@ def sit(folder, work, host, sitter, limit):
     args = hosts.command(sitter, work, host, prompt)
     with hosts.environment(work, host, auth=sitter == "astra") as env:
         with (folder / "prompt.txt").open("rb") as stream:
-            return hosts.launch(args, work, env, limit, folder / "events.jsonl",
-                                folder / "stderr.txt", stream if sitter == "astra" else None)
+            result = hosts.launch(args, work, env, limit, folder / "events.jsonl",
+                                  folder / "stderr.txt", stream if sitter == "astra" else None)
+        root = host if host.name == "commands" else host.parent
+        result.update(read_events(folder / "events.jsonl", work, root, sitter, env))
+        return result
+
+
+FORBIDDEN = {".codex", ".agents", ".gemini", ".agent", "agents.md", "agents.override.md",
+             "gemini.md", ".git"}
+
+
+def pictures(work, breaches):
+    """Inspect all depths without descending into links or provider state."""
+    pending = [work]
+    while pending:
+        for path in pending.pop().iterdir():
+            if path.is_symlink() or path.resolve() != path:
+                raise ValueError(f"unexpected link: {path.relative_to(work)}")
+            if path.name.casefold() in FORBIDDEN:
+                breaches.append(f"forbidden file or folder: {path.relative_to(work)}")
+            elif path.is_dir():
+                pending.append(path)
+            elif path.suffix.casefold() == ".png":
+                yield path
 
 
 def collect(work, folder, result, source, glb, budget):
@@ -144,18 +170,28 @@ def collect(work, folder, result, source, glb, budget):
         for path in log.iterdir():
             safe_file(path)
         log.rename(folder / "engine")
-    result.update(metrics(folder / "engine", result["views"], budget))
-    for path in [work / source, work / glb, *work.glob("*.png")]:
+    result.update(metrics(folder / "engine", result["views"], budget, work))
+    if not budget and (result["views"] or result["unattributed_views"]):
+        result["breaches"].append("opened an image in measurements")
+    for path in [work / source, work / glb]:
         if path.exists():
             shutil.copyfile(safe_file(path), folder / path.name)
-            if path.suffix.lower() == ".png" and not any(
-                    s["path"] == str(path) for s in result["sheets"]):
-                result["breaches"].append("unmetered image: " + path.name)
-    if (folder / glb).exists() and not result["engine_calls"]:
+    observed = {Path(s["path"]) for s in result["sheets"] + result["requested_views"]}
+    for path in pictures(work, result["breaches"]):
+        relative = path.relative_to(work)
+        target = folder / relative if path.parent == work else folder / "images" / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(safe_file(path), target)
+        if path not in observed:
+            result["breaches"].append("unmetered image: " + str(relative))
+        path.unlink()
+    if result["requested_views"] and not (folder / REQUESTED).is_file():
+        result["breaches"].append("requested view not delivered")
+    if delivered(folder / glb) and not result["engine_calls"]:
         result["audit"].append("delivery without observable engine calls")
-    if not (folder / glb).exists() and not result["failure"]:
+    if not delivered(folder / glb) and not result["failure"]:
         result["failure"] = f"missing {glb}"
-    result["missing"] = {key: "no final usage field from provider" for key, value
+    result["missing"] = {key: "required usage fields unavailable from provider" for key, value
                          in result["tokens"].items() if value is None}
     if result["peak_bytes"] is None:
         result["missing"]["peak_bytes"] = "no engine call with complete process measurements"
@@ -164,6 +200,10 @@ def collect(work, folder, result, source, glb, budget):
     if result["timeout"]:
         result["failure"] = "phase time limit"
         result["missing"]["exit_code"] = "terminated at wall limit"
+
+
+def delivered(path):
+    return path.is_file() and path.stat().st_size > 0
 
 
 def phase_run(trial, phase, task, tools, dest, work, names):
@@ -179,15 +219,16 @@ def phase_run(trial, phase, task, tools, dest, work, names):
                            source=source, delivery=glb, feedback=FEEDBACK[trial["condition"]],
                            guide=(archive / "guide.md").read_bytes().decode())
     (folder / "prompt.txt").write_bytes(prompt.encode())
-    result = dict(started=datetime.now(timezone.utc).isoformat(), restarts=0)
+    result = dict(started=datetime.now(timezone.utc).isoformat(), restarts=0, ran=True)
     trial["phases"][phase] = result
     limit = trial["limits"]["seconds"]
     result.update(sit(folder, work, hosts.host_dir(tools, lang), sitter, limit))
-    result.update(read_events(folder / "events.jsonl", work, tools / lang, sitter))
-    if not result["timeout"] and (result["exit_code"] or not result["completed"]):
+    if result["denials"] or (not result["timeout"] and (result["exit_code"] or not result["completed"])):
         error = (folder / "stderr.txt").read_text("utf8", errors="replace").strip()
-        result["audit"].append(f"{trial['model']} session failed: {result['failure']} {error[-500:]}"
-                               f" (exit {result['exit_code']}, see stderr.txt)")
+        detail = result["failure"] or "; ".join(result["denials"]) or "nonzero exit"
+        result["failure"] = f"{trial['model']}: {detail} (exit {result['exit_code']}) {error[-500:]}"
+        trial["errors"].append(dict(phase=phase, kind="sitting", message=result["failure"],
+                                    after_action=result["actions_seen"] > 0))
     collect(work, folder, result, source, glb, trial["limits"]["sheets"])
     for name in ["brief.md", "guide.md", *names]:
         if digest(safe_file(work / name)) != digest(archive / name):
@@ -203,12 +244,13 @@ def phase_run(trial, phase, task, tools, dest, work, names):
     other = folder / "rebuild" / glb
     result["rebuild"]["grade"] = grade(task, folder, phase, other if phase == "initial" else first,
                                        other, "regrade")
+    both = delivered(folder / glb) and delivered(other)
     result["comparison"] = dict(
-        same_bytes=(digest(folder / glb) == digest(other)
-                    if (folder / glb).is_file() and other.is_file() else None),
-        same_verdicts=result["delivery"]["checks"] == result["rebuild"]["grade"]["checks"])
-    if result["comparison"]["same_bytes"] is None:
-        result["missing"]["same_bytes"] = "missing delivery or rebuild"
+        same_bytes=digest(folder / glb) == digest(other) if both else None,
+        same_verdicts=(result["delivery"]["checks"] == result["rebuild"]["grade"]["checks"]
+                       if both else None))
+    if not both:
+        result["missing"]["same_bytes"] = result["missing"]["same_verdicts"] = "missing delivery or rebuild"
     result["verified"] = (not result["failure"] and result["delivery"]["accepted"]
                           and result["rebuild"]["ok"] and result["rebuild"]["grade"]["accepted"])
     return result
@@ -221,7 +263,7 @@ def run_trial(out, task, settings, seconds):
     dest.mkdir(parents=True)
     trial = dict(**settings, limits=dict(seconds=seconds,
                                          sheets=2 if settings["condition"] == "images" else 0),
-                 phases={}, breaches=[], status="invalid")
+                 phases={}, breaches=[], errors=[], status="invalid")
     path = dest / "trial.json"
 
     def save():
@@ -235,26 +277,27 @@ def run_trial(out, task, settings, seconds):
         if settings["sitter"] == "neon":
             trial["programs"]["agy"] = hosts.output(hosts.program("agy"), "--version")
         names = inputs(task, dest / "inputs", tools / settings["language"])
-        with hosts.scratch(dir=out, prefix="session-") as work:
+        with hosts.workspace(out) as work:
             for name in ["brief.md", "guide.md", *names]:
                 shutil.copyfile(dest / "inputs" / name, work / name)
             for phase in DELIVERIES:
                 phase_run(trial, phase, task, tools, dest, work, names)
                 save()
-                if trial["breaches"]:
+                if phase == "initial" and not delivered(dest / phase / DELIVERIES[phase]):
+                    trial["phases"]["revision"] = dict(ran=False, verified=False, restarts=0,
+                                                      failure="not run: no first delivery")
+                    break
+                if trial["breaches"] or trial["errors"]:
                     break
                 if phase == "initial":
-                    # Never let a previous output masquerade as a new delivery or fresh view.
-                    for path_to_clear in [work / "revised.glb", *work.glob("*.png")]:
-                        path_to_clear.unlink(missing_ok=True)
-                    for forbidden in ("revision.md", ".codex", ".agents", ".gemini", ".agent",
-                                      "AGENTS.md", "GEMINI.md", ".git"):
-                        if (work / forbidden).exists() or (work / forbidden).is_symlink():
-                            raise ValueError(f"unexpected first-phase file: {forbidden}")
-        if not trial["breaches"]:
+                    (work / "revised.glb").unlink(missing_ok=True)
+                    if (work / "revision.md").exists():
+                        trial["breaches"].append("initial: unexpected revision.md")
+                        break
+        if not trial["breaches"] and not trial["errors"]:
             trial["status"] = "complete"
     except (OSError, ValueError, subprocess.SubprocessError, KeyError, TypeError) as exc:
-        trial["breaches"].append(str(exc))
+        trial["errors"].append(dict(kind="runner", message=str(exc)))
     finally:
         save()
     return path, trial
