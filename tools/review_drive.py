@@ -1,5 +1,5 @@
-# Usage: python tools/review_drive.py <mw> <output-dir> [--large <benchmark-one.mw>]  (Playwright, Edge, psutil)
-"""Drive real reviews in isolated stores. Use the browser's software WebGL backend."""
+# Usage: python tools/review_drive.py <mw> <output-dir> [--large <benchmark-one.mw>] [--angle d3d11]
+"""Drive real reviews in isolated stores. Requires Playwright, Edge and psutil."""
 import argparse
 import base64
 import json
@@ -29,6 +29,17 @@ part base=base
 part ball=ball
 part drum=drum
 part stud=stud
+"""
+# Thin disk above a plate. The two posts set the scale for a close approach.
+DISK = """units mm
+disk=cylinder height=0.032 bottom_radius=6 top_radius=6 segments=64
+left=box size=[2,2,60] | translate offset=[-99,0,0]
+right=box size=[2,2,60] | translate offset=[99,0,0]
+base=box size=[100,100,2] | translate offset=[0,0,-1.5]
+part base=base
+part disk=disk
+part left=left
+part right=right
 """
 SIGNAL = """blank=box size=[8,5,0.5] | translate offset=[0,0,-2.75]
 slot=box size=[1.6,2.5,1] | translate offset=[2,0.5,-2.75]
@@ -529,6 +540,8 @@ def drive(args, browser, page, script, store, measure=False, errors=None):
             ten_pins(page, store, [command[0], "pins", base["revision"], *command[1:]],
                      base, args.output, large)
             return
+        if script.stem == "disk":
+            return outline_check(page, shot)
         if script.stem == "detail":
             detail_check(page, run, store, after, shot, mobile=False)
             for remaining in (2, 1, 0):
@@ -633,6 +646,65 @@ def drive(args, browser, page, script, store, measure=False, errors=None):
     finally:
         page.goto("about:blank")
         run("review", "--stop")
+
+
+def outline_check(page, shot):
+    # Every part here is closed and outward wound. From outside, drawing
+    # only front faces must give the same picture. Compare the whole canvas,
+    # including partially covered pixels and the one-pixel silhouette band.
+    box = page.locator("#view").bounding_box()
+    center = (box["width"]/2, box["y"] + box["height"]/2)
+    counts = []
+    for step in range(9):
+        if step:
+            page.mouse.move(*center)
+            page.mouse.wheel(0, -380 if step < 8 else -6000)
+            frame(page)
+        if step in (0, 4, 8):
+            page.screenshot(clip=box, path=shot(f"outline-{step}"))
+        samples, changed = page.evaluate("""async () => {
+            const gl = document.getElementById("view").getContext("webgl2");
+            const {width, height} = gl.canvas;
+            const facets = document.getElementById("facets");
+            async function read() {
+                // Coalesce two toggles into one unchanged redraw. Read the
+                // resolved samples in that same frame, before compositing.
+                facets.click();
+                facets.click();
+                return new Promise(resolve => requestAnimationFrame(() => {
+                    const pixels = new Uint8Array(width*height*4);
+                    gl.readPixels(0,0,width,height,gl.RGBA,gl.UNSIGNED_BYTE,pixels);
+                    resolve(pixels);
+                }));
+            }
+            const actual = await read();
+            const draw = gl.drawElements;
+            let expected;
+            try {
+                gl.drawElements = function(...args) {
+                    gl.enable(gl.CULL_FACE);
+                    gl.cullFace(gl.BACK);
+                    draw.apply(gl,args);
+                };
+                expected = await read();
+            } finally {
+                delete gl.drawElements;
+                gl.disable(gl.CULL_FACE);
+            }
+            if (gl.getError() || !actual.some(v => v)) throw Error("No valid outline image");
+            let changed = 0;
+            for (let i = 0; i < actual.length; i += 4) {
+                // Ignore small differences in shading or color rounding.
+                if (Math.abs(expected[i]-actual[i]) > 10 ||
+                    Math.abs(expected[i+1]-actual[i+1]) > 10 ||
+                    Math.abs(expected[i+2]-actual[i+2]) > 10) changed++;
+            }
+            return [gl.getParameter(gl.SAMPLES), changed];
+        }""")
+        assert samples > 1, "outline check requires multisampling"
+        counts.append(changed)
+    print(f"outline · {samples} samples · mismatched pixels from fit to stop {counts}")
+    assert not any(counts), counts
 
 
 def check_stud_foot(page, camera, crop, png):
@@ -849,10 +921,11 @@ def main():
     parser.add_argument("mw", type=Path)
     parser.add_argument("output", type=Path)
     parser.add_argument("--large", type=Path)
+    parser.add_argument("--angle", choices=["swiftshader", "d3d11"], default="swiftshader")
     args = parser.parse_args()
     args.output.mkdir(exist_ok=True, parents=True)
     with sync_playwright() as pw:
-        browser = pw.chromium.launch(channel="msedge", args=["--use-angle=swiftshader"])
+        browser = pw.chromium.launch(channel="msedge", args=["--use-angle=" + args.angle])
         page = browser.new_page(viewport={"width": 1280, "height": 800})
         errors = []
         watch(page, errors)
@@ -865,7 +938,7 @@ def main():
             for script, mode in ((gauge, "memory"), (args.large, "turn"), (gauge, "turn")):
                 with tempfile.TemporaryDirectory(dir=args.output) as tmp:
                     drive(args, browser, page, script, Path(tmp) / "store", mode)
-        extra = {"signal": SIGNAL, "detail": DETAIL}
+        extra = {"disk": DISK, "signal": SIGNAL, "detail": DETAIL}
         for name in [*extra, *EDITS]:
             with tempfile.TemporaryDirectory(dir=args.output) as tmp:
                 script = ROOT / "examples" / f"{name}.mw"

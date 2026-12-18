@@ -5,8 +5,8 @@ const vm = require("node:vm");
 const assert = require("node:assert/strict");
 const html = fs.readFileSync(path.join(__dirname, "src/viewer.html"), "utf8");
 const script = html.split("<script>")[1].split("</script>")[0];
-const {selftest, cast, covered, onSurface, spotTolerance, blockBounds, BLOCK, zoomAt, orbitCamera, depthRange} = vm.runInNewContext(
-    script + "\n({selftest, cast, covered, onSurface, spotTolerance, blockBounds, BLOCK, zoomAt, orbitCamera, depthRange})", {TextEncoder, TextDecoder});
+const {selftest, cast, covered, onSurface, spotTolerance, blockBounds, BLOCK, zoomAt, orbitCamera, depthRanges, nearbyBlocks, visibleSide} = vm.runInNewContext(
+    script + "\n({selftest, cast, covered, onSurface, spotTolerance, blockBounds, BLOCK, zoomAt, orbitCamera, depthRanges, nearbyBlocks, visibleSide})", {TextEncoder, TextDecoder});
 
 // A two-sided sheet at z=3. The ray from (2,3,7) reaches the sheet halfway
 // to (2,3,-1). Put an unrelated block of triangles outside the ray first.
@@ -157,43 +157,62 @@ for (const c of [turned,orbitCamera(wheel,1,.4)]) {
     assert.ok(Math.abs(along(c.up)+2)<1e-14);
     assert.ok(Math.abs(along(c.back)+4)<1e-14);
 }
-// Ideal window depth after quantization. Perspective divides clip Z by W
-// and maps [-1,1] to [0,1]. The close shader writes window depth directly.
-function stored({near,far,log},d,bits=24) {
-    const z = log ? Math.log2(Math.max(near,d)/near)/Math.log2(far/near)
-                  : (1+((far+near)-2*far*near/d)/(far-near))/2;
-    return Math.round(Math.max(0,Math.min(1,z))*(2**bits-1));
+// A tetrahedron in GLB axes. An eye inside sees the opposite side, and
+// reversing winding changes which faces can safely be skipped.
+const tetra = {
+    name:"tetra", singleShell:true, origin:[0,0,0], metersPerUnit:1,
+    vertices:new Float32Array([0,0,0,0,0,1, 1,0,0,0,0,1, 0,1,0,0,0,1, 0,0,1,0,0,1]),
+    indices:new Uint32Array([0,2,1,0,1,3,0,3,2,1,2,3])
+};
+const reversed = {...tetra,indices:tetra.indices.slice().reverse()};
+for (const [point,side] of [[[.2,1,.2],1],[[.2,-2,.2],1],[[.1,-.1,.1],-1]]) {
+    assert.equal(visibleSide(tetra,point),side);
+    assert.equal(visibleSide(reversed,point),-side);
+    assert.equal(visibleSide(sheet,point),0);
 }
-const fitDepth = depthRange(3,24), closeDepth = depthRange(0,24);
-assert.deepEqual({...fitDepth},{near:1.99,far:4.01,log:false});
-assert.deepEqual({...depthRange(100,24)},{near:98.99,far:101.01,log:false});
-assert.deepEqual({...closeDepth},{near:2**-126,far:4,log:true});
-// Just outside the switch the far/near ratio approaches 32. This is
-// the least precise conventional projection allowed by the page.
-const transition = 1.01*33/31;
-assert.equal(depthRange(transition-1e-6,24).log,true);
-const widest = depthRange(transition+1e-6,24);
-assert.equal(widest.log,false);
-for (const range of [fitDepth,widest,depthRange(100,24),closeDepth]) {
-    const {near,far} = range;
-    assert.equal(stored(range,near),0);
-    assert.equal(stored(range,far),16777215);
-    // Sample in equal ratios from the nearest to the farthest depth.
-    let last = -1;
-    for (let i=0;i<=1024;i++) {
-        const d = near*(far/near)**(i/1024);
-        assert.ok(stored(range,d)>last);
-        if (i) assert.ok(stored(range,d)>stored(range,d/1.00001));
-        last = stored(range,d);
+
+// Window depth is linear in reciprocal distance within each slice.
+function stored({near,far},d,bits) {
+    return Math.round((1/near-1/d)/(1/near-1/far)*(2**bits-1));
+}
+for (const bits of [24,16]) {
+    const fit = depthRanges(3,bits), mid = depthRanges(.1,bits), stop = depthRanges(1/256,bits);
+    assert.equal(fit.length,1);
+    assert.deepEqual({...fit[0]},{near:1.99,far:4.01});
+    assert.deepEqual({...depthRanges(100,bits)[0]},{near:98.99,far:101.01});
+    assert.equal(depthRanges(-2,bits).length,0);
+    assert.deepEqual(Array.from(stop,r=>r.near),bits===24
+        ? [1/32,1/2048,2**-17,2**-23]
+        : [1/8,1/128,1/2048,2**-15,2**-19,2**-23]);
+    // Sweep the sphere past the eye. There must be no gaps, including when
+    // a sphere bound falls on a slice boundary or lies behind the eye.
+    for (const center of [3,1.12,1.01+1/32,1.02,.1,1/256,0,-.99]) {
+        const ranges = depthRanges(center,bits);
+        assert.equal(ranges[0].far,center+1.01);
+        assert.equal(ranges.at(-1).near,Math.max(center-1.01,2**-23));
+        for (const [i,range] of ranges.entries()) {
+            const {near,far} = range;
+            if (i) assert.equal(far,ranges[i-1].near*1.01);
+            assert.ok(near<far && far/near<=(bits===24?66:18));
+            assert.equal(stored(range,near,bits),0);
+            assert.equal(stored(range,far,bits),2**bits-1);
+            for (let j=1;j<=128;j++) {
+                const d = near*(far/near)**(j/128);
+                if (bits===24) assert.ok(stored(range,d,bits)>stored(range,d/1.00001,bits));
+            }
+        }
     }
+    const samples = [[fit,3],[mid,.1],[stop,1/256]].flatMap(([ranges,d]) =>
+        [d,d+1].map(z=>stored(ranges.findLast(r=>r.near<=z && z<=r.far),z,bits)));
+    assert.deepEqual(samples,bits===24
+        ? [11212772,16735895,11868470,16772797,14910737,16771900]
+        : [43799,65374,64400,65459,61126,65443]);
 }
-const pair = (range,d,bits) => [stored(range,d,bits),stored(range,d*1.00001,bits)];
-assert.deepEqual(pair(fitDepth,3),[11212772,11212993]);
-assert.deepEqual(pair(closeDepth,.1),[16079659,16079661]);
-assert.deepEqual(pair(closeDepth,1/256),[15466495,15466497]);
-assert.deepEqual(pair(closeDepth,2**-100),[3407872,3407874]);
-const shallow = depthRange(0,16);
-assert.equal(stored(shallow,1/65536,16),0);
-assert.equal(stored(shallow,4,16),65535);
-assert.deepEqual(pair(shallow,1/256,16),[29127,29127]);
+// Tangency, adjacent blocks, a gap and a short final block. Keep draw offsets
+// in index units even when the first submitted block is not the first one.
+const boxes = new Float32Array([9,0,0,10,1,1, 3,4,0,6,7,1, -1,-1,-1,1,1,1,
+    -9,-9,-9,-6,-6,-6, 0,-2,-3,1,0,-1]);
+const draws = [];
+nearbyBlocks(boxes,4*BLOCK+3,[0,0,0],5,(start,count)=>draws.push([start,count]));
+assert.deepEqual(draws,[[BLOCK,2*BLOCK],[4*BLOCK,3]]);
 console.log(selftest());

@@ -36,13 +36,14 @@ These are design choices. See [the engine](../mw-engine/README.md) and
   same pixel when turning. Recalling a close note uses its point as the pivot.
   Background zoom stops at 1.06 radii from the center plane or stays put if already
   closer. Zoom out stops at 100 radii.
-- The fitted view keeps hardware depth testing. When the projected bounds extend
-  behind the eye or span more than a 32:1 depth ratio, the shader writes logarithmic
-  depth. Only the sides of the view and the eye itself clip geometry in this mode.
-  Depth comes from inside the covered portion of each pixel, even at a silhouette.
-  With 24 bits, the chosen range of 2⁻¹²⁶ to 4 radii gives a calculated relative step
-  of about 5.3 parts per million. A 16-bit buffer uses 2⁻¹⁶ to 4 radii for about
-  190 parts per million. Anything closer shares depth zero and remains drawable.
+- Keep multisampling and hardware depth at every zoom. Draw the fitted view once.
+  At close range draw overlapping slices from far to near, clearing only depth.
+  The nearest plane is 2⁻²³ radii (1/32,768 of the zoom stop), about the spacing
+  of float32 positions at unit scale. A surface nearer than that can be clipped.
+- The generated scene marks parts with a single consistently wound closed shell.
+  Only for these, a ray from the eye determines which side faces the viewer.
+  All other parts remain two-sided. This assumes a closed shell does not cross
+  itself. The topology check alone cannot establish that.
 - `start` launches or reuses a server and returns a URL and process ID. `serve` runs
   inside that child. The default is loopback on a free port. To change the binding,
   `stop` first, then pass `--address <ip:port>`. With a wildcard IP the URL uses loopback.
@@ -78,10 +79,51 @@ These are design choices. See [the engine](../mw-engine/README.md) and
   four seconds for any single pause. A slower one gets status 408.
 - Run `node crates/mw-view/selftest.cjs` for the page arithmetic. For real clicks and
   screenshots use the optional [Edge driver](../../tools/review_drive.py).
+  It defaults to SwiftShader. Pass `--angle d3d11` for native Windows graphics.
+
+## Calculated depth steps
+
+Let R be the joint bounding radius. These examples put the inspected point at
+the center, at depth d, with the farthest possible surface at d + R. For a
+perspective range [n, f] the local step at z is approximately
+`z² (1/n − 1/f) / (2^bits − 1)`. Values below are calculated in parts per million
+of z, excluding rounding during vertex transformation and rasterization.
+
+| Example d | 24 bits at d | 24 bits at d + R | 16 bits at d | 16 bits at d + R |
+| --- | ---: | ---: | ---: | ---: |
+| Fitted, 3R | 0.045 | 0.060 | 11.6 | 15.5 |
+| Middle, R/10 | 0.185 | 2.04 | 183 | 119 |
+| Stop, R/256 | 0.469 | 1.86 | 115 | 107 |
 
 ## Measurements
 
-### Depth at contact edges
+### Multisampled depth
+
+This project compared Windows release builds on one laptop before (`cc2ae53`)
+and after the change. Each value is the median of three fresh 1280 × 800 Edge
+launches using D3D11. Browser working sets in MiB count shared pages in every
+process. Each model was open alone before adding notes.
+
+| Page | Browser before → after | Server before → after |
+| --- | ---: | ---: |
+| Empty tab | 407.55 → 404.65 | — |
+| Plug gauge | 442.13 → 439.69 | 6.76 → 6.76 |
+| Benchmark One, 516,096 faces | 525.04 → 523.14 | 6.75 → 6.74 |
+
+Preparing One and starting the server took 815.5 → 869.0 ms and peaked at
+144.98 → 145.00 MiB. Browser memory and timings vary with load.
+
+Each turn with ten pins measured 35 frames after five warmup frames. Median
+frame intervals were 16.70 ms in all four comparisons. Redraw callbacks on
+the gauge took 0.70 → 0.70 ms fitted and 0.80 → 0.70 ms at the zoom stop.
+On One they took 0.90 → 1.00 ms fitted and 0.90 → 1.30 ms at the stop.
+
+In a separate GPU timer run at the stop, the first slice on One took a median
+92 µs for 1,032,192 triangles. The next took 14 µs for 2,048 triangles. A third
+ran on four of 35 frames and took 4 µs for 256 triangles. Block bounds let
+the renderer skip the rest. GPU timings exclude pin handling and compositing.
+
+### Earlier logarithmic depth at contact edges
 
 This project compared the depth change with `d8f6ead` on one Windows laptop. These
 are medians across three fresh Edge launches per release build with software WebGL.

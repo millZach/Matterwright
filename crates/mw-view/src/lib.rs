@@ -38,6 +38,9 @@ pub struct Part {
     pub name: String,
     pub bounds: Bounds,
     pub size: Point,
+    /// One connected shell with two opposite uses of each edge.
+    #[serde(default)]
+    pub single_shell: bool,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
