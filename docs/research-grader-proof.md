@@ -13,7 +13,7 @@
 | 5 | A proof of the whole grader, in any tool | About 17,000 lines of proof by the estimate [below](#effort). Most of it would cover search code that route 1 makes harmless. |
 | 6 | Verifying the Python as written, or Rattle | No Python tool found here can state the theorem. Rattle runs only on Linux and is an unmaintained preview. |
 
-**First step, one pull request.** Add a checker of about 150 lines that shares no code with `distance.py`. Let `hausdorff2` record a witness for each `fail`, and for each `pass` settled by nearby vertices, a matching face or one target triangle. Run it in the tests only, change no verdict, and print how many rows it certified. Damage the witnesses on purpose and require the checker to refuse each one. [Details](#the-first-pull-request).
+**First step, one pull request.** Add a checker of about 150 lines that shares no code with `distance.py`. Let `hausdorff2` record a witness for each `fail` above the upper limit, and for each `pass` settled by matching or paired faces, a parallelogram or one target triangle. That covers all 14 surface rows of the finished trials [measured below](#which-rules-settle-real-comparisons). Run it in the tests only, change no verdict, and print how many rows it certified. Damage the witnesses on purpose and require the checker to refuse each one. [Details](#the-first-pull-request).
 
 ## What has to be proved
 
@@ -98,7 +98,30 @@ far(p, groups):   p lies on a named triangle of A, given by integer weights
 
 Each corner lies beyond a plane at distance more than `sqrt(D)` from `p`, so the whole triangle does. One direction often serves all of B, for example when a bounding box moved. A strict inequality on finitely many triangles gives the strict bound that a `fail` needs.
 
-**Only the verdict needs a witness.** A `pass` is proved by `near` in both directions at the upper limit, plus `far` with `>=` at the lower limit if that is above zero. A `fail` is proved by one `far` beyond the outer upper limit. The slack also allows small weights in place of exact nearest points. The printed interval stays uncertified this way. To certify it too, run the same rules at its two ends, with `>=` in `far`. Those witnesses need finer weights and sometimes more pieces.
+**Only the verdict needs a witness.** A `pass` is proved by `near` in both directions at the upper limit, plus `far` with `>=` at the lower limit if that is above zero. A `fail` above the limit is proved by one `far` beyond the outer upper limit. The slack also allows small weights in place of exact nearest points. The printed interval stays uncertified this way. To certify it too, run the same rules at its two ends, with `>=` in `far`. Those witnesses need finer weights and sometimes more pieces.
+
+**A `fail` below a lower limit needs `near`, not `far`.** It claims that the whole distance is too small. Let `D` be the square of the outer lower limit. The witness is `near` in both directions, for every pair of parts, with `<` in place of `<=` against `D`: `< D*k^2` in `Face` and `(s + r)^2 < D` in `Corner`. There are finitely many records, so the largest of their bounds is also below `D`. No current assignment sets a lower limit above zero on this check.
+
+**An empty surface needs no distance.** Clipping can leave nothing of one surface, a `fail`, or of both, a `pass`. The checker only has to see the empty lists.
+
+### Which rules settle real comparisons
+
+This project **measured** this on 18 December 2026 with a throwaway instrumented copy of the grader. It counted the rule that settled each source triangle, in both directions. Statuses and values on the trials matched the unmodified grader, and the tests passed. The common box settled no row.
+
+| | Finished trials | Grader tests |
+| --- | ---: | ---: |
+| Rows that reach the distance code | 14, all `pass` | 72: 55 `pass`, 11 `fail`, 6 out of budget |
+| `pass` rows settled without projection or bisection | 14 of 14 | 43 of 55 |
+| `pass` rows that need projection / bisection | 0 / 0 | 10 / 3, one needs both |
+| Source triangles in `pass` rows | 589,292 | 4,960, of which 4,096 in one dense test |
+| Matching face, or pairing of sorted triangles | 100% | 544 |
+| Parallelogram / one target triangle | 0 / 0 | 88 / 16 |
+| Nearby vertices with the edge term (`Corner`) | 0 | 4,096, all in the dense test |
+| Projection / bisection | 0 / 0 | 196 / 20 |
+
+- **Real revisions kept their triangles.** Four rows compared identical surfaces. In the other ten, pairing the sorted triangles was enough. The nearest-point search, projection and bisection never ran. Certificates would so far have confirmed only the simplest bounds. Their value comes with revisions that change the triangles, so route 1 is cheap but not urgent.
+- **The sample is narrow.** It covers nine finished trials on three assignments, each comparing a first delivery with its revision. Two more finished trials have no revised delivery to compare. No row failed, and none compared a mirrored or supplied surface. The tests that do so often need projection, because the two sides are triangulated differently.
+- **The failures.** Ten of the 11 lie above the limit. Box extremes proved five, a nearest point three, and a point found by bisection two. `far` covers all ten. The other lies below a lower limit, and six of its eight triangles needed projection.
 
 ### Size and cost
 
@@ -106,13 +129,14 @@ All figures for 400,000 triangles are **estimates** for two surfaces of that siz
 
 | Witness | Bytes each | Total | Checking in Python |
 | --- | ---: | ---: | ---: |
-| `Corner`, three 4-byte corner references | 13 | 10 MB | about 1 s |
-| `Face`, one 4-byte index and nine 2-byte weights | 23 | 18 MB | about 1.5 s |
-| Four pieces per triangle, three `Cut`s | about 104 | 83 MB | about 6 s |
+| `Face` at three corners of its target, one index and their order | 5 | 4 MB | about 0.3 s |
+| `Corner`, three 4-byte corner references | 13 | 10 MB | 0.5 to 1.5 s |
+| `Face`, one 4-byte index and nine 2-byte weights | 23 | 18 MB | 1.3 to 1.5 s |
+| Four pieces per triangle, three `Cut`s | about 104 | 83 MB | 5 to 6 s |
 | `far`, one shared direction | under 100 in all | under 1 KB | about 0.2 s |
 | `far`, a separate direction for each triangle | 12 | 5 MB | about 0.2 s |
 
-This project measured the per-record cost for this note with a throwaway script. It used 125,000 triangles with coordinates of about 32 bits, on one Windows laptop with Python 3.14 while other work was running. Two runs gave 0.7 and 1.1 µs for `Corner`, 1.8 and 1.7 µs for `Face` and 0.4 and 0.5 µs for `far`. The table multiplies those figures. Decoding, wider coordinates and the fractions that clipping creates will add to them. For scale, this project [measured](../eval/README.md#surface-comparison-cost) 10 to 20 s to read both files of a similar pair and 2.5 to 7 s for its check.
+This project measured the per-record cost for this note with a throwaway script. It used 125,000 triangles with coordinates of about 32 bits, on one Windows laptop with Python 3.14 while other work was running. Repeated runs and one independent replication gave 0.7 to 1.9 µs for `Corner`, 1.6 to 1.9 µs for `Face` (one slow run took 2.6) and 0.4 to 0.6 µs for `far`. `Face` at three corners took 0.35 µs in this note's runs alone. The `Corner` loop tests all three edges of every triangle against `s`. Recomputing the longest edge and both roots for each triangle took 0.9 µs where the plain loop took 0.7. The top of the range comes from the replication, and the cause of the gap is not known. The table multiplies those figures. Decoding, wider coordinates and the fractions that clipping creates will add to them. For scale, this project [measured](../eval/README.md#surface-comparison-cost) 10 to 20 s to read both files of a similar pair and 2.5 to 7 s for its check.
 
 The checker can read witnesses as a stream, so a large one need not sit in memory. Neither the memory cost nor the time to produce witnesses has been measured.
 
@@ -137,12 +161,12 @@ The 417,792-triangle pair from [pull request 57](https://github.com/millZach/Mat
 
 ### The first pull request
 
-1. Add the checker with `Face`, `Corner`, `Cut` and `far`, standard library only.
-2. Record witnesses in `hausdorff2` behind an optional argument that defaults to off. Cover every `fail`, and a `pass` settled without projection or bisection.
+1. Add the checker with `Face`, `Cut` and `far`, standard library only. Leave `Corner` out: no real row used it, and only one test row did.
+2. Record witnesses in `hausdorff2` behind an optional argument that defaults to off. Cover every `fail` above the limit, and a `pass` settled by matching or paired faces, a parallelogram or one target triangle. By the [counts above](#which-rules-settle-real-comparisons) that is all 14 real `pass` rows and 42 of 55 in the tests.
 3. Check witnesses for the surface comparisons that the existing tests already run. Count certified and uncertified rows.
 4. Corrupt each witness field in turn: a wrong index, a negative weight, a cut outside its edge, a missing triangle, a limit one step too small. The checker must refuse every one.
 
-A later pull request records projection and bisection, then lets `grade.py` mark each row as certified. Making an uncertified `pass` count as `no_evidence` is a separate decision, to take once the share of certified rows is known.
+A `fail` below a lower limit stays uncertified at first, because the one example needs projection. The second pull request records projection and adds the strict form of `near`. Mirrored and supplied surfaces need it most. `Corner` and bisection follow, for dense surfaces that were meshed again. After that `grade.py` can mark each row as certified. Making an uncertified `pass` count as `no_evidence` is a separate decision, to take once the share of certified rows is known.
 
 **Estimate.** 300 to 500 changed lines including tests, one sitting for an agent and one review. Each kind added later is of similar size.
 
@@ -258,7 +282,8 @@ Near A B D = (x : Point) → x ∈ surface A → ∥ (y : Point) × (y ∈ surfa
 
 ## Open questions
 
-- What share of real `pass` verdicts ends without projection or bisection, and how much memory and time does recording a witness add? The first pull request measures both.
+- Does the share of simple `pass` rows hold for mirrored and supplied surfaces, and for an agent that meshes a part again? No finished trial shows it yet.
+- How much memory and time does recording a witness add? The first pull request measures it.
 - Should the checker read the files with its own code? That would cover the input layer too, at the price of a second GLB and OBJ reader.
 - Can a model prove the `Face` and `Corner` rules in Lean in one sitting? Give the same two lemmas to Lean and Dafny before choosing a tool.
 - Issue 50 asks for a tighter bound on very dense moved surfaces. Any new bound that yields `Face`, `Corner` or `Cut` needs no new proof.
