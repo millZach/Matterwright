@@ -54,6 +54,7 @@ DENIED = re.compile(r"access (?:is )?denied|permission (?:denied|check failed)|o
                     r"unauthori[sz]edaccess|(?:sandbox|policy|permission).{0,70}(?:refus|block|deni|forbid)|"
                     r"(?:refus|block|deni|forbid).{0,70}(?:sandbox|policy|permission)", re.I)
 FILE_KEY = re.compile(r"(?:path|file|directory|folder|cwd|target|uri|root|location)s?$", re.I)
+COMMAND_KEYS = ("command", "commandline", "cmd", "script")
 
 
 def variable_name(match):
@@ -315,9 +316,8 @@ def parse(stream, work, host, sitter, env=None):
             info = step.get("tool_info") or {}
             name = info.get("name") or step.get("tool_name", "")
             params = info.get("parameters") or {}
-            diagnostic = str(info.get("error") or "")
-            if name == "run_command":
-                diagnostic += "\n" + (info.get("output") or "")
+            error = str(info.get("error") or "")
+            output = (info.get("output") or "") if name == "run_command" else ""
             success = step.get("state") == "DONE" and not info.get("error")
         elif kind in ("item.started", "item.updated", "item.completed"):
             item = event["item"]
@@ -325,9 +325,9 @@ def parse(stream, work, host, sitter, env=None):
             if name == "tool_call":
                 name = item.get("tool", "")
             params = item
-            diagnostic = str(item.get("error") or "")
-            if item.get("exit_code") or item.get("status") == "failed":
-                diagnostic += "\n" + (item.get("aggregated_output") or "")
+            error = str(item.get("error") or "")
+            failed = item.get("exit_code") or item.get("status") == "failed"
+            output = (item.get("aggregated_output") or "") if failed else ""
             success = kind == "item.completed" and item.get("status", "completed") == "completed"
         else:
             continue
@@ -335,14 +335,22 @@ def parse(stream, work, host, sitter, env=None):
         if not name or name in ("agent_message", "reasoning", "todo_list", "plan_update"):
             continue
         actions += 1
-        if DENIED.search(diagnostic):
-            denials.append(f"{name} refused: {diagnostic.strip()[:240]}")
+        if DENIED.search(error):
+            denials.append(f"{name} refused: {error.strip()[:240]}")
+        refusal = DENIED.search(output)
+        if refusal:
+            # A sitter's own script prints these words too. PowerShell files a type that
+            # its language mode does not allow under PermissionDenied. Only a person can
+            # tell whether the sandbox stopped the supplied tool.
+            line = output[output.rfind("\n", 0, refusal.start()) + 1:].split("\n", 1)[0].strip()[:240]
+            command = next((v for k, v in fields(params) if k.lower() in COMMAND_KEYS), "")
+            for_review["refusal", line, command] = dict(refusal=line, command=command)
         if re.search("web|url|browser|mcp|subagent|collab|search_online|fetch|generate_image|"
                      "send_message|schedule|marketplace|resource|plugin|run_workflow", name):
             reasons.append(f"external tool: {name}")
         opened = False
         for key, value in fields(params):
-            if key.lower() in ("command", "commandline", "cmd", "script"):
+            if key.lower() in COMMAND_KEYS:
                 reasons.extend(audit_command(value, work, host, env, for_review=for_review))
             elif FILE_KEY.search(key):
                 path = local_path(value, work, host, env)
@@ -360,6 +368,7 @@ def parse(stream, work, host, sitter, env=None):
         reasons.append(f"unexpected model {observed_model}, expected {MODELS[sitter]}")
     if sitter == "neon" and completed and not observed_model:
         reasons.append("missing Neon model and sandbox initialization event")
+    reported = None if completed else failure  # The provider's own words, if it gave any.
     if not completed and not failure:
         failure = "no terminal success event"
     partial = not usage and bool(steps)
@@ -374,7 +383,8 @@ def parse(stream, work, host, sitter, env=None):
                 for_review=list(for_review.values()),
                 unattributed_views=unattributed_views,
                 model_reported=observed_model, views=views, completed=completed,
-                failure=failure if not completed else None, audit=list(dict.fromkeys(reasons)))
+                failure=failure if not completed else None, provider_error=reported,
+                audit=list(dict.fromkeys(reasons)))
 
 
 REQUESTED = "requested.png"

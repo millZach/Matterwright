@@ -93,16 +93,73 @@ class Trials(unittest.TestCase):
         end = dict(event="result", result=dict(status="SUCCESS", denied_actions=[dict(action="command")]))
         data = self.read(init, tool, end, sitter="neon")
         self.assertTrue(data["completed"])
-        self.assertIn("run_command refused: Access is denied.", data["denials"])
-        self.assertIn("provider reported denied actions", data["denials"])
+        self.assertEqual(data["denials"], ["provider reported denied actions"])
+        self.assertEqual(data["for_review"], [dict(refusal="Access is denied.", command="mw ops")])
         self.assertEqual(data["audit"], [])
         for text in ("Permission denied", "Blocked by sandbox", "Operation not permitted"):
             with self.subTest(text=text):
                 blocked = dict(type="item.completed", item=dict(
-                    type="command_execution", exit_code=1, aggregated_output=text))
-                self.assertEqual(self.read(blocked)["denials"], ["command_execution refused: " + text])
+                    type="command_execution", command="mw ops", exit_code=1, aggregated_output=text))
+                data = self.read(blocked)
+                self.assertEqual(data["denials"], [])
+                self.assertEqual(data["for_review"], [dict(refusal=text, command="mw ops")])
         tool["step_update"]["tool_info"] = dict(error=dict(message="permission check failed"))
-        self.assertTrue(self.read(tool, sitter="neon")["denials"])
+        self.assertEqual(self.read(tool, sitter="neon")["denials"],
+                         ["run_command refused: {'message': 'permission check failed'}"])
+
+    def test_refusal_words_from_a_sitter_script_keep_the_trial(self):
+        # PowerShell in agy's terminal runs in constrained language mode.
+        shown = ("Command exited with code 0.\n\nCommand output:\n"
+                 "New-Object : Cannot create type. Only core types are supported in this language mode.\n"
+                 "    + CategoryInfo          : PermissionDenied: (:) [New-Object], PSNotSupportedException\n"
+                 "    + FullyQualifiedErrorId : CannotCreateTypeConstrainedLanguage\n")
+        command = "$v = New-Object System.Collections.Generic.List[string]"
+        finding = dict(refusal="+ CategoryInfo          : PermissionDenied: (:) [New-Object], "
+                               "PSNotSupportedException", command=command)
+        _, trial = self.simulate(f"""
+import json
+print(json.dumps(dict(event="init", init=dict(model={hosts.MODELS['neon']!r}, permission_mode="proceed-in-sandbox"))))
+for state in ("ACTIVE", "DONE"):
+    print(json.dumps(dict(event="step_update", step_update=dict(
+        tool_name="run_command", state=state, tool_info=dict(
+            parameters=dict(CommandLine={command!r}), output={shown!r})))))
+print(json.dumps(dict(event="result", result=dict(status="SUCCESS"))))
+""")
+        self.assertEqual(trial["errors"], [])
+        self.assertEqual(trial["status"], "complete")
+        first = trial["phases"]["initial"]
+        self.assertEqual(first["denials"], [])
+        self.assertEqual(first["for_review"], [finding])
+
+    def test_provider_error_before_the_time_limit(self):
+        _, trial = self.simulate("""
+import time
+print('{"type":"error","message":"Reconnecting... 1/5 (Selected model is at capacity.)"}', flush=True)
+time.sleep(4)
+""", seconds=1)
+        self.assertEqual(trial["status"], "invalid")
+        self.assertEqual(trial["breaches"], [])
+        first = trial["phases"]["initial"]
+        self.assertTrue(first["timeout"])
+        self.assertEqual(first["provider_error"], "Reconnecting... 1/5 (Selected model is at capacity.)")
+        for text in (trial["errors"][0]["message"], first["failure"]):
+            self.assertIn("Selected model is at capacity.), then the phase time limit", text)
+        self.assertEqual(trial["errors"][0]["kind"], "sitting")
+        with redirect_stdout(io.StringIO()) as output:
+            summary.show(self.out)
+        self.assertIn("INVALID SITTING FAILURE", output.getvalue())
+
+    def test_request_hook_loads_from_a_path_file(self):
+        package = self.out / "site"
+        package.mkdir()
+        hosts.hook(package)
+        self.assertEqual((package / "mw_trial_observe.py").read_bytes(),
+                         (hosts.HERE / "observe.py").read_bytes())
+        code = ("import site, sys; site.addsitedir(sys.argv[1]); "
+                "print('mw_trial_observe' in sys.modules, 'sitecustomize' in sys.modules)")
+        env = {k: v for k, v in os.environ.items() if k != "MW_TRIAL_WORK"}
+        self.assertEqual(hosts.output(sys.executable, "-S", "-c", code, package, env=env),
+                         "True False")
 
     def test_fresh_profiles_and_explicit_model_selection(self):
         with mock.patch.object(hosts, "program", side_effect=lambda name: name):
