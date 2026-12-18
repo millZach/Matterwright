@@ -81,6 +81,7 @@ class Revision:
         return self._send("pins", wait_seconds=wait_seconds)
 
     def describe(self, parts: list[str] | None = None, pair_budget: int | None = None) -> Record:
+        """Describe parts; pair_budget caps exact self-intersection tests on box-overlapping triangle pairs."""
         return self._send("describe", parts=parts, pair_budget=pair_budget)
 
     def check(self, checks: list[Record], before: "Revision | str | None" = None) -> Record:

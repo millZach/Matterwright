@@ -53,6 +53,7 @@ print(first.id, first.parts["body"]["measurements"])
   [result dictionaries](../mw-engine/README.md#json-interface). Pass lists and dictionaries directly.
   Write sheets and GLBs outside the project and avoid recorded inputs.
   Open an import with `mw.revision(result["revision"], project=...)` and call `describe()` for measurements.
+  Pass `pair_budget` to `describe()` to cap exact self-intersection tests on box-overlapping triangle pairs (plus broad-phase and ear work).
 - `rev.review(before=None, address=None)["url"]` opens a private review link.
   `rev.pins(wait_seconds=None)` reads checked notes and answers, optionally waiting that
   long for a change. Both use the configured helper or `mw` on PATH.
@@ -63,7 +64,7 @@ print(first.id, first.parts["body"]["measurements"])
 
 ## Measurements
 
-This project counted 11,271 characters in the Python guide and 11,658 in `mw reference`
+This project counted 11,433 characters in the Python guide and 11,820 in `mw reference`
 with the current registry, including final newlines. It measured the times and memory below
 on release builds with engine `70d6764` on one Windows laptop with CPython 3.14.9. In five fresh processes, `import matterwright` took a median
 53.37 ms (47.15–60.91 ms), excluding interpreter startup. Median peak working set was 15.41 MiB.

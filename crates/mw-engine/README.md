@@ -20,7 +20,7 @@ including explicit null, even if request fields are wrong. Invalid JSON gets an 
 Match these failures by line order. In Rust, use `RawJson::get()` for the ID, result or error text.
 Failures include `message` and available script or node context. `mw request` and
 `mw serve` return the full envelope. Named commands print the result or diagnose on stderr.
-`mw reference` prints `result.text` directly. This project counted 11,658 characters in that
+`mw reference` prints `result.text` directly. This project counted 11,820 characters in that
 output, including the final newline, with the current registry.
 Revision references accept a full ID or a unique prefix of at least eight hex digits.
 The revision ID depends on the normalized recipe including node labels, named part IDs,
@@ -37,7 +37,7 @@ The following fields, limits and defaults are interface choices. A question mark
 | `reference` | None | `text` with syntax, operation signatures and requests |
 | `run` | `script` or `recipe`, `parts?`, `parent?`, `stats?` | Revision, units and selected node IDs with fresh or stored measurements. All calls are saved without source locations. |
 | `show` | `revision` | Pinned script, parent, units, part IDs and recorded inputs. Keep the store for literals. |
-| `describe` | `revision`, `parts?`, `pair_budget?` | [Descriptions](../mw-inspect/README.md). Without a budget, self-intersection is `not checked`. |
+| `describe` | `revision`, `parts?`, `pair_budget?` | [Descriptions](../mw-inspect/README.md). Without a budget, self-intersection is `not checked`; with one, `pair_budget` caps exact tests on box-overlapping triangle pairs (plus broad-phase and ear work). |
 | `check` | `revision`, [`checks`](../mw-inspect/README.md#checks), `before?` | Ordered findings. With `before` the earlier names have a reserved `before:` prefix. A failed check is a finding in a successful request. |
 | `sheet` | `revision`, `path`, [`options?`](../mw-preview/README.md), `before?` | PNG file record and description. Supply `before` for shared comparison views. |
 | `review` | `revision`, `before?`, `address?` or just `stop: true` | Private `url`, server `pid`, revision, before and units. Stop returns `stopped`. |
