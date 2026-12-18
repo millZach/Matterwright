@@ -76,9 +76,12 @@ def show(out):
     paths = sorted((out / "trials").glob("*/trial.json"))
     if not paths:
         raise ValueError(f"no trials under {out}")
-    trials = []
+    trials, reviews = [], []
     for path in paths:
         trial = json.loads(path.read_bytes())
+        for phase, record in trial.get("phases", {}).items():
+            for finding in record.get("for_review", []):
+                reviews.append((path.parent.name, phase, finding))
         if trial["status"] != "complete":
             if trial["breaches"]:
                 print("INVALID BREACH", path, *trial["breaches"], sep="\t")
@@ -95,6 +98,10 @@ def show(out):
                 if "reported_usage" in phase and "input_cached" not in phase["tokens"]:
                     phase["tokens"] = tokens(phase["reported_usage"], trial["sitter"])
             trials.append(trial)
+    if reviews:
+        print("FOR REVIEW")
+        for name, phase, finding in reviews:
+            print(name, phase, json.dumps(finding), sep="\t")
     for i, (key, values) in enumerate(tables(trials)):
         if not i:
             print("phase", "condition", "sitter", "language", "group", "task",

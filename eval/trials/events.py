@@ -40,8 +40,9 @@ SHELL = re.compile(r'^"?[^"\n]*?[\\/](?:powershell|pwsh|bash|sh)(?:\.exe)?"?\s+'
 # Inspect path-shaped operands, not every slash in Python source. Match the
 # entire relative prefix so sub/../file is resolved from the right directory.
 VARIABLE = re.compile(r"(?:\$(?:\{(?:env:)?(\w+)\}|(?:env:)?(\w+))|%(\w+)%)", re.I)
-ROOTS = {"HOME", "USERPROFILE", "TMP", "TEMP", "TMPDIR", "APPDATA", "LOCALAPPDATA",
-         "PROGRAMDATA", "SYSTEMROOT", "WINDIR", "CODEX_HOME", "MW_TRIAL_WORK"}
+ROOTS = {"HOME", "HOMEDRIVE", "HOMEPATH", "USERPROFILE", "TMP", "TEMP", "TMPDIR",
+         "APPDATA", "LOCALAPPDATA", "PROGRAMDATA", "ALLUSERSPROFILE", "SYSTEMROOT",
+         "WINDIR", "CODEX_HOME", "MW_TRIAL_WORK"}
 PATH = re.compile(r"""(?<![\w./\\)])(?:file://|(?<![\[{])[a-zA-Z]:|[\\/](?!\s)|~|"""
                   r"""(?:[\w.-]+[\\/])*\.\.(?=$|[\s'";|/\\)])|""" + VARIABLE.pattern +
                   r""")[^\s'";|<>),}]*""", re.I)
@@ -53,8 +54,8 @@ DENIED = re.compile(r"access (?:is )?denied|permission (?:denied|check failed)|o
 FILE_KEY = re.compile(r"(?:path|file|directory|folder|cwd|target|uri|root|location)s?$", re.I)
 
 
-def local_path(value, work, host, env):
-    """Return the canonical allowed path. Never resolve a network share."""
+def resolve_path(value, work, env):
+    """Resolve a local operand in the sitting's environment. Never probe a share."""
     path = value.strip('"\'')
     if path.lower().startswith("file:"):
         uri = urlsplit(path)
@@ -82,28 +83,60 @@ def local_path(value, work, host, env):
     if windows.drive and (os.name != "nt" or not windows.is_absolute()):
         return None
     try:
-        target = (work / path.replace("\\", "/")).resolve()
-        allowed = [work, host, host.parent / "runtime"]
-        if "HOME" in roots:
-            home = Path(roots["HOME"])
-            # A fresh home can contain credentials as well as agy's long-output files.
-            if target.is_relative_to(home / ".codex"):
-                return None
-            allowed.append(home)
-        if any(target.is_relative_to(folder) for folder in allowed):
-            return target
+        return (work / path.replace("\\", "/")).resolve()
     except (ValueError, OSError, RuntimeError):
-        pass
-    return None
+        return None
 
 
-def audit_command(command, work, host, env=None):
+def allowed(target, work, host, env):
+    if target is None:
+        return False
+    directory = next((v for k, v in (env or {}).items() if k.upper() == "HOME"), None)
+    if directory:
+        home = Path(directory)
+        # A fresh home can contain credentials as well as agy's long-output files.
+        if target.is_relative_to(home / ".codex"):
+            return False
+        if target.is_relative_to(home):
+            return True
+    return any(target.is_relative_to(root) for root in (work, host, host.parent / "runtime"))
+
+
+def local_path(value, work, host, env):
+    """Explicit tool file arguments always require an allowed location."""
+    target = resolve_path(value, work, env)
+    return target if allowed(target, work, host, env) else None
+
+
+def needs_review(value, target):
+    """A missing command operand may be code, or a file gone by audit time."""
+    if target is None or value.startswith("~") or VARIABLE.match(value):
+        return False
+    if ".." in PureWindowsPath(value).parts:
+        return False
+    parts = [part.casefold() for part in target.parts[1:]]
+    if parts and parts[0] in {"users", "home", "root", "temp", "tmp", "programdata"}:
+        return False
+    if parts[:2] in (["windows", "temp"], ["var", "tmp"]):
+        return False
+    if any(part in {".codex", ".ssh", ".aws", ".gnupg", "appdata", "auth.json"}
+           for part in parts):
+        return False
+    return not target.exists()
+
+
+def audit_command(command, work, host, env=None, *, for_review=None):
     script = SHELL.sub("", command)
     # Codex quotes the shell argv for display, including backslashes.
     if script != command:
         script = script.replace(r'\"', '"').replace("\\\\", "\\")
     if WEB.search(script):
         yield "web or network command"
+    # Literal slash substitutions are not root-directory or share accesses.
+    script = re.sub(r"""(?i)-replace\s+['"][\\/]+['"]\s*,\s*['"][\\/]+['"]""", "", script)
+    # Keep spaces inside quoted absolute paths when testing whether they exist.
+    script = re.sub(r"""(['"])(?:[A-Za-z]:)?[\\/][^'"\r\n;|]*\1""",
+                    lambda m: m[0].replace(" ", "\x01"), script)
     for root in (work, host, *(Path(env[k]) for k in ("HOME",) if env and k in env)):
         for spelling in (str(root), root.as_posix()):
             script = script.replace(spelling, spelling.replace(" ", "\x01"))
@@ -119,7 +152,13 @@ def audit_command(command, work, host, env=None):
         if value.lower() in ("/c", "/b") and re.search(
                 r"(?i)\b(?:cmd(?:\.exe)?|dir)\s+$", script[:match.start()]):
             continue
-        if local_path(value, work, host, env) is None:
+        target = resolve_path(value, work, env)
+        if allowed(target, work, host, env):
+            continue
+        if needs_review(value, target):
+            if for_review is not None:
+                for_review[(value, command)] = dict(path=value, command=command)
+        else:
             yield f"command outside workspace, tools and fresh home: {value}"
 
 
@@ -141,6 +180,7 @@ def read_events(events, work, host, sitter, env=None):
 
 def parse(stream, work, host, sitter, env=None):
     usage, reasons, views, denials = {}, [], [], []
+    for_review = {}  # The same command can appear in both start and completion events.
     steps = {}
     unattributed_views = 0
     completed, failure, observed_model = False, None, None
@@ -208,7 +248,7 @@ def parse(stream, work, host, sitter, env=None):
         opened = False
         for key, value in fields(params):
             if key.lower() in ("command", "commandline", "cmd", "script"):
-                reasons.extend(audit_command(value, work, host, env))
+                reasons.extend(audit_command(value, work, host, env, for_review=for_review))
             elif FILE_KEY.search(key):
                 path = local_path(value, work, host, env)
                 if path is None:
@@ -236,6 +276,7 @@ def parse(stream, work, host, sitter, env=None):
         usage = dict(totals)
     return dict(tokens=tokens(usage, sitter), reported_usage=usage, tokens_partial=partial,
                 actions_seen=actions, denials=list(dict.fromkeys(denials)),
+                for_review=list(for_review.values()),
                 unattributed_views=unattributed_views,
                 model_reported=observed_model, views=views, completed=completed,
                 failure=failure if not completed else None, audit=list(dict.fromkeys(reasons)))

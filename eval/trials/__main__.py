@@ -29,7 +29,10 @@ def main():
     prepare = commands.add_parser("prepare", help="build a fresh tool kit")
     run = commands.add_parser("run", help="run assignments in order, one trial at a time")
     summary = commands.add_parser("summary", help="print tables from trial.json files")
-    for cmd in (prepare, run, summary):
+    invalidate = commands.add_parser("invalidate", help="record a breach found by review")
+    invalidate.add_argument("--trial", required=True, help="directory name under trials/")
+    invalidate.add_argument("--reason", required=True)
+    for cmd in (prepare, run, summary, invalidate):
         cmd.add_argument("--out", required=True, type=Path)
     run.add_argument("--task", nargs="+", type=Path, required=True, help="assignment directories")
     run.add_argument("--sitter", choices=hosts.MODELS, nargs="+", required=True)
@@ -44,6 +47,10 @@ def main():
     if args.action == "summary":
         from .summary import show
         return show(out)
+    if args.action == "invalidate":
+        path = runner.invalidate(out, args.trial, args.reason)
+        print(path, "invalid")
+        return 0
     outside_repo(out)
     if args.action == "prepare":
         hosts.prepare(out / "tools")

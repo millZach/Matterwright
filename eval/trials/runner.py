@@ -256,6 +256,30 @@ def phase_run(trial, phase, task, tools, dest, work, names):
     return result
 
 
+def save_trial(path, trial):
+    data = json.dumps(trial, indent=2, allow_nan=False) + "\n"
+    tmp = path.with_suffix(".tmp")
+    with tmp.open("x", encoding="utf8") as stream:
+        stream.write(data)
+    tmp.replace(path)
+
+
+def invalidate(out, name, reason):
+    if not name or name == ".." or Path(name).name != name:
+        raise ValueError("--trial must be a directory name under trials/")
+    if not reason.strip():
+        raise ValueError("--reason cannot be blank")
+    path = safe_file(out / "trials" / name / "trial.json")
+    trial = json.loads(path.read_bytes())
+    if trial["status"] != "complete":
+        raise ValueError("trial is already invalid or incomplete")
+    trial["status"] = "invalid"
+    trial["breaches"].append("found by review: " + reason)
+    trial["invalidated_at"] = datetime.now(timezone.utc).isoformat()
+    save_trial(path, trial)
+    return path
+
+
 def run_trial(out, task, settings, seconds):
     tools = out / "tools"
     ident = "{assignment}.{sitter}.{condition}.{repeat}.{language}".format(**settings)
@@ -265,11 +289,6 @@ def run_trial(out, task, settings, seconds):
                                          sheets=2 if settings["condition"] == "images" else 0),
                  phases={}, breaches=[], errors=[], status="invalid")
     path = dest / "trial.json"
-
-    def save():
-        tmp = path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(trial, indent=2, allow_nan=False) + "\n", encoding="utf8")
-        tmp.replace(path)
 
     try:
         trial["kit"] = json.loads((tools / "kit.json").read_bytes())
@@ -282,7 +301,7 @@ def run_trial(out, task, settings, seconds):
                 shutil.copyfile(dest / "inputs" / name, work / name)
             for phase in DELIVERIES:
                 phase_run(trial, phase, task, tools, dest, work, names)
-                save()
+                save_trial(path, trial)
                 if phase == "initial" and not delivered(dest / phase / DELIVERIES[phase]):
                     trial["phases"]["revision"] = dict(ran=False, verified=False, restarts=0,
                                                       failure="not run: no first delivery")
@@ -299,5 +318,5 @@ def run_trial(out, task, settings, seconds):
     except (OSError, ValueError, subprocess.SubprocessError, KeyError, TypeError) as exc:
         trial["errors"].append(dict(kind="runner", message=str(exc)))
     finally:
-        save()
+        save_trial(path, trial)
     return path, trial

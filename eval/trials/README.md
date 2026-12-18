@@ -11,6 +11,7 @@ python -m eval.trials prepare --out <folder>
 python -m eval.trials run --out <folder> --task eval/dev/measured-locator --language commands --sitter neon --seconds 120
 python -m eval.trials run --out <folder> --task eval/dev/measured-choir-steps eval/dev/invented-hushmark --sitter astra neon --condition measurements images --language pair --seed 7 --repeats 3
 python -m eval.trials summary --out <folder>
+python -m eval.trials invalidate --out <folder> --trial <name> --reason "<text>"
 python -m unittest discover -s eval/trials
 ```
 
@@ -32,13 +33,17 @@ The sitting and each rebuild work in separate `<out>/<random>/sandbox/work` fold
 | Codex | Ephemeral workspace-write sitting with a temporary file login, disabled network and web search, no personal config, rules, project instructions, apps, hooks or plugins. Windows requires MXC. JSONL includes shell commands, output and exit codes, changed paths, tool names and final usage. It did not echo the pinned model or sandbox mode or list denied actions separately. A completed `view_image` had no path. The runner records that open without attributing it to a particular sheet. |
 | agy | Fresh embedded server, OS sign-in, no slash expansion, accept-edits with proceed-in-sandbox, URL and MCP denies. The initial event confirms the model and permission mode. Steps show tool parameters, command text, some output, tool errors and usage. The result can report denied actions even on success. A successful `read_file` for a PNG identifies its path. A path used for multiple sheets leaves each view unknown. |
 
-The audit checks reported commands, explicit file paths and file URIs, web requests and external tools. It expands known directory variables from the sitting, resolves relative paths and permits the workspace, active tools, runtime and fresh home (including agy's long-output files, excluding `.codex`). It flags explicit outside attempts even if the file is gone, unresolved home paths and drive-relative names. It tolerates common string escapes, arithmetic and command switches. Quoting and ambiguous operands can still cause false alarms or hide access.
+The audit permits the workspace, active tools, runtime and fresh home (including agy's long-output files, excluding `.codex`). It expands known directory variables from the sitting. An explicit outside file argument or URI in a tool call is a breach even if the file is missing. In commands, existing outside targets, upward escapes, outside home, profile, temporary, program data and credential locations, unresolved protected variables, ambiguous drive-relative paths, network locations and web commands are breaches. A breach can reflect an attempt even when no read succeeded.
+
+Other outside paths missing at audit time go into the phase's `for_review` list with the original command. These can be escapes, arithmetic or switches in ordinary code. They can also be files deleted after a read. The sitting continues and the trial remains eligible. Quoting and ambiguous operands can still cause false alarms or hide access.
 
 Neither program gives a complete trace of reads, computed paths, actions inside scripts or hidden tools. An image open cannot establish perception. Built-in tools and system policies can still exist. Bypassing instrumentation or killing a process can lose observations. Raw requests, interactive review and servers are outside the protocol.
 
 ## Reading results
 
 `trials/<assignment>.<sitter>.<condition>.<repeat>.<language>/trial.json` records the phases. Each sitting has a prompt, events, diagnostics, available delivered files, engine observations and both grader reports. Compare verdicts separately from byte identity. A revision ID can change without changing geometry.
+
+Before accepting the results, the lead reads every entry under `FOR REVIEW` in the summary. Each gives the trial directory name, phase, path and command. Check the original events. For a confirmed breach, run `invalidate` with that directory name and a reason, then rerun `summary`. This records the breach and UTC time, marks the trial invalid and preserves the phase evidence. Findings remain visible even on invalid trials.
 
 A breach stops the trial. Provider and runner failures also invalidate a trial and appear separately from breaches. Check failures after tool activity for sitter-induced causes such as excessive output. The lead reruns an invalid trial under a new repeat number. Invalid trials are excluded from the tab-separated tables.
 

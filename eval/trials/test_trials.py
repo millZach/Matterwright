@@ -1,6 +1,7 @@
 """Offline runner tests, including real subprocesses and the independent grader."""
 
 from contextlib import redirect_stdout
+from datetime import datetime, timezone
 import io
 import json
 import os
@@ -11,7 +12,7 @@ import unittest
 from unittest import mock
 
 from eval.trials import events, hosts, runner, summary
-from eval.trials.__main__ import outside_repo
+from eval.trials.__main__ import main, outside_repo
 
 sys.path.insert(0, str(hosts.HERE.parent / "tools"))
 from test_grade import box, check, checks, scene
@@ -42,7 +43,9 @@ class Trials(unittest.TestCase):
             call(type="agent_message", text="cat ../notes"),
             call(type="file_change", changes=[dict(path=str(self.work / "source"))]),
         )["audit"], [])
-        for bad in ("cat ../notes", "Get-Content ..\\secret", "ls /etc", "dir C:\\Temp",
+        (self.out / "work-lookalike").mkdir()
+        (self.out / "work-lookalike/data").touch()
+        for bad in ("cat ../notes", "Get-Content ..\\secret", f"ls {self.out}", "dir C:\\Temp",
                     "cat ~/.profile", "curl https://example.org", "cd ..", "cat $HOME/test",
                     f"cat {self.host}/../private", f"cat {self.work}-lookalike/data"):
             with self.subTest(command=bad):
@@ -182,6 +185,80 @@ class Trials(unittest.TestCase):
                         "index={v:i for i,v in seq}", "cat $TMPDIR/brief.md"):
                 with self.subTest(cmd=cmd):
                     self.assertEqual(list(events.audit_command(cmd, self.work, self.host, env)), [])
+
+    def test_code_and_switches_do_not_end_a_trial(self):
+        commands = (
+            r"(Get-Content model.mw -Raw) -split '\r?\n' | Select-Object -First 5",
+            r"Get-Content .\model.mw | Select-String -Pattern '^\s*part '",
+            r'''python -c "import re; print(re.split(r'[/\\]', 'a/b'))"''',
+            'python -c "print(total /count)"',
+            '''python -c "... print(d['a']/d['b'], (d['a']+1)/2)"''',
+            r'''python -c "print('a\tb'); print('50%/50%')"''',
+            '''python -c "s='<b>x</b>'; print(s)"''',
+            "findstr /n /i sheet guide.md",
+            r"... | ForEach-Object { $_ -replace '\\','/' }",
+            r"python - <<'PY'\nimport math\nprint(math.pi)\nPY",
+        )
+        for command in commands:
+            with self.subTest(command=command):
+                item = dict(type="command_execution", command=command)
+                data = self.read(dict(type="item.completed", item=item))
+                self.assertEqual(data["audit"], [])
+                for finding in data["for_review"]:
+                    self.assertEqual(finding["command"], command)
+
+    def test_outside_reads_still_breach(self):
+        outside = self.out / "elsewhere" / "data"
+        outside.parent.mkdir()
+        outside.touch()
+        with hosts.environment(self.work, self.host) as env:
+            for command in (r"Get-Content ..\..\..\trials\x\initial\grade.json",
+                            "Get-ChildItem ..", r"Get-ChildItem C:\Users", "cat ~/.codex/auth.json",
+                            r"Get-Content $env:USERPROFILE\.codex\auth.json", "curl https://example.com",
+                            "cd ..; ls", f'type "{outside}"', r"dir \\server\share\gone",
+                            "wget missing", r"type C:\ProgramData\gone", r"type C:\Temp\gone",
+                            r"type C:\Windows\Temp\gone", "cat /var/tmp/gone",
+                            r"type C:\Users\other\gone", "cat /home/other/gone", "cat /tmp/gone",
+                            "cat /somewhere/.codex/auth.json", "cat file://server/share/gone"):
+                with self.subTest(command=command):
+                    item = dict(type="command_execution", command=command)
+                    data = self.read(dict(type="item.completed", item=item), env=env)
+                    self.assertTrue(data["audit"])
+                    self.assertFalse(data["for_review"])
+
+    def test_missing_command_path_and_strict_tool_paths(self):
+        # Use a neutral absolute name. The test scratch area itself is under a protected
+        # profile or temporary directory, and creating files at the drive root needs privileges.
+        target = Path(self.work.anchor) / self.out.name / "gone file"
+        value = str(target)
+        command = f'type "{value}"'
+        item = dict(type="command_execution", command=command)
+        started = dict(type="item.started", item=item)
+        done = dict(type="item.completed", item=item)
+        data = self.read(started, done)
+        self.assertEqual(data["audit"], [])
+        self.assertEqual(data["for_review"], [dict(path=value, command=command)])
+        with mock.patch.object(Path, "exists", autospec=True, return_value=True) as exists:
+            data = self.read(done)
+            exists.assert_called_with(target)
+        self.assertEqual(data["audit"], ["command outside workspace, tools and fresh home: " + value])
+        self.assertEqual(data["for_review"], [])
+        for key, text in (("path", value), ("file", value), ("uri", target.as_uri())):
+            with self.subTest(key=key):
+                tool = dict(type="read_file", **{key: text})
+                data = self.read(dict(type="item.completed", item=tool))
+                self.assertEqual(data["audit"], ["read_file outside workspace and tools: " + text])
+                self.assertEqual(data["for_review"], [])
+
+    def test_missing_escape_and_profile_paths_still_breach(self):
+        # A neutral parent keeps the upward and variable checks independent of the
+        # protected locations used by the system temporary directory.
+        root = Path(self.work.anchor) / self.out.name
+        env = dict(HOME=str(root / "fresh"), ProgramData=str(root / "data"))
+        for command in ("cat ../gone", "cat sub/../../gone", "cat %ProgramData%/gone",
+                        "cat ~/.codex/gone", "cat ~other/gone"):
+            with self.subTest(command=command):
+                self.assertTrue(list(events.audit_command(command, root / "work", self.host, env)))
 
     def test_outside_path_spellings(self):
         outside = self.out / "private"
@@ -395,6 +472,67 @@ print('{"event":"result","result":{"status":"ERROR","error":"output too large"}}
         self.assertFalse(trial["breaches"])
         self.assertFalse(trial["errors"][0]["after_action"])
         self.assertIn("quota exhausted", trial["errors"][0]["message"])
+
+    def test_review_findings_and_invalidate(self):
+        first, second = ("/" + self.out.name + suffix for suffix in ("-a", "-b"))
+        path, trial = self.simulate(f"""
+import json
+from pathlib import Path
+edit = Path("revision.md").exists()
+Path("revised.glb" if edit else "delivery.glb").write_bytes({scene(A=box())!r})
+Path(".mw-events").mkdir()
+Path(".mw-events/1.json").write_text(json.dumps(dict(action="run", ok=True)))
+print(json.dumps(dict(event="init", init=dict(model={hosts.MODELS['neon']!r}, permission_mode="proceed-in-sandbox"))))
+command = "type {first}" if edit else "cat {first} {second}"
+print(json.dumps(dict(event="step_update", step_update=dict(
+    tool_name="run_command", state="DONE", tool_info=dict(parameters=dict(CommandLine=command))))))
+print(json.dumps(dict(event="result", result=dict(status="SUCCESS"))))
+""")
+        name = path.parent.name
+        self.assertEqual(trial["status"], "complete")
+        self.assertEqual(self.sittings, 2)
+        self.assertEqual(trial["breaches"], [])
+        expected = [("initial", dict(path=p, command=f"cat {first} {second}")) for p in (first, second)]
+        expected.append(("revision", dict(path=first, command=f"type {first}")))
+        for phase, finding in expected:
+            self.assertIn(finding, trial["phases"][phase]["for_review"])
+
+        def cli(*args):
+            argv = ["eval.trials", *args, "--out", str(self.out)]
+            with mock.patch.object(sys, "argv", argv), redirect_stdout(io.StringIO()) as output:
+                self.assertEqual(main(), 0)
+            return output.getvalue()
+
+        before = cli("summary")
+        self.assertIn("phase\tcondition", before)
+        reason = "Reviewed a read of a deleted file"
+        start = datetime.now(timezone.utc)
+        cli("invalidate", "--trial", name, "--reason", reason)
+        saved = json.loads(path.read_bytes())
+        stamp = datetime.fromisoformat(saved.pop("invalidated_at"))
+        self.assertLessEqual(start, stamp)
+        self.assertLessEqual(stamp, datetime.now(timezone.utc))
+        self.assertEqual(saved, dict(trial, status="invalid", breaches=["found by review: " + reason]))
+        after = cli("summary")
+        for report in (before, after):
+            self.assertIn("FOR REVIEW\n", report)
+            for phase, finding in expected:
+                self.assertIn(f"{name}\t{phase}\t{json.dumps(finding)}", report)
+        self.assertIn(f"INVALID BREACH\t{path}\tfound by review: {reason}", after)
+        self.assertNotIn("phase\tcondition", after)
+        with self.assertRaisesRegex(ValueError, "already invalid"):
+            cli("invalidate", "--trial", name, "--reason", "overwrite")
+
+    def test_invalidate_requires_name_and_reason(self):
+        path = self.out / "trial.json"
+        path.write_text('{"status":"complete","breaches":[]}')
+        (self.out / "trials").mkdir()
+        for name in ("..", "../trials/..", str(self.out)):
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, "--trial"):
+                runner.invalidate(self.out, name, "bad name")
+        with self.assertRaisesRegex(ValueError, "--reason"):
+            runner.invalidate(self.out, "trial", "  ")
+        self.assertEqual(json.loads(path.read_bytes())["status"], "complete")
 
     def test_two_fresh_sittings_and_summary(self):
         # Sitter and rebuild launchers are stand-ins. Grading and archiving run unchanged.
