@@ -47,7 +47,8 @@ def schedule(tasks, sitters, conditions, language, repeat, repeats, seed):
                     random.Random(f"{seed}/{task.name}/{sitter}/{condition}/{n}").shuffle(order)
                     for lang in order:
                         yield task, dict(assignment=task.name, group=task.name.partition("-")[0],
-                                         sitter=sitter, model=hosts.MODELS[sitter], effort="xhigh",
+                                         sitter=sitter, model=hosts.MODELS[sitter],
+                                         effort=hosts.EFFORTS[sitter],
                                          language=lang, condition=condition, repeat=n,
                                          seed=seed, order=order)
 
@@ -139,10 +140,11 @@ def rebuild(folder, tools, lang, source, names, archive, glb, limit):
 def sit(folder, work, host, sitter, limit):
     prompt = (folder / "prompt.txt").read_bytes().decode()
     args = hosts.command(sitter, work, host, prompt)
-    with hosts.environment(work, host, auth=sitter == "astra") as env:
+    codex = hosts.PROGRAMS[sitter] == "codex"
+    with hosts.environment(work, host, auth=codex) as env:
         with (folder / "prompt.txt").open("rb") as stream:
             result = hosts.launch(args, work, env, limit, folder / "events.jsonl",
-                                  folder / "stderr.txt", stream if sitter == "astra" else None)
+                                  folder / "stderr.txt", stream if codex else None)
         root = host if host.name == "commands" else host.parent
         result.update(read_events(folder / "events.jsonl", work, root, sitter, env))
         return result
@@ -311,7 +313,7 @@ def run_trial(out, task, settings, seconds):
     try:
         trial["kit"] = json.loads((tools / "kit.json").read_bytes())
         trial["programs"] = {"codex": hosts.output(hosts.program("codex"), "--version")}
-        if settings["sitter"] == "neon":
+        if hosts.PROGRAMS[settings["sitter"]] == "agy":
             trial["programs"]["agy"] = hosts.output(hosts.program("agy"), "--version")
         names = inputs(task, dest / "inputs", tools / settings["language"])
         with hosts.workspace(out) as work:

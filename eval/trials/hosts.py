@@ -14,7 +14,13 @@ import time
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 WINDOWS = os.name == "nt"
-MODELS = {"astra": "gpt-6.3-astra", "neon": "gemini-4-neon-xhigh"}
+MODELS = {
+    "astra": "gpt-6.3-astra",
+    "neon": "gemini-4-neon-xhigh",
+    "opus": "claude-opus-5-5-high",
+}
+EFFORTS = {"astra": "xhigh", "neon": "xhigh", "opus": "high"}
+PROGRAMS = {"astra": "codex", "neon": "agy", "opus": "agy"}
 SOURCES = {"commands": "model.mw", "python": "model.py"}
 CONVENTIONS = """
 Use the assignment's units, right-handed coordinates, +Z up, front toward -Y.
@@ -182,10 +188,10 @@ def environment(work, host, *, auth=False):
 
 
 def command(sitter, work, host, prompt):
-    if sitter == "astra":
+    if PROGRAMS[sitter] == "codex":
         args = [program("codex"), "exec", "--json", "--ephemeral", "--skip-git-repo-check",
                 "--ignore-user-config", "--ignore-rules", "--model", MODELS[sitter],
-                "--sandbox", "workspace-write", "-c", "model_reasoning_effort=xhigh",
+                "--sandbox", "workspace-write", "-c", f"model_reasoning_effort={EFFORTS[sitter]}",
                 "-c", 'approval_policy="never"', "-c", 'web_search="disabled"',
                 "-c", "project_doc_max_bytes=0", "-c", "sandbox_workspace_write.network_access=false",
                 "-c", "sandbox_workspace_write.exclude_tmpdir_env_var=true",
@@ -206,7 +212,7 @@ def command(sitter, work, host, prompt):
                                      deny=["read_url(*)", "execute_url(*)", "mcp(*)"]))
     return [program("agy"), "--no-server", "--disable-slash-commands", "--mode", "accept-edits",
             "--sandbox", "--settings", json.dumps(settings), "--model", MODELS[sitter],
-            "--effort", "xhigh", "--output-format", "stream-json", "--print", prompt]
+            "--effort", EFFORTS[sitter], "--output-format", "stream-json", "--print", prompt]
 
 
 def sandbox(args):
