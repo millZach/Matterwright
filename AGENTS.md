@@ -32,7 +32,7 @@ For the review viewer, run `cargo run -p mw-cli -- review <revision>`, open the 
 
 Run focused checks locally, such as `cargo test --locked -p mw-engine -p mw-cli`. Check staged changes with `git diff --cached --check`. Follow changed links in the rendered documentation and verify the remote revision after pushing.
 
-CI jobs `Rust (ubuntu-latest)` and `Rust (windows-latest)` run `cargo fmt --all -- --check`, `cargo clippy --locked --workspace --all-targets -- -D warnings`, `cargo test --locked --workspace` and `node crates/mw-view/selftest.cjs`. `Licenses` runs `cargo deny check licenses`.
+CI jobs `Rust (ubuntu-latest)` and `Rust (windows-latest)` run `cargo fmt --all -- --check`, `cargo clippy --locked --workspace --all-targets -- -D warnings`, `cargo test --locked --workspace` and `node crates/mw-view/selftest.cjs`. On both systems, `Python` builds the release CLI and wheel, installs the wheel and runs the tests in `crates/mw-py/tests`. `Grader` runs the tests in `eval/tools` and `eval/trials` and checks the assignments with `python eval/tools/verify_targets.py` on both systems. `Licenses` runs `cargo deny check licenses`.
 
 Two optional studies live at Git tags: `prototype/visual-feedback` illustrates an inspection decision with synthetic inputs, and `prototype/review-viewer` tried three ways for a person to point at a model before the real viewer was built. The [overview](README.md) explains how to open them. Neither can validate the production design.
 
