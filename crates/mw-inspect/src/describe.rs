@@ -297,17 +297,19 @@ impl BroadPhase {
                 return;
             }
             // Choose the axis with the widest spread of triangle box centers (`min + max`).
+            // `min` and `max` may return either zero for mixed signs and `total_cmp` orders
+            // -0 before +0, so add 0.0 to turn every zero sum into +0.
             let first_box = tri_box(items[0]);
             let mut cmin = [
-                first_box.min[0] + first_box.max[0],
-                first_box.min[1] + first_box.max[1],
-                first_box.min[2] + first_box.max[2],
+                first_box.min[0] + first_box.max[0] + 0.,
+                first_box.min[1] + first_box.max[1] + 0.,
+                first_box.min[2] + first_box.max[2] + 0.,
             ];
             let mut cmax = cmin;
             for &idx in &items[1..] {
                 let tb = tri_box(idx);
                 for k in 0..3 {
-                    let c = tb.min[k] + tb.max[k];
+                    let c = tb.min[k] + tb.max[k] + 0.;
                     cmin[k] = cmin[k].min(c);
                     cmax[k] = cmax[k].max(c);
                 }
@@ -323,9 +325,10 @@ impl BroadPhase {
                     positions[b as usize][axis],
                     positions[c as usize][axis],
                 );
-                x.min(y).min(z) + x.max(y).max(z)
+                x.min(y).min(z) + x.max(y).max(z) + 0.
             };
-            // Breaking ties by unique triangle index makes the split set canonical across platforms.
+            // Keys carry no negative zero (see above) and ties break by unique triangle index,
+            // so the split set does not depend on the platform.
             items.select_nth_unstable_by(middle, |a, b| key(a).total_cmp(&key(b)).then(a.cmp(b)));
             let first = nodes.len();
             nodes.resize_with(first + 2, BroadNode::placeholder);
@@ -391,9 +394,11 @@ pub(crate) fn intersection_test(mesh: &Mesh, budget: Option<usize>) -> Intersect
 //    b.min[k] <= a.max[k]` for all k). Any two triangles that share a vertex or touch/cross at
 //    a real point x satisfy `min_r a[r][k] <= x[k] <= max_s b[s][k]` and symmetrically on each
 //    axis, so both their leaf boxes and every ancestor node box overlap and cannot be skipped.
-//    The exact test itself is floating point. Where the gap between two triangles is smaller
-//    than it can resolve (below about 2^-53 of the coordinates involved), the all-pairs loop
-//    could report a contact that the boxes rule out. Such pairs are skipped here.
+//    The exact test itself is floating point and can report a contact that is not there. For
+//    separate triangles in one tilted plane it does so at any distance: the all-pairs loop
+//    reported a flat 4 by 4 quad sheet on z = 0.3x + 0.7y as crossing. Pairs with separate
+//    boxes are not tested here, so those reports are gone. A false contact between triangles
+//    whose boxes overlap is still reported (issue 64).
 //
 // 2. Identical `first_pair` order: the outer loop runs `i = 1..n` in ascending triangle order.
 //    For fixed `i`, traversal tracks `best_j: Option<u32>` and `limit_j = best_j.unwrap_or(i)`,
@@ -413,7 +418,8 @@ pub(crate) fn intersection_test(mesh: &Mesh, budget: Option<usize>) -> Intersect
 //    total broad-phase units can execute. For any mesh with total pairs `P = n(n - 1)/2 <= budget`,
 //    every leaf for `n > BROAD_LEAF` has >= 8 items so node count `M < n / 4`; hence
 //    `build_work <= 2P`, node pops <= P and leaf tests <= P, giving `broad_work <= 4P <= 64 * budget`
-//    and `exact_tests <= P <= budget`, so it is always `Checked`.
+//    and `exact_tests <= P <= budget`. Such a mesh is `Checked` unless the ear-work limit,
+//    triangulation or a degenerate face refuses it first, as before.
 pub(crate) fn intersection_test_with_stats(
     mesh: &Mesh,
     budget: Option<usize>,
@@ -1366,5 +1372,176 @@ mod tests {
         assert!(clean >= 5, "clean={clean}");
         assert!(crossing >= 15, "crossing={crossing}");
         assert!(partial_answers >= 60, "partial_answers={partial_answers}");
+    }
+
+    #[test]
+    fn tree_shape_matches_a_direct_recursion() {
+        fn direct(n: usize) -> (usize, usize) {
+            if n <= BROAD_LEAF {
+                return (1, 0);
+            }
+            let (left, right) = (direct(n / 2), direct(n - n / 2));
+            (1 + left.0 + right.0, 1 + left.1.max(right.1))
+        }
+        assert_eq!(tree_shape(0), (0, 0));
+        for n in 1..=5_000 {
+            assert_eq!(tree_shape(n), direct(n), "n={n}");
+        }
+    }
+
+    fn row_of_triangles(count: usize) -> Mesh {
+        let mut positions = Vec::with_capacity(count * 3);
+        let mut faces = Vec::with_capacity(count);
+        for k in 0..count {
+            let base = positions.len() as u32;
+            let x = k as f64 * 2.0;
+            positions.extend([[x, 0., 0.], [x + 1., 0., 0.], [x, 1., 0.]]);
+            faces.push(vec![base, base + 1, base + 2]);
+        }
+        Mesh::from_faces(positions, &faces).unwrap()
+    }
+
+    #[test]
+    fn build_work_is_counted_and_refused_before_the_tree_is_built() {
+        // Two separate triangles: 2 for the build, 1 for the root and 1 for the leaf entry.
+        let (two, stats) = intersection_test_with_stats(&row_of_triangles(2), Some(1));
+        assert!(matches!(
+            two,
+            IntersectionTest::Checked { first_pair: None }
+        ));
+        assert_eq!((stats.broad_work, stats.exact_tests), (4, 0));
+
+        // Forty triangles split twice, so the build costs 80 and a budget of 1 (64 units of
+        // tree work) is refused before anything is allocated.
+        assert_eq!(tree_shape(40), (7, 2));
+        let (forty, stats) = intersection_test_with_stats(&row_of_triangles(40), Some(1));
+        assert!(
+            matches!(
+                &forty,
+                IntersectionTest::NotChecked { reason } if reason.contains("broad phase")
+            ),
+            "{forty:?}"
+        );
+        assert_eq!((stats.broad_work, stats.broad_phase_bytes), (0, 0));
+    }
+
+    #[test]
+    fn tree_budget_exhaustion_never_reports_a_partial_pair() {
+        // The last triangle crosses triangles 1 and 2. Fillers before it use up tree work, so
+        // at some budgets the walk has met triangle 2 when the tree budget runs out.
+        let mut positions = vec![
+            [-10., -1., 0.],
+            [-8., -1., 0.],
+            [-9., 1., 0.],
+            [0., -1., 0.25],
+            [20., -1., 0.25],
+            [0., 2., 0.25],
+            [0., -1., -0.25],
+            [1., -1., -0.25],
+            [0.5, 2., -0.25],
+        ];
+        let mut faces: Vec<Vec<u32>> = vec![vec![0, 1, 2], vec![3, 4, 5], vec![6, 7, 8]];
+        for k in 0..56 {
+            let x = if k % 2 == 0 {
+                -50. - 4. * k as f64
+            } else {
+                50. + 4. * k as f64
+            };
+            let base = positions.len() as u32;
+            positions.extend([[x, 10., 0.], [x + 1., 10., 0.], [x, 11., 0.]]);
+            faces.push(vec![base, base + 1, base + 2]);
+        }
+        let last = faces.len() as u32;
+        let base = positions.len() as u32;
+        positions.extend([[0.5, 0., -1.], [0.5, 0., 1.], [0.5, 0.5, 1.]]);
+        faces.push(vec![base, base + 1, base + 2]);
+        let mesh = Mesh::from_faces(positions, &faces).unwrap();
+
+        let (mut refused_by_tree_work, mut answered) = (0usize, 0usize);
+        for budget in 1..=80 {
+            let (result, stats) = intersection_test_with_stats(&mesh, Some(budget));
+            match &result {
+                IntersectionTest::Checked { first_pair } => {
+                    assert_eq!(*first_pair, Some([1, last]), "budget {budget}");
+                    answered += 1;
+                }
+                IntersectionTest::NotChecked { reason } => {
+                    // A crossing had been met when the tree budget ran out.
+                    if reason.contains("broad phase") && stats.exact_tests > 0 {
+                        refused_by_tree_work += 1;
+                    }
+                }
+            }
+        }
+        assert!(refused_by_tree_work > 0 && answered > 0);
+    }
+
+    #[test]
+    fn tilted_flat_sheets_are_clean() {
+        // The all-pairs loop reported both as crossing: its exact test finds false contacts
+        // between separate triangles in one tilted plane. Their boxes are apart.
+        for cells in [4u32, 8] {
+            let stride = cells + 1;
+            let mut positions = Vec::new();
+            for j in 0..stride {
+                for i in 0..stride {
+                    let (x, y) = (i as f64, j as f64);
+                    positions.push([x, y, 0.3 * x + 0.7 * y]);
+                }
+            }
+            let mut faces = Vec::new();
+            for j in 0..cells {
+                for i in 0..cells {
+                    let a = j * stride + i;
+                    faces.push(vec![a, a + 1, a + 1 + stride, a + stride]);
+                }
+            }
+            let mesh = Mesh::from_faces(positions, &faces).unwrap();
+            let result = intersection_test(&mesh, Some(100_000));
+            assert!(
+                matches!(result, IntersectionTest::Checked { first_pair: None }),
+                "{cells} by {cells}: {result:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_sign_of_zero_does_not_change_the_tree() {
+        // A wall of triangles in the plane x = 0 beside triangles spread along x. Writing some
+        // of the wall's zeros as -0 must not change how the tree splits, and so not the work.
+        let wall_and_row = |negative_zero: bool| {
+            let mut positions = Vec::new();
+            let mut faces = Vec::new();
+            for k in 0..200u32 {
+                let zero = if negative_zero && k % 2 == 1 {
+                    -0.0
+                } else {
+                    0.0
+                };
+                let (y, z) = ((k % 20) as f64 * 2., (k / 20) as f64 * 2.);
+                let base = positions.len() as u32;
+                positions.extend([[zero, y, z], [zero, y + 1., z], [zero, y, z + 1.]]);
+                faces.push(vec![base, base + 1, base + 2]);
+            }
+            for k in 0..200u32 {
+                let x = (k as f64 - 100.) * 2. + 1.;
+                let base = positions.len() as u32;
+                positions.extend([[x, 0., 50.], [x + 1., 0., 50.], [x, 1., 50.]]);
+                faces.push(vec![base, base + 1, base + 2]);
+            }
+            Mesh::from_faces(positions, &faces).unwrap()
+        };
+        let (plain, plain_stats) = intersection_test_with_stats(&wall_and_row(false), Some(80_000));
+        let (signed, signed_stats) =
+            intersection_test_with_stats(&wall_and_row(true), Some(80_000));
+        assert!(matches!(
+            plain,
+            IntersectionTest::Checked { first_pair: None }
+        ));
+        assert!(same_result(&plain, &signed));
+        assert_eq!(
+            (plain_stats.broad_work, plain_stats.exact_tests),
+            (signed_stats.broad_work, signed_stats.exact_tests)
+        );
     }
 }
