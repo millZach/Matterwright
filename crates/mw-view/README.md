@@ -30,9 +30,8 @@ These are design choices. See [the engine](../mw-engine/README.md) and
   bends stay crisp. Facets starts off and applies to both revisions. The shader takes
   screen derivatives of view-space position for flat shading without another buffer.
   A tap always records the geometric normal from the triangle's three corners.
-- Zoom scales the depth to the picked surface. In `7d378ce` the chosen minimum
-  is 1/256 of the joint bounding radius on both D3D11 and SwiftShader. At a
-  35-degree field of view even a detail one hundredth of the diagonal can fill
+- Zoom scales the depth to the picked surface. The chosen minimum is 1/256 of
+  the joint bounding radius. At a 35-degree field of view even a detail one hundredth of the diagonal can fill
   the view, with room to inspect its edges. The pivot stays at the same pixel
   when turning. Recalling a close note uses its point as the pivot.
   Background zoom stops at 1.06 radii from the center plane or stays put if already
@@ -100,10 +99,10 @@ of z, excluding rounding during vertex transformation and rasterization.
 
 ## Measurements
 
-### What this change costs
+### Close zoom and smooth shading (`5dce3c2` → `7d378ce`)
 
 This project compared release builds on one Windows laptop. Arrows run from
-`5dce3c2` (main) to `7d378ce` (close zoom and smooth shading). Each value is
+`5dce3c2` (the viewer before) to `7d378ce` (close zoom, smooth shading and depth ranges). Each value is
 the median of three fresh headless Edge launches per build and backend.
 We alternated builds at 1280 × 800. D3D11 used the graphics card and
 SwiftShader ran in software.

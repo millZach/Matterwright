@@ -18,7 +18,6 @@ guard outside the bounds and allow no further approach from inside. Reset restor
 the model center. A pin still needs only the eye, target and up vector to recover
 that view. A recalled close view turns about the pinned spot.
 
-The following design choices apply to both D3D11 and SwiftShader in `7d378ce`.
 Keep multisampling and let the rasterizer test depth per sample. Project the
 sphere enclosing the joint bounds onto the view axis and add 1% of its radius R
 at each end. If that range extends close to the eye, split at 2R divided by
@@ -60,7 +59,7 @@ original mesh or the distance to that part in the new revision.
 Each redraw casts at most one visibility ray per pin. A pin viewed from behind
 its saved face needs no ray. For earlier pins the page also checks once per revision
 whether the named part still touches the spot. Bounds over runs of 256 triangles
-let rays skip whole regions of a large mesh. The [viewer guide](../../crates/mw-view/README.md#what-this-change-costs)
+let rays skip whole regions of a large mesh. The [viewer guide](../../crates/mw-view/README.md#measurements)
 compares this project's redraw times and memory use on the plug gauge and
 Benchmark One with the previous viewer.
 
