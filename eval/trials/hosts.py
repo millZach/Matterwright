@@ -82,9 +82,11 @@ def prepare(tools):
         # agy's terminal puts its own sitecustomize first on PYTHONPATH. Build no kit
         # whose Python calls would go unrecorded there.
         (other / "sitecustomize.py").touch()
-        env = dict(os.environ, MW_TRIAL_WORK=str(other), PYTHONPATH=str(other))
+        env = {k: v for k, v in os.environ.items() if not k.upper().startswith("PYTHON")}
+        env.update(MW_TRIAL_WORK=str(other), PYTHONPATH=str(other), PYTHONNOUSERSITE="1",
+                   PYTHONDONTWRITEBYTECODE="1")
         seen = output(py, "-c", "from matterwright import _engine;print(_engine.request.__name__)",
-                      env=env)
+                      env=env, cwd=other)
         if seen != "measured":
             raise ValueError("the Python request hook did not load")
     shutil.copyfile(HERE / "observe.py", cmd / "observe.py")

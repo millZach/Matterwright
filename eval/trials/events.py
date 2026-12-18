@@ -280,6 +280,7 @@ def parse(stream, work, host, sitter, env=None):
     steps = {}
     unattributed_views = 0
     completed, failure, observed_model = False, None, None
+    reported = None  # The provider's own last error, even if the sitting went on.
     actions = 0
     for index, line in enumerate(stream, 1):
         try:
@@ -297,9 +298,10 @@ def parse(stream, work, host, sitter, env=None):
                 denials.append("provider reported denied actions")
             completed = result.get("status", "SUCCESS") == "SUCCESS"
             if not completed:
-                failure = result.get("error") or result.get("status")
+                failure = reported = str(result.get("error") or result.get("status"))
         if kind in ("turn.failed", "error"):
-            failure = str(event.get("error", event.get("message")))
+            failure = reported = str(event.get("error") or event.get("message")
+                                     or "provider error without a message")
         if kind == "init":
             observed_model = event.get("init", {}).get("model")
             if event["init"].get("permission_mode") != "proceed-in-sandbox":
@@ -368,7 +370,9 @@ def parse(stream, work, host, sitter, env=None):
         reasons.append(f"unexpected model {observed_model}, expected {MODELS[sitter]}")
     if sitter == "neon" and completed and not observed_model:
         reasons.append("missing Neon model and sandbox initialization event")
-    reported = None if completed else failure  # The provider's own words, if it gave any.
+    if completed and reported:
+        # The sitting went on. Its seconds still include the provider's delay.
+        for_review["provider", reported] = dict(provider_error=reported)
     if not completed and not failure:
         failure = "no terminal success event"
     partial = not usage and bool(steps)

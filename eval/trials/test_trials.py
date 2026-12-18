@@ -149,17 +149,54 @@ time.sleep(4)
             summary.show(self.out)
         self.assertIn("INVALID SITTING FAILURE", output.getvalue())
 
-    def test_request_hook_loads_from_a_path_file(self):
-        package = self.out / "site"
+    def test_denial_before_the_time_limit_keeps_its_cause(self):
+        _, trial = self.simulate("""
+import time
+print('{"event":"init","init":{"model":"gemini-4-neon-xhigh","permission_mode":"proceed-in-sandbox"}}')
+print('{"event":"result","result":{"status":"SUCCESS","denied_actions":[{"action":"command"}]}}', flush=True)
+time.sleep(4)
+""", seconds=1)
+        self.assertEqual(trial["status"], "invalid")
+        self.assertEqual(trial["breaches"], [])
+        text = "provider reported denied actions, then the phase time limit"
+        self.assertIn(text, trial["errors"][0]["message"])
+        self.assertIn(text, trial["phases"]["initial"]["failure"])
+
+    def test_provider_error_forms(self):
+        failed = dict(event="result", result=dict(status="ERROR", error=dict(message="quota")))
+        self.assertEqual(self.read(failed)["provider_error"], "{'message': 'quota'}")
+        blank = self.read(dict(type="error", message=""))
+        self.assertEqual(blank["provider_error"], "provider error without a message")
+        self.assertEqual(blank["failure"], "provider error without a message")
+        # A sitting that went on after the error stays eligible and shows the error.
+        data = self.read(dict(type="error", message="Reconnecting... 1/5"),
+                         dict(type="turn.completed", usage={}))
+        self.assertTrue(data["completed"])
+        self.assertIsNone(data["failure"])
+        self.assertEqual(data["provider_error"], "Reconnecting... 1/5")
+        self.assertEqual(data["for_review"], [dict(provider_error="Reconnecting... 1/5")])
+        self.assertEqual(self.read(dict(type="turn.completed", usage={}))["for_review"], [])
+
+    def test_request_hook_records_beside_another_sitecustomize(self):
+        package, other = self.out / "site", self.out / "other"
+        (other / "matterwright").mkdir(parents=True)
         package.mkdir()
         hosts.hook(package)
-        self.assertEqual((package / "mw_trial_observe.py").read_bytes(),
-                         (hosts.HERE / "observe.py").read_bytes())
+        (other / "sitecustomize.py").write_text("")
+        (other / "matterwright/__init__.py").write_text("")
+        (other / "matterwright/_engine.py").write_text(
+            "def request(engine, action, **fields):\n    return action\n")
+        (other / "matterwright/_model.py").write_text("from ._engine import request\n")
         code = ("import site, sys; site.addsitedir(sys.argv[1]); "
-                "print('mw_trial_observe' in sys.modules, 'sitecustomize' in sys.modules)")
-        env = {k: v for k, v in os.environ.items() if k != "MW_TRIAL_WORK"}
-        self.assertEqual(hosts.output(sys.executable, "-S", "-c", code, package, env=env),
-                         "True False")
+                "from matterwright import _engine, _model; "
+                "print(_model.request(None, 'run'), _engine.request.__name__, "
+                "_model.request.__name__, 'sitecustomize' in sys.modules)")
+        env = dict(os.environ, PYTHONPATH=str(other), MW_TRIAL_WORK=str(self.work))
+        self.assertEqual(hosts.output(sys.executable, "-c", code, package, env=env),
+                         "run measured measured True")
+        record, = (self.work / ".mw-events").glob("*.json")
+        data = json.loads(record.read_bytes())
+        self.assertEqual((data["action"], data["ok"]), ("run", True))
 
     def test_fresh_profiles_and_explicit_model_selection(self):
         with mock.patch.object(hosts, "program", side_effect=lambda name: name):
