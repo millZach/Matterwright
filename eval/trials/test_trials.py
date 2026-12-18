@@ -149,6 +149,25 @@ time.sleep(4)
             summary.show(self.out)
         self.assertIn("INVALID SITTING FAILURE", output.getvalue())
 
+    def test_grader_time_limit_ends_one_trial(self):
+        late = runner.subprocess.TimeoutExpired("grade", 7)
+        with mock.patch.object(runner.subprocess, "run", side_effect=late) as run:
+            with self.assertRaisesRegex(ValueError, "grader time limit: revision regrade.json"):
+                runner.grade(self.out, self.out, "revision", self.out / "first.glb",
+                             self.out / "second.glb", "regrade", 7)
+        self.assertEqual(run.call_args.kwargs["timeout"], 7)
+        message = "grader time limit: initial grade.json"
+        with mock.patch.object(runner, "grade", side_effect=ValueError(message)):
+            _, trial = self.simulate("""
+print('{"event":"init","init":{"model":"gemini-4-neon-xhigh","permission_mode":"proceed-in-sandbox"}}')
+print('{"event":"result","result":{"status":"SUCCESS"}}')
+""")
+        self.assertEqual(trial["status"], "invalid")
+        self.assertEqual(trial["breaches"], [])
+        self.assertEqual(trial["errors"], [dict(kind="runner", message=message)])
+        self.assertTrue(trial["phases"]["initial"]["completed"])
+        self.assertIn("seconds", trial["phases"]["initial"])
+
     def test_denial_before_the_time_limit_keeps_its_cause(self):
         _, trial = self.simulate("""
 import time

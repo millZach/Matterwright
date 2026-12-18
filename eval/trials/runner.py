@@ -74,14 +74,18 @@ def inputs(task, archive, host):
     return names
 
 
-def grade(task, folder, phase, initial, delivery, name):
+def grade(task, folder, phase, initial, delivery, name, limit):
     path = folder / (name + ".json")
     start = time.monotonic()
     args = [sys.executable, hosts.HERE.parent / "tools/grade.py", task / "checks.json",
             "--initial", initial, "--out", path]
     if phase == "revision":
         args += ["--revision", delivery]
-    subprocess.run(args, check=True, cwd=hosts.ROOT, stdin=subprocess.DEVNULL)
+    try:
+        subprocess.run(args, check=True, cwd=hosts.ROOT, stdin=subprocess.DEVNULL, timeout=limit)
+    except subprocess.TimeoutExpired:
+        # The files stay in the trial folder, so a faster grader can still grade them.
+        raise ValueError(f"grader time limit: {phase} {path.name}") from None
     report = json.loads(path.read_bytes())[phase]
     return dict(accepted=report["accepted"], counts=report["counts"],
                 seconds=time.monotonic() - start,
@@ -246,13 +250,13 @@ def phase_run(trial, phase, task, tools, dest, work, names):
         trial["breaches"].append(f"{phase}: {breach}")
 
     first = dest / "initial" / DELIVERIES["initial"]
-    result["delivery"] = grade(task, folder, phase, first, folder / glb, "grade")
+    result["delivery"] = grade(task, folder, phase, first, folder / glb, "grade", limit)
     start = time.monotonic()
     result["rebuild"] = rebuild(folder, tools, lang, folder / source, names, archive, glb, limit)
     result["rebuild"]["seconds"] = time.monotonic() - start
     other = folder / "rebuild" / glb
     result["rebuild"]["grade"] = grade(task, folder, phase, other if phase == "initial" else first,
-                                       other, "regrade")
+                                       other, "regrade", limit)
     both = delivered(folder / glb) and delivered(other)
     result["comparison"] = dict(
         same_bytes=digest(folder / glb) == digest(other) if both else None,
