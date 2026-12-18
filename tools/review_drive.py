@@ -1,6 +1,7 @@
 # Usage: python tools/review_drive.py <mw> <output-dir> [--large <benchmark-one.mw>]  (Playwright, Edge, psutil)
 """Drive real reviews in isolated stores. Use the browser's software WebGL backend."""
 import argparse
+import base64
 import json
 import math
 from pathlib import Path
@@ -634,6 +635,58 @@ def drive(args, browser, page, script, store, measure=False, errors=None):
         run("review", "--stop")
 
 
+def check_stud_foot(page, camera, crop, png):
+    # Project the two exposed bottom edges independently from the stored camera.
+    # Work in device pixels so the high-DPI phone check sees individual samples.
+    eye, up = camera["eye"], camera["up"]
+    length = math.dist(eye, camera["target"])
+    back = [(e-t)/length for e, t in zip(eye, camera["target"])]
+    right = [up[i-2]*back[i-1] - up[i-1]*back[i-2] for i in range(3)]
+    w, h = camera["size"]
+    box = page.locator("#view").bounding_box()
+    cx = w/2 + (box["x"]-crop["x"])*w/box["width"]
+    cy = h/2 + (box["y"]-crop["y"])*h/box["height"]
+    focal = h/(2*math.tan(math.radians(camera["vertical_fov_degrees"])/2))
+
+    def project(x, y):
+        offset = [x-eye[0], y-eye[1], 6-eye[2]]
+        def along(axis):
+            return sum(a*b for a, b in zip(offset, axis))
+        scale = focal / -along(back)
+        return cx + scale*along(right), cy - scale*along(up)
+
+    # Decode the screenshot in Edge. Blue exceeds green on the blue base,
+    # while the two dark green walls of the stud have green above blue.
+    base = page.evaluate("""async encoded => {
+        const image = new Image();
+        image.src = "data:image/png;base64," + encoded;
+        await image.decode();
+        const canvas = document.createElement("canvas");
+        canvas.width = image.width;
+        canvas.height = image.height;
+        const ctx = canvas.getContext("2d");
+        ctx.drawImage(image, 0, 0);
+        const {data,width,height} = ctx.getImageData(0,0,image.width,image.height);
+        return Array.from({length:height}, (_,y) => Array.from({length:width}, (_,x) => {
+            const i = 4*(y*width+x);
+            return data[i+2] > data[i+1]+12;
+        }));
+    }""", base64.b64encode(png).decode())
+    corners = [project(1.5, -12.5), project(2.5, -12.5), project(2.5, -11.5)]
+    wrong = tested = 0
+    for (x0, y0), (x1, y1) in zip(corners, corners[1:]):
+        slope = (y1-y0)/(x1-x0)
+        for x in range(math.ceil(x0+2), math.floor(x1-2)):
+            edge = y0 + (x+.5-x0)*slope
+            for y, row in enumerate(base):
+                distance = (y+.5-edge)/math.hypot(1, slope)
+                if 1 < abs(distance) <= 4:
+                    tested += 1
+                    wrong += row[x] != (distance > 0)
+    print(f"stud foot · {wrong}/{tested} wrong pixels beyond one pixel of the edge")
+    assert tested > 50 and wrong == 0, (wrong, tested, corners)
+
+
 def detail_check(page, run, store, revision, shot, mobile):
     touch = touch_input(page) if mobile else None
     facets = page.get_by_role("button", name="Facets")
@@ -656,7 +709,7 @@ def detail_check(page, run, store, revision, shot, mobile):
         x, y = point
         return page.screenshot(clip={"x": x-8, "y": y-8, "width": 16, "height": 16}, scale="css")
 
-    def enlarge(point, scale):
+    def enlarge(point, scale, track=False):
         drift = 0
         x, y = point
         if touch:
@@ -664,14 +717,14 @@ def detail_check(page, run, store, revision, shot, mobile):
             for spread in (36, 48, 24*scale):
                 touch("touchMove", [(x-spread, y), (x+spread, y)])
                 frame(page)
-                if point == stud:
+                if track:
                     drift = max(drift, math.dist(marker(page), point))
             touch("touchEnd", [])
         else:
             page.mouse.move(x, y)
             page.mouse.wheel(0, -math.log(scale)/.0015)
         frame(page)
-        return max(drift, math.dist(marker(page), point)) if point == stud else 0
+        return max(drift, math.dist(marker(page), point)) if track else 0
 
     def drag():
         if touch:
@@ -734,11 +787,22 @@ def detail_check(page, run, store, revision, shot, mobile):
 
     # A 1 mm stud on a 100 mm base. The first pin tracks the same point
     # through the entire approach. A second pin detects motion at the stop.
+    if mobile:
+        enlarge(stud, 4)
+        enlarge(stud, 2.5)
+    else:
+        enlarge(stud, 4)
+    photo("foot")
+    crop = {"x": stud[0]-40, "y": stud[1]-30, "width": 80, "height": 80}
+    png = page.screenshot(clip=crop, path=shot("foot-crop-phone" if mobile else "foot-crop"))
     mark(stud, "Check the stud.")
+    first, = run("pins", revision["revision"])["pins"]
+    check_stud_foot(page, first["camera"], crop, png)
+    activate(page.locator("#reset"))
     assert math.dist(marker(page), stud) < 1
     worst = 0
     for i in range(6 if mobile else 21):
-        drift = enlarge(stud, 4.5 if mobile else math.exp(.35))
+        drift = enlarge(stud, 4.5 if mobile else math.exp(.35), track=True)
         assert drift <= 2, (i, marker(page), stud)
         worst = max(drift, worst)
         if i == (2 if mobile else 11):

@@ -374,10 +374,15 @@ function zoomAt(start,to,factor,radius) {
   return {pivot,distance:next,pan:pan.map((p,i)=>p+(from[i]*distance-to[i]*next))};
 }
 
-// Enclose both revisions along the actual viewing direction, in sphere radii.
-// Inside the bounds reserve just 1/256 of the closest zoom depth for clipping.
-function depthRange(centerDepth) {
-  return [Math.max(1/65536,centerDepth-1.01),Math.max(1/256,centerDepth+1.01)];
+// Distances are in radii of the sphere enclosing both revisions. Use the
+// hardware depth test whenever even the far end has a tight enough range.
+function depthRange(centerDepth,bits) {
+  const near=centerDepth-1.01, far=centerDepth+1.01;
+  if (near>=far/32) return {near,far,log:false};
+  // Here the farthest point is less than 2.1 radii away. With 24 bits
+  // cover all positive normal float depths up to 4. On a 16-bit buffer
+  // spend the available steps above the old near limit. Neither clips.
+  return {near:bits>=24?2**-126:2**-16,far:4,log:true};
 }
 
 function selftest() {
@@ -414,8 +419,8 @@ let yaw, pitch, orbit, autoFit, shown, pending=false;
 function webgl() {
   const gl=canvas.getContext("webgl2",{antialias:true});
   if (!gl) throw Error("WebGL 2 is unavailable. Open this link in a browser with WebGL 2 enabled.");
-  const program=gl.createProgram();
-  function shader(type,source) {
+  const bits=gl.getParameter(gl.DEPTH_BITS);
+  function shader(program,type,source) {
     const s=gl.createShader(type);
     gl.shaderSource(s,"#version 300 es\n"+source);
     gl.compileShader(s);
@@ -423,39 +428,58 @@ function webgl() {
     gl.attachShader(program,s);
     gl.deleteShader(s);
   }
-  shader(gl.VERTEX_SHADER,`
+  const vertex=`
     layout(location=0) in vec3 position;
     layout(location=1) in vec3 normal;
     uniform vec3 right,up,back,offset;
     uniform float toView;
     uniform vec4 projection;
     out vec3 n,p;
+    centroid out float eyeDepth;
     vec3 camera(vec3 v) {return vec3(dot(v,right),dot(v,up),dot(v,back));}
     vec3 fromGlb(vec3 v) {return vec3(v.x,-v.z,v.y);}
     void main() {
       p=camera(offset+fromGlb(position)*toView);
+      eyeDepth=-p.z;
       gl_Position=vec4(p.xy*projection.xy,-p.z*projection.z+projection.w,-p.z);
       n=camera(fromGlb(normal));
-    }`);
-  shader(gl.FRAGMENT_SHADER,`
+    }`;
+  const fragment=`
     precision highp float;
     in vec3 n,p;
+    #ifdef LOG_DEPTH
+    // On a silhouette the pixel center can lie outside the triangle.
+    // Sample depth inside its coverage. Keep p centered for Facets derivatives.
+    centroid in float eyeDepth;
+    uniform vec3 depth;
+    #endif
     uniform bool facets;
     uniform vec3 base;
     out vec4 color;
     void main() {
+      #ifdef LOG_DEPTH
+      gl_FragDepth=(log2(max(eyeDepth,depth.x))-depth.y)*depth.z;
+      #endif
       // Screen-space derivatives already face the eye on either side.
       vec3 normal=normalize(facets?cross(dFdx(p),dFdy(p)):(gl_FrontFacing?n:-n));
       float key=max(0.,dot(normal,normalize(vec3(-0.5,0.85,0.45))));
       float fill=max(0.,dot(normal,normalize(vec3(0.7,0.4,-0.5))));
       float rim=pow(1.-clamp(normal.z,0.,1.),3.);
       color=vec4(base*(0.57+0.51*key+0.2*fill)+0.065*rim,1.);
-    }`);
-  gl.linkProgram(program);
-  if (!gl.getProgramParameter(program,gl.LINK_STATUS)) throw Error(gl.getProgramInfoLog(program));
-  gl.useProgram(program);
+    }`;
+  // Only the close variant writes fragment depth. Retain early depth
+  // rejection and per-sample depth in fitted views. Both share the VAOs.
+  function link(log) {
+    const program=gl.createProgram();
+    shader(program,gl.VERTEX_SHADER,vertex);
+    shader(program,gl.FRAGMENT_SHADER,(log?"#define LOG_DEPTH\n":"")+fragment);
+    gl.linkProgram(program);
+    if (!gl.getProgramParameter(program,gl.LINK_STATUS)) throw Error(gl.getProgramInfoLog(program));
+    return program;
+  }
+  const fitted=link(false);
+  let close;
   gl.enable(gl.DEPTH_TEST);
-  const loc=key=>gl.getUniformLocation(program,key);
   function upload(part) {
     part.vao=gl.createVertexArray();
     gl.bindVertexArray(part.vao);
@@ -472,10 +496,16 @@ function webgl() {
   return (model,camera) => {
     gl.viewport(0,0,canvas.width,canvas.height);
     gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
+    const {near,far,log}=depthRange(dot(minus(camera.eye,center),camera.back)/radius,bits);
+    const program=log?(close??=link(true)):fitted;
+    gl.useProgram(program);
+    const loc=key=>gl.getUniformLocation(program,key);
     gl.uniform1i(loc("facets"),$("facets").getAttribute("aria-pressed")==="true");
-    const [near,far]=depthRange(dot(minus(camera.eye,center),camera.back)/radius);
+    // For logarithmic depth put clip Z at zero. Positive W keeps the usual
+    // perspective and side planes, without a near plane slicing the model.
     gl.uniform4f(loc("projection"),canvas.height/canvas.width/tangent,1/tangent,
-      (far+near)/(far-near),-2*far*near/(far-near));
+      log?0:(far+near)/(far-near),log?0:-2*far*near/(far-near));
+    if (log) gl.uniform3f(loc("depth"),near,Math.log2(near),1/Math.log2(far/near));
     for (const axis of ["right","up","back"]) gl.uniform3fv(loc(axis),camera[axis]);
     model.forEach((p,i) => {
       if (!p.vao) upload(p);

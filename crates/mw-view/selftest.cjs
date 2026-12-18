@@ -157,8 +157,43 @@ for (const c of [turned,orbitCamera(wheel,1,.4)]) {
     assert.ok(Math.abs(along(c.up)+2)<1e-14);
     assert.ok(Math.abs(along(c.back)+4)<1e-14);
 }
-assert.deepEqual([...depthRange(0)],[1/65536,1.01]);
-assert.deepEqual([...depthRange(3)],[1.99,4.01]);
-assert.deepEqual([...depthRange(100)],[98.99,101.01]);
-assert.deepEqual([...depthRange(-2)],[1/65536,1/256]);
+// Ideal window depth after quantization. Perspective divides clip Z by W
+// and maps [-1,1] to [0,1]. The close shader writes window depth directly.
+function stored({near,far,log},d,bits=24) {
+    const z = log ? Math.log2(Math.max(near,d)/near)/Math.log2(far/near)
+                  : (1+((far+near)-2*far*near/d)/(far-near))/2;
+    return Math.round(Math.max(0,Math.min(1,z))*(2**bits-1));
+}
+const fitDepth = depthRange(3,24), closeDepth = depthRange(0,24);
+assert.deepEqual({...fitDepth},{near:1.99,far:4.01,log:false});
+assert.deepEqual({...depthRange(100,24)},{near:98.99,far:101.01,log:false});
+assert.deepEqual({...closeDepth},{near:2**-126,far:4,log:true});
+// Just outside the switch the far/near ratio approaches 32. This is
+// the least precise conventional projection allowed by the page.
+const transition = 1.01*33/31;
+assert.equal(depthRange(transition-1e-6,24).log,true);
+const widest = depthRange(transition+1e-6,24);
+assert.equal(widest.log,false);
+for (const range of [fitDepth,widest,depthRange(100,24),closeDepth]) {
+    const {near,far} = range;
+    assert.equal(stored(range,near),0);
+    assert.equal(stored(range,far),16777215);
+    // Sample in equal ratios from the nearest to the farthest depth.
+    let last = -1;
+    for (let i=0;i<=1024;i++) {
+        const d = near*(far/near)**(i/1024);
+        assert.ok(stored(range,d)>last);
+        if (i) assert.ok(stored(range,d)>stored(range,d/1.00001));
+        last = stored(range,d);
+    }
+}
+const pair = (range,d,bits) => [stored(range,d,bits),stored(range,d*1.00001,bits)];
+assert.deepEqual(pair(fitDepth,3),[11212772,11212993]);
+assert.deepEqual(pair(closeDepth,.1),[16079659,16079661]);
+assert.deepEqual(pair(closeDepth,1/256),[15466495,15466497]);
+assert.deepEqual(pair(closeDepth,2**-100),[3407872,3407874]);
+const shallow = depthRange(0,16);
+assert.equal(stored(shallow,1/65536,16),0);
+assert.equal(stored(shallow,4,16),65535);
+assert.deepEqual(pair(shallow,1/256,16),[29127,29127]);
 console.log(selftest());

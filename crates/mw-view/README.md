@@ -35,8 +35,14 @@ These are design choices. See [the engine](../mw-engine/README.md) and
   diagonal can fill the view, with room to inspect its edges. The pivot stays at the
   same pixel when turning. Recalling a close note uses its point as the pivot.
   Background zoom stops at 1.06 radii from the center plane or stays put if already
-  closer. Zoom out stops at 100 radii. The depth range follows the bounds projected
-  along the view, with a near floor of 1/65,536 radius for close inspection.
+  closer. Zoom out stops at 100 radii.
+- The fitted view keeps hardware depth testing. When the projected bounds extend
+  behind the eye or span more than a 32:1 depth ratio, the shader writes logarithmic
+  depth. Only the sides of the view and the eye itself clip geometry in this mode.
+  Depth comes from inside the covered portion of each pixel, even at a silhouette.
+  With 24 bits, the chosen range of 2⁻¹²⁶ to 4 radii gives a calculated relative step
+  of about 5.3 parts per million. A 16-bit buffer uses 2⁻¹⁶ to 4 radii for about
+  190 parts per million. Anything closer shares depth zero and remains drawable.
 - `start` launches or reuses a server and returns a URL and process ID. `serve` runs
   inside that child. The default is loopback on a free port. To change the binding,
   `stop` first, then pass `--address <ip:port>`. With a wildcard IP the URL uses loopback.
@@ -74,6 +80,26 @@ These are design choices. See [the engine](../mw-engine/README.md) and
   screenshots use the optional [Edge driver](../../tools/review_drive.py).
 
 ## Measurements
+
+### Depth at contact edges
+
+This project compared the depth change with `d8f6ead` on one Windows laptop. These
+are medians across three fresh Edge launches per release build with software WebGL.
+Working sets in MiB include shared pages in each process, measured before adding
+notes. Times in ms are medians for fitted turns with ten pins, 35 frames per run.
+
+| Page | Browser before → after | Server before → after | Redraw before → after | Frame interval before → after |
+| --- | ---: | ---: | ---: | ---: |
+| Empty tab | 449.04 → 451.33 | — | — | — |
+| Plug gauge | 518.55 → 500.34 | 6.76 → 6.76 | 1.20 → 1.30 | 29.05 → 29.20 |
+| Benchmark One, 516,096 faces | 653.14 → 622.71 | 6.74 → 6.75 | 1.70 → 1.50 | 339.15 → 264.15 |
+
+Preparing One and starting the server took 1,096.3 ms before and 898.2 ms after,
+with a peak of 144.98 MiB both times. Timings varied with system load. In two
+additional turns starting close to One, median frame intervals were 219.40 and
+231.15 ms before, 221.05 and 228.10 ms after.
+
+### Close zoom and smooth shading
 
 This project measured Windows release builds before (`5dce3c2`) and after close
 zoom and smooth shading. Each column shows the median of three fresh headless Edge
