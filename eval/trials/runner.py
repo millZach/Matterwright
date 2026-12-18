@@ -139,19 +139,24 @@ def rebuild(folder, tools, lang, source, names, archive, glb, limit):
 
 def sit(folder, work, host, sitter, limit):
     prompt = (folder / "prompt.txt").read_bytes().decode()
-    args = hosts.command(sitter, work, host, prompt)
-    codex = hosts.PROGRAMS[sitter] == "codex"
-    with hosts.environment(work, host, auth=codex) as env:
+    program = hosts.PROGRAMS[sitter]
+    with hosts.environment(work, host, auth=program == "codex") as env:
+        process, settings, record = (hosts.claude(env, host) if program == "claude"
+                                     else (env, None, None))
+        args = hosts.command(sitter, work, host, prompt, settings)
         with (folder / "prompt.txt").open("rb") as stream:
-            result = hosts.launch(args, work, env, limit, folder / "events.jsonl",
-                                  folder / "stderr.txt", stream if codex else None)
+            result = hosts.launch(args, work, process, limit, folder / "events.jsonl",
+                                  folder / "stderr.txt", None if program == "agy" else stream)
         root = host if host.name == "commands" else host.parent
-        result.update(read_events(folder / "events.jsonl", work, root, sitter, env))
+        # Commands ran with `env`. The audit expands that one, never the program's own.
+        result.update(read_events(folder / "events.jsonl", work, root, sitter, env,
+                                  hook_log=record))
         return result
 
 
-FORBIDDEN = {".codex", ".agents", ".gemini", ".agent", "agents.md", "agents.override.md",
-             "gemini.md", ".git"}
+FORBIDDEN = {".codex", ".agents", ".gemini", ".agent", ".claude", "agents.md",
+             "agents.override.md", "gemini.md", "claude.md", "claude.local.md",
+             ".mcp.json", ".git"}
 
 
 def pictures(work, breaches):
@@ -204,6 +209,8 @@ def collect(work, folder, result, source, glb, budget):
         result["missing"]["peak_bytes"] = "no engine call with complete process measurements"
     if result["model_reported"] is None:
         result["missing"]["model_reported"] = "provider did not echo the pinned model"
+    if "effort_reported" in result and result["effort_reported"] is None:
+        result["missing"]["effort_reported"] = "hook did not record an effort level"
     if result["timeout"]:
         result["missing"]["exit_code"] = "terminated at wall limit"
 
@@ -313,8 +320,9 @@ def run_trial(out, task, settings, seconds):
     try:
         trial["kit"] = json.loads((tools / "kit.json").read_bytes())
         trial["programs"] = {"codex": hosts.output(hosts.program("codex"), "--version")}
-        if hosts.PROGRAMS[settings["sitter"]] == "agy":
-            trial["programs"]["agy"] = hosts.output(hosts.program("agy"), "--version")
+        prog = hosts.PROGRAMS[settings["sitter"]]
+        if prog != "codex":
+            trial["programs"][prog] = hosts.output(hosts.program(prog), "--version")
         names = inputs(task, dest / "inputs", tools / settings["language"])
         with hosts.workspace(out) as work:
             for name in ["brief.md", "guide.md", *names]:

@@ -4,6 +4,7 @@ from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
+import shlex
 import shutil
 import signal
 import subprocess
@@ -17,10 +18,14 @@ WINDOWS = os.name == "nt"
 MODELS = {
     "astra": "gpt-6.3-astra",
     "neon": "gemini-4-neon-xhigh",
-    "opus": "claude-opus-5-5-high",
+    "opus": "claude-opus-5-5",
 }
-EFFORTS = {"astra": "xhigh", "neon": "xhigh", "opus": "high"}
-PROGRAMS = {"astra": "codex", "neon": "agy", "opus": "agy"}
+EFFORTS = {"astra": "xhigh", "neon": "xhigh", "opus": "xhigh"}
+PROGRAMS = {"astra": "codex", "neon": "agy", "opus": "claude"}
+CLAUDE_TMP = ".claude-tmp"
+CLAUDE_PRIVATE = ".claude-runner"
+# Where Claude Code keeps its sign-in. Its shell never gets these.
+PROFILE = ("HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "CLAUDE_CONFIG_DIR", "XDG_CONFIG_HOME")
 SOURCES = {"commands": "model.mw", "python": "model.py"}
 CONVENTIONS = """
 Use the assignment's units, right-handed coordinates, +Z up, front toward -Y.
@@ -156,6 +161,71 @@ def workspace(out):
         yield work
 
 
+def allowed_dirs(host):
+    allowed = host if host.name == "commands" else host.parent
+    return [allowed, allowed.parent / "runtime"] if WINDOWS else [allowed]
+
+
+def claude_tools():
+    return ("Read", "Write", "Edit", "Glob", "Grep", "PowerShell" if WINDOWS else "Bash")
+
+
+def rule_path(path):
+    text = str(path).replace("\\", "/").rstrip("/")
+    if len(text) >= 2 and text[1] == ":" and text[0].isalpha():
+        return f"//{text[0].lower()}{text[2:]}"
+    return "//" + text.lstrip("/")
+
+
+def claude_settings(host, hook_script, shell_config, hook_record):
+    if WINDOWS:
+        hook = f'"{sys.executable}" -IS "{hook_script}" "{shell_config}" "{hook_record}"'
+    else:
+        hook = shlex.join([sys.executable, "-IS", str(hook_script),
+                           str(shell_config), str(hook_record)])
+    reads = allowed_dirs(host)
+    return {
+        "hooks": {
+            "PreToolUse": [{
+                "matcher": "PowerShell|Bash",
+                "hooks": [{"type": "command", "command": hook}],
+            }],
+        },
+        "permissions": {
+            "allow": ["Read", "Glob", "Grep", "Edit", "Write"],
+            "deny": [f"{tool}({rule_path(p)}/**)" for p in reads for tool in ("Edit", "Write")],
+        },
+    }
+
+
+def claude(env, host):
+    """Write one Claude Code sitting's private files. Return its variables, settings and record.
+
+    The program has no sign-in in a fresh home, so it keeps this machine's profile and
+    its flags keep that profile's settings out. Its shell gets `env` alone.
+    """
+    home = Path(env["HOME"])
+    private, tmp = home / CLAUDE_PRIVATE, home / CLAUDE_TMP
+    private.mkdir()
+    tmp.mkdir()
+    for name in ("claude_hook.py", "claude_shell.py"):
+        shutil.copyfile(HERE / name, private / name)
+    config, record, settings = (private / name for name in
+                                ("shell.json", "hook.jsonl", "settings.json"))
+    config.write_text(json.dumps(dict(sandbox=sandbox(), env=env)), encoding="utf8")
+    settings.write_text(json.dumps(claude_settings(host, private / "claude_hook.py", config,
+                                                   record)), encoding="utf8")
+    process = dict(env, CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC="1", DISABLE_AUTOUPDATER="1",
+                   CLAUDE_CODE_DISABLE_BACKGROUND_TASKS="1", CLAUDE_CODE_TMPDIR=str(tmp))
+    # The program is not sandboxed. Keep its temporary files where its shell cannot write.
+    process.update(dict.fromkeys(("TEMP", "TMP", "TMPDIR"), str(tmp)))
+    process.update({key: os.environ[key] for key in PROFILE if key in os.environ})
+    if WINDOWS:
+        # Without the last one the shell tool is absent whenever non-essential traffic is off.
+        process.update(HOME=process["USERPROFILE"], CLAUDE_CODE_USE_POWERSHELL_TOOL="1")
+    return process, settings, record
+
+
 @contextmanager
 def environment(work, host, *, auth=False):
     with scratch(dir=work.parent, prefix="home-") as home:
@@ -187,7 +257,7 @@ def environment(work, host, *, auth=False):
         yield env
 
 
-def command(sitter, work, host, prompt):
+def command(sitter, work, host, prompt, settings=None):
     if PROGRAMS[sitter] == "codex":
         args = [program("codex"), "exec", "--json", "--ephemeral", "--skip-git-repo-check",
                 "--ignore-user-config", "--ignore-rules", "--model", MODELS[sitter],
@@ -202,20 +272,28 @@ def command(sitter, work, host, prompt):
                         "multi_agent_v2", "browser_use", "image_generation", "computer_use"):
             args += ["--disable", feature]
         return args + ["-"]
-    allowed = host if host.name == "commands" else host.parent
-    reads = [allowed]
-    if WINDOWS:
-        reads.append(allowed.parent / "runtime")
-    settings = dict(toolPermission="proceed-in-sandbox", enableTerminalSandbox=True,
-                    allowNonWorkspaceAccess=False, useG1Credits=False,
-                    permissions=dict(allow=[f"read_file({p})" for p in reads] + [f"write_file({work})"],
-                                     deny=["read_url(*)", "execute_url(*)", "mcp(*)"]))
+    if PROGRAMS[sitter] == "claude":
+        if settings is None:
+            raise ValueError("Claude Code requires a settings file")
+        args = [program("claude"), "-p", "--output-format", "stream-json", "--verbose",
+                "--no-session-persistence", "--restricted", "--strict-mcp-config",
+                "--disable-slash-commands", "--permission-mode", "dontAsk",
+                "--tools", ",".join(claude_tools()),
+                "--model", MODELS[sitter], "--effort", EFFORTS[sitter]]
+        for folder in allowed_dirs(host):
+            args += ["--add-dir", str(folder)]
+        return args + ["--settings", str(settings)]
+    reads = allowed_dirs(host)
+    settings_obj = dict(toolPermission="proceed-in-sandbox", enableTerminalSandbox=True,
+                        allowNonWorkspaceAccess=False, useG1Credits=False,
+                        permissions=dict(allow=[f"read_file({p})" for p in reads] + [f"write_file({work})"],
+                                         deny=["read_url(*)", "execute_url(*)", "mcp(*)"]))
     return [program("agy"), "--no-server", "--disable-slash-commands", "--mode", "accept-edits",
-            "--sandbox", "--settings", json.dumps(settings), "--model", MODELS[sitter],
+            "--sandbox", "--settings", json.dumps(settings_obj), "--model", MODELS[sitter],
             "--effort", EFFORTS[sitter], "--output-format", "stream-json", "--print", prompt]
 
 
-def sandbox(args):
+def sandbox(args=()):
     # Both rebuilds include untrusted input. Never execute submitted Python on the host.
     return [program("codex"), *(["-c", "windows.sandbox=mxc"] if WINDOWS else []),
             "sandbox", "--permission-profile", ":workspace", "--", *args]
