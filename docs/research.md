@@ -147,3 +147,5 @@ Stage 1 can test the geometry edits in the first two examples. The lit product s
 These examples do not replace the [broader evaluation plan](plan.md).
 
 A later note, [Stating computed shapes in the command language](research-command-language.md), reports the first trial figures. It separates which interfaces to keep from which operations to add and proposes an experiment that can fail.
+
+A second note, [Proving the grader's promise](research-grader-proof.md), weighs stronger tests, certificates confirmed by a small separate checker and proof tools for that checker.
