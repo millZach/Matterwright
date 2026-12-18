@@ -50,6 +50,12 @@ def interpreter(tools):
     return runtime / "python.exe"
 
 
+def hook(package):
+    """Load the request hook from a path file. Another sitecustomize cannot hide it."""
+    shutil.copyfile(HERE / "observe.py", package / "mw_trial_observe.py")
+    (package / "mw_trial_observe.pth").write_text("import mw_trial_observe\n", encoding="utf8")
+
+
 def prepare(tools):
     """Build both hosts from one checkout. Refuse to relabel dirty engine sources."""
     if output("git", "status", "--porcelain", "--", "crates", "Cargo.*", cwd=ROOT):
@@ -71,7 +77,18 @@ def prepare(tools):
     subprocess.run([py, "-I", "-m", "pip", "install", "--no-index", "--find-links",
                     tools / "wheels", "matterwright"], check=True)
     package = Path(output(py, "-I", "-c", "import sysconfig;print(sysconfig.get_path('purelib'))"))
-    shutil.copyfile(HERE / "observe.py", package / "sitecustomize.py")
+    hook(package)
+    with scratch() as other:
+        # agy's terminal puts its own sitecustomize first on PYTHONPATH. Build no kit
+        # whose Python calls would go unrecorded there.
+        (other / "sitecustomize.py").touch()
+        env = {k: v for k, v in os.environ.items() if not k.upper().startswith("PYTHON")}
+        env.update(MW_TRIAL_WORK=str(other), PYTHONPATH=str(other), PYTHONNOUSERSITE="1",
+                   PYTHONDONTWRITEBYTECODE="1")
+        seen = output(py, "-c", "from matterwright import _engine;print(_engine.request.__name__)",
+                      env=env, cwd=other)
+        if seen != "measured":
+            raise ValueError("the Python request hook did not load")
     shutil.copyfile(HERE / "observe.py", cmd / "observe.py")
     # Never put the path to a checkout's build venv in the sitter-facing launcher.
     if WINDOWS:

@@ -199,7 +199,6 @@ def collect(work, folder, result, source, glb, budget):
     if result["model_reported"] is None:
         result["missing"]["model_reported"] = "provider did not echo the pinned model"
     if result["timeout"]:
-        result["failure"] = "phase time limit"
         result["missing"]["exit_code"] = "terminated at wall limit"
 
 
@@ -224,12 +223,21 @@ def phase_run(trial, phase, task, tools, dest, work, names):
     trial["phases"][phase] = result
     limit = trial["limits"]["seconds"]
     result.update(sit(folder, work, hosts.host_dir(tools, lang), sitter, limit))
-    if result["denials"] or (not result["timeout"] and (result["exit_code"] or not result["completed"])):
+    # A sitting that reaches the limit after its provider reported an error lost time to
+    # the provider. It says nothing about the language.
+    lost = result["provider_error"] if result["timeout"] or not result["completed"] else None
+    stopped = lost if result["timeout"] else result["exit_code"] or not result["completed"]
+    if result["denials"] or stopped:
         error = (folder / "stderr.txt").read_text("utf8", errors="replace").strip()
-        detail = result["failure"] or "; ".join(result["denials"]) or "nonzero exit"
+        detail = ("; ".join([lost] * bool(lost) + result["denials"]) or result["failure"]
+                  or "nonzero exit")
+        if result["timeout"]:
+            detail += ", then the phase time limit"
         result["failure"] = f"{trial['model']}: {detail} (exit {result['exit_code']}) {error[-500:]}"
         trial["errors"].append(dict(phase=phase, kind="sitting", message=result["failure"],
                                     after_action=result["actions_seen"] > 0))
+    elif result["timeout"]:
+        result["failure"] = "phase time limit"
     collect(work, folder, result, source, glb, trial["limits"]["sheets"])
     for name in ["brief.md", "guide.md", *names]:
         if digest(safe_file(work / name)) != digest(archive / name):
