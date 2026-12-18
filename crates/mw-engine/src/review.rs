@@ -5,13 +5,6 @@ use mw_view::{Description, Pair};
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, fs, net::SocketAddr, time::Duration};
 
-// Test the author's topology before GLB splits vertices for sharp normals.
-// Separate shells can face different ways, even in the same part.
-fn single_shell(mesh: &mw_geom::Mesh) -> bool {
-    let edges = mesh.edge_topology();
-    edges.is_closed() && edges.connected_shells().iter().all(|&id| id == 0)
-}
-
 impl Engine {
     pub(crate) fn review(
         &mut self,
@@ -80,7 +73,6 @@ impl Engine {
                     let mw_geom::Bounds { min, max } = mesh.bounds();
                     mw_view::Part {
                         name: name.clone(),
-                        single_shell: single_shell(mesh),
                         bounds: mw_view::Bounds { min, max },
                         size: std::array::from_fn(|i| max[i] - min[i]),
                     }
@@ -142,25 +134,6 @@ impl Engine {
             json!({"revision":revision,"units":scene.settings().units,"pins":pins,"answers":answers}),
         )
     }
-}
-
-#[test]
-fn only_one_consistently_wound_closed_shell_can_skip_hidden_faces() {
-    use mw_geom::Mesh;
-
-    let mut points = vec![[0., 0., 0.], [1., 0., 0.], [0., 1., 0.], [0., 0., 1.]];
-    let mut faces = vec![vec![0, 2, 1], vec![0, 1, 3], vec![0, 3, 2], vec![1, 2, 3]];
-    let check = |points: &[_], faces: &[_]| {
-        single_shell(&Mesh::from_faces(points.to_vec(), faces).unwrap())
-    };
-    assert!(check(&points, &faces));
-    assert!(!check(&points, &faces[..3]));
-    faces[0].reverse();
-    assert!(!check(&points, &faces));
-    faces[0].reverse();
-    points.extend([[3., 0., 0.], [4., 0., 0.], [3., 1., 0.], [3., 0., 1.]]);
-    faces.extend([vec![4, 6, 5], vec![4, 5, 7], vec![4, 7, 6], vec![5, 6, 7]]);
-    assert!(!check(&points, &faces));
 }
 
 #[test]

@@ -22,7 +22,6 @@ fn model() -> Description {
         parts: vec![Part {
             name: "wing".into(),
             size: [2., 2., 0.],
-            single_shell: false,
             bounds: Bounds {
                 min: [0.; 3],
                 max: [2., 2., 0.],

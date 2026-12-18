@@ -374,21 +374,6 @@ function zoomAt(start,to,factor,radius) {
   return {pivot,distance:next,pan:pan.map((p,i)=>p+(from[i]*distance-to[i]*next))};
 }
 
-// On one consistently wound closed shell the first crossing faces the
-// same way on every ray. This works from inside too, or with reversed
-// winding. Don't assume a side for an open sheet or a group of shells.
-function visibleSide(part,eye) {
-  if (!part.singleShell) return 0;
-  const {a,b,c}=triangle(part,0);
-  const ray=minus(times(plus(plus(a,b),c),1/3),localPoint(eye,part));
-  if (!norm(ray)) return 0;
-  const d=unit(ray), hit=firstHit([part],eye,fromGlb(d));
-  if (!hit) return 0;
-  const {normal}=triangle(part,hit.index);
-  const facing=-dot(normal,d);
-  return Math.abs(facing)>1e-8*norm(normal)?Math.sign(facing):0;
-}
-
 // Hardware depth is tested at every MSAA sample. Split the enclosing sphere
 // into overlapping ranges in radii, farthest first. The fitted camera needs
 // only one. In close views 1/256 lies well inside a range on either buffer.
@@ -530,7 +515,6 @@ function webgl() {
       let started=false;
       model.forEach((p,i) => {
         if (!p.vao) upload(p);
-        if (!slice) p.side=visibleSide(p,camera.eye);
         let bound=false;
         function draw(start,count) {
           if (!started) {
@@ -542,10 +526,6 @@ function webgl() {
             started=true;
           }
           if (!bound) {
-            if (p.side) {
-              gl.enable(gl.CULL_FACE);
-              gl.cullFace(p.side>0?gl.BACK:gl.FRONT);
-            } else gl.disable(gl.CULL_FACE);
             gl.bindVertexArray(p.vao);
             gl.uniform3fv(loc("base"),palette[i%palette.length]);
             gl.uniform3fv(loc("offset"),times(minus(p.origin,camera.eye),1/radius));
@@ -935,8 +915,6 @@ async function openReview() {
     }
     const path=model===scene.after?"model":"before";
     model.meshes=readModel(await (await request(path)).arrayBuffer(),model.revision);
-    const closed=new Set(model.parts.filter(p=>p.single_shell).map(p=>p.name));
-    for (const p of model.meshes) p.singleShell=closed.has(p.name);
   }
   center=times(plus(lo,hi),.5); radius=norm(minus(hi,lo))*.5;
   if (!radius) throw Error("This revision has no surface to review.");

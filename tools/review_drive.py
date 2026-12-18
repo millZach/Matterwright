@@ -41,6 +41,16 @@ part disk=disk
 part left=left
 part right=right
 """
+POCKET = """units cm
+b=box size=[4,4,2] | translate offset=[0,0,1] | inset_faces group="z_max" distance=1 | extrude_faces group="z_max" distance=-3
+part block=b
+"""
+# Compare identically framed revisions. All extents are unchanged.
+COMPARISONS = {
+    "detail": (DETAIL, DETAIL.replace("25,2,14.5", "25,4,14.5")),
+    "disk": (DISK, DISK.replace("-1.5]", "-1.016]")),  # Plate top at the bottom of the disk.
+    "pocket": (POCKET.replace("z_max", "z_min").replace("distance=-3", "distance=1"), POCKET),
+}
 SIGNAL = """blank=box size=[8,5,0.5] | translate offset=[0,0,-2.75]
 slot=box size=[1.6,2.5,1] | translate offset=[2,0.5,-2.75]
 plate=difference blank slot
@@ -519,9 +529,9 @@ def drive(args, browser, page, script, store, measure=False, errors=None):
 
     print(script.name)
     base = run("run", script)
-    if script.stem == "detail":
+    if script.stem in COMPARISONS:
         changed = store.parent / "changed.mw"
-        changed.write_text(DETAIL.replace("25,2,14.5", "25,4,14.5"))
+        changed.write_text(COMPARISONS[script.stem][1])
         after = run("run", changed, "--parent", base["revision"])
         before = run("review", after["revision"], "--before", base["revision"])
     elif measure and script == args.large:
@@ -541,7 +551,9 @@ def drive(args, browser, page, script, store, measure=False, errors=None):
                      base, args.output, large)
             return
         if script.stem == "disk":
-            return outline_check(page, shot)
+            return outline_check(page, shot, args.angle)
+        if script.stem == "pocket":
+            return pocket_check(page, shot)
         if script.stem == "detail":
             detail_check(page, run, store, after, shot, mobile=False)
             for remaining in (2, 1, 0):
@@ -648,13 +660,12 @@ def drive(args, browser, page, script, store, measure=False, errors=None):
         run("review", "--stop")
 
 
-def outline_check(page, shot):
-    # Every part here is closed and outward wound. From outside, drawing
-    # only front faces must give the same picture. Compare the whole canvas,
-    # including partially covered pixels and the one-pixel silhouette band.
+def outline_check(page, shot, angle):
+    # The disk stays put while the plate below it moves up to touch it.
+    # The change in distance must not punch holes along the disk's edge.
     box = page.locator("#view").bounding_box()
     center = (box["width"]/2, box["y"] + box["height"]/2)
-    counts = []
+    outline, contact = [], []
     for step in range(9):
         if step:
             page.mouse.move(*center)
@@ -662,48 +673,99 @@ def outline_check(page, shot):
             frame(page)
         if step in (0, 4, 8):
             page.screenshot(clip=box, path=shot(f"outline-{step}"))
-        samples, changed = page.evaluate("""async () => {
+        samples, changed, moved = page.evaluate("""() => {
             const gl = document.getElementById("view").getContext("webgl2");
             const {width, height} = gl.canvas;
-            const facets = document.getElementById("facets");
-            async function read() {
-                // Coalesce two toggles into one unchanged redraw. Read the
-                // resolved samples in that same frame, before compositing.
-                facets.click();
-                facets.click();
-                return new Promise(resolve => requestAnimationFrame(() => {
-                    const pixels = new Uint8Array(width*height*4);
-                    gl.readPixels(0,0,width,height,gl.RGBA,gl.UNSIGNED_BYTE,pixels);
-                    resolve(pixels);
-                }));
+            function read(version) {
+                document.getElementById(version).click();
+                const pixels = new Uint8Array(width*height*4);
+                gl.readPixels(0,0,width,height,gl.RGBA,gl.UNSIGNED_BYTE,pixels);
+                return pixels;
             }
-            const actual = await read();
-            const draw = gl.drawElements;
+            // Only this fixture has a known front-only reference. Compare
+            // every pixel of the separated disk, including the silhouette.
+            const actual = read("before");
             let expected;
             try {
-                gl.drawElements = function(...args) {
-                    gl.enable(gl.CULL_FACE);
-                    gl.cullFace(gl.BACK);
-                    draw.apply(gl,args);
-                };
-                expected = await read();
+                gl.enable(gl.CULL_FACE);
+                expected = read("before");
             } finally {
-                delete gl.drawElements;
                 gl.disable(gl.CULL_FACE);
             }
+            const touching = read("after");
             if (gl.getError() || !actual.some(v => v)) throw Error("No valid outline image");
-            let changed = 0;
-            for (let i = 0; i < actual.length; i += 4) {
-                // Ignore small differences in shading or color rounding.
-                if (Math.abs(expected[i]-actual[i]) > 10 ||
-                    Math.abs(expected[i+1]-actual[i+1]) > 10 ||
-                    Math.abs(expected[i+2]-actual[i+2]) > 10) changed++;
+            function different(other,i) {
+                return Math.abs(other[i]-actual[i]) > 10 ||
+                    Math.abs(other[i+1]-actual[i+1]) > 10 ||
+                    Math.abs(other[i+2]-actual[i+2]) > 10;
             }
-            return [gl.getParameter(gl.SAMPLES), changed];
+            let changed = 0, moved = 0;
+            for (let i = 0; i < actual.length; i += 4) {
+                if (different(expected,i)) changed++;
+            }
+            for (let y = 0; y < 256; y++) {
+                const start = (Math.floor(height/2)-128+y)*width + Math.floor(width/2)-128;
+                for (let x = 0; x < 256; x++) {
+                    if (different(touching,4*(start+x))) moved++;
+                }
+            }
+            return [gl.getParameter(gl.SAMPLES), changed, moved];
         }""")
         assert samples > 1, "outline check requires multisampling"
+        outline.append(changed)
+        # From here on the uniform plate fills the central 256 px square
+        # in both versions. Only the plate's outer boundary should move.
+        if step >= 2:
+            contact.append(moved)
+    print(f"outline · {samples} samples · front-only differences from fit to stop {outline}")
+    print(f"outline · differences moving the plate behind the disk from step 2 {contact}")
+    # SwiftShader can show a faint fringe. Limit its total area to 0.2% of
+    # the canvas. The independent contact check is strict on both backends.
+    assert max(outline) <= (4 if angle == "d3d11" else .002*box["width"]*box["height"]), outline
+    assert max(contact) <= 8, contact
+
+
+def pocket_check(page, shot):
+    # The deep pocket breaks through the bottom. Its walls and floor must
+    # cover the same pixels as an ordinary protrusion when viewed from below.
+    turn(page, 0, -120)
+    counts = []
+    for side in range(5):
+        if side:
+            turn(page, 175 if side < 4 else 0, 0 if side < 4 else -120)
+        tested, changed = page.evaluate("""() => {
+            const gl = document.getElementById("view").getContext("webgl2");
+            const {width, height} = gl.canvas;
+            function read(version) {
+                document.getElementById(version).click();
+                const pixels = new Uint8Array(width*height*4);
+                gl.readPixels(0,0,width,height,gl.RGBA,gl.UNSIGNED_BYTE,pixels);
+                return pixels;
+            }
+            const expected = read("before"), actual = read("after");
+            if (gl.getError() || !expected.some(v => v)) throw Error("No valid block image");
+            // Shared and crossing edges can antialias differently. Inside
+            // each flat patch require the color of the same exterior face.
+            const colors = new Uint32Array(expected.buffer);
+            let tested = 0, wrong = 0;
+            for (let i = 4*(width+1); i < actual.length-4*(width+1); i += 4) {
+                if (expected[i+3] !== 255) continue;
+                let edge = false;
+                for (let y = -1; y <= 1; y++) for (let x = -1; x <= 1; x++) {
+                    if (colors[i/4+y*width+x] !== colors[i/4]) edge = true;
+                }
+                if (edge) continue;
+                tested++;
+                if (actual[i+3] !== 255 || Math.abs(expected[i]-actual[i]) > 10 ||
+                    Math.abs(expected[i+1]-actual[i+1]) > 10 ||
+                    Math.abs(expected[i+2]-actual[i+2]) > 10) wrong++;
+            }
+            return [tested, wrong];
+        }""")
+        assert tested > 10000, tested
         counts.append(changed)
-    print(f"outline · {samples} samples · mismatched pixels from fit to stop {counts}")
+        page.screenshot(clip=page.locator("#view").bounding_box(), path=shot(f"below-{side}"))
+    print(f"pocket · mismatched pixels from four sides and below {counts}")
     assert not any(counts), counts
 
 
@@ -938,7 +1000,8 @@ def main():
             for script, mode in ((gauge, "memory"), (args.large, "turn"), (gauge, "turn")):
                 with tempfile.TemporaryDirectory(dir=args.output) as tmp:
                     drive(args, browser, page, script, Path(tmp) / "store", mode)
-        extra = {"disk": DISK, "signal": SIGNAL, "detail": DETAIL}
+        extra = {name: before for name, (before, _) in COMPARISONS.items()}
+        extra["signal"] = SIGNAL
         for name in [*extra, *EDITS]:
             with tempfile.TemporaryDirectory(dir=args.output) as tmp:
                 script = ROOT / "examples" / f"{name}.mw"

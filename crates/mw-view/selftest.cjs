@@ -5,8 +5,8 @@ const vm = require("node:vm");
 const assert = require("node:assert/strict");
 const html = fs.readFileSync(path.join(__dirname, "src/viewer.html"), "utf8");
 const script = html.split("<script>")[1].split("</script>")[0];
-const {selftest, cast, covered, onSurface, spotTolerance, blockBounds, BLOCK, zoomAt, orbitCamera, depthRanges, nearbyBlocks, visibleSide} = vm.runInNewContext(
-    script + "\n({selftest, cast, covered, onSurface, spotTolerance, blockBounds, BLOCK, zoomAt, orbitCamera, depthRanges, nearbyBlocks, visibleSide})", {TextEncoder, TextDecoder});
+const {selftest, cast, covered, onSurface, spotTolerance, blockBounds, BLOCK, zoomAt, orbitCamera, depthRanges, nearbyBlocks} = vm.runInNewContext(
+    script + "\n({selftest, cast, covered, onSurface, spotTolerance, blockBounds, BLOCK, zoomAt, orbitCamera, depthRanges, nearbyBlocks})", {TextEncoder, TextDecoder});
 
 // A two-sided sheet at z=3. The ray from (2,3,7) reaches the sheet halfway
 // to (2,3,-1). Put an unrelated block of triangles outside the ray first.
@@ -157,20 +157,6 @@ for (const c of [turned,orbitCamera(wheel,1,.4)]) {
     assert.ok(Math.abs(along(c.up)+2)<1e-14);
     assert.ok(Math.abs(along(c.back)+4)<1e-14);
 }
-// A tetrahedron in GLB axes. An eye inside sees the opposite side, and
-// reversing winding changes which faces can safely be skipped.
-const tetra = {
-    name:"tetra", singleShell:true, origin:[0,0,0], metersPerUnit:1,
-    vertices:new Float32Array([0,0,0,0,0,1, 1,0,0,0,0,1, 0,1,0,0,0,1, 0,0,1,0,0,1]),
-    indices:new Uint32Array([0,2,1,0,1,3,0,3,2,1,2,3])
-};
-const reversed = {...tetra,indices:tetra.indices.slice().reverse()};
-for (const [point,side] of [[[.2,1,.2],1],[[.2,-2,.2],1],[[.1,-.1,.1],-1]]) {
-    assert.equal(visibleSide(tetra,point),side);
-    assert.equal(visibleSide(reversed,point),-side);
-    assert.equal(visibleSide(sheet,point),0);
-}
-
 // Window depth is linear in reciprocal distance within each slice.
 function stored({near,far},d,bits) {
     return Math.round((1/near-1/d)/(1/near-1/far)*(2**bits-1));

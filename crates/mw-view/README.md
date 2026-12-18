@@ -40,10 +40,11 @@ These are design choices. See [the engine](../mw-engine/README.md) and
   At close range draw overlapping slices from far to near, clearing only depth.
   The nearest plane is 2⁻²³ radii (1/32,768 of the zoom stop), about the spacing
   of float32 positions at unit scale. A surface nearer than that can be clipped.
-- The generated scene marks parts with a single consistently wound closed shell.
-  Only for these, a ray from the eye determines which side faces the viewer.
-  All other parts remain two-sided. This assumes a closed shell does not cross
-  itself. The topology check alone cannot establish that.
+- Draw both sides of every triangle, including where a closed shell crosses itself.
+  Software WebGL can show a faint dark line along an outline. In this project's
+  nine views of a thin disk, at most 831 pixels (0.13% of the canvas) differed
+  from a front-only draw on SwiftShader, compared with two on D3D11. The check
+  counts a pixel when any RGB channel differs by more than 10 out of 255.
 - `start` launches or reuses a server and returns a URL and process ID. `serve` runs
   inside that child. The default is loopback on a free port. To change the binding,
   `stop` first, then pass `--address <ip:port>`. With a wildcard IP the URL uses loopback.
@@ -97,11 +98,35 @@ of z, excluding rounding during vertex transformation and rasterization.
 
 ## Measurements
 
-### Multisampled depth
+### Drawing both sides
 
-This project compared Windows release builds on one laptop before (`cc2ae53`)
-and after the change. Each value is the median of three fresh 1280 × 800 Edge
-launches using D3D11. Browser working sets in MiB count shared pages in every
+This project measured Windows release builds before (`937ab27`) and after
+restoring both sides on closed shells. These are medians across three fresh
+1280 × 800 Edge launches per build on one laptop using D3D11. Working sets
+in MiB count shared pages in each process. Each model was open alone before
+adding notes. Turns used ten pins and 35 frames after five warmup frames.
+
+| Page | Browser before → after | Server before → after |
+| --- | ---: | ---: |
+| Empty tab | 405.02 → 407.31 | — |
+| Plug gauge | 439.58 → 442.54 | 6.75 → 6.78 |
+| Benchmark One, 516,096 faces | 525.59 → 525.17 | 6.75 → 6.77 |
+
+| Turn | Redraw callback in ms | Frame interval in ms |
+| --- | ---: | ---: |
+| Plug gauge fitted | 0.70 → 0.80 | 16.70 → 16.65 |
+| Plug gauge at stop | 0.80 → 0.70 | 16.70 → 16.70 |
+| One fitted | 0.90 → 0.80 | 16.70 → 16.70 |
+| One at stop | 0.90 → 0.80 | 16.70 → 16.70 |
+
+Preparing One and starting the server took 926.0 → 795.0 ms and peaked at
+144.99 → 144.97 MiB. Working sets and timings vary with system load.
+
+### Earlier multisampled depth
+
+This project compared Windows release builds `cc2ae53` and `937ab27` on one
+laptop. Each value is the median of three fresh 1280 × 800 Edge launches
+using D3D11. Browser working sets in MiB count shared pages in every
 process. Each model was open alone before adding notes.
 
 | Page | Browser before → after | Server before → after |

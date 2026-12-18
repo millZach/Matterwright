@@ -26,13 +26,9 @@ extends close to the eye, split at 2R divided by successive powers of 64 for
 can be clipped. Draw far to near with 1% overlap at each split to avoid cracks
 from rounding. Clear depth between slices while keeping the color samples.
 
-On some software rasterizers, even native depth can show the far side of a
-closed shell at a silhouette. Check the original mesh before normal splits.
-When every edge has two opposite uses and all faces are connected by edges,
-a ray toward the first triangle tells which side the eye sees first. Skip the
-other side, including for inward winding or an eye inside the shell. If the
-crossing is uncertain, draw both. Open and disconnected parts stay two-sided.
-This assumes a closed shell does not intersect itself.
+Draw both sides of every triangle. A reviewer needs to see the surfaces that
+stick through other faces, even on a mesh with consistent winding. Software
+WebGL may leave a faint dark line along an outline.
 
 For the review GLB only, use the exporter's crease-aware smoothing with a chosen
 threshold of 30 degrees. **Facets** derives a face normal from the screen derivatives
@@ -51,6 +47,7 @@ original mesh or the distance to that part in the new revision.
 | Option | Why we ruled it out |
 | --- | --- |
 | Write logarithmic depth per fragment | One depth for all covered samples can put a back face in front at an outline. |
+| Skip the hidden side of a closed shell | If the shell crosses itself, this can hide surfaces such as the floor and walls of a pocket cut through the opposite face. |
 | Offset back faces | A nearby open sheet could disappear into a neighboring surface. |
 | Bundle a general viewer | It would add code and licenses for formats and features this page never uses. |
 | Load meshes in the waiting process | The review could keep a large model and its surface index resident between edits. |
@@ -59,9 +56,8 @@ original mesh or the distance to that part in the new revision.
 
 ## Consequences
 
-Each redraw casts up to one ray per single closed shell and one visibility ray
-per pin. A pin viewed from behind its saved face needs no ray. For earlier pins
-the page also checks once per revision
+Each redraw casts at most one visibility ray per pin. A pin viewed from behind
+its saved face needs no ray. For earlier pins the page also checks once per revision
 whether the named part still touches the spot. Bounds over runs of 256 triangles
 let rays skip whole regions of a large mesh. With ten pins, this project measured
 the median redraw callback increasing by 0.3 ms on the plug gauge and 1.0 ms on
