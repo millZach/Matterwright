@@ -12,6 +12,16 @@ These are development tasks. Reserve at least two additional independently writt
 
 ## Running a trial
 
+Use the [trial runner](trials/README.md) from the repository root. Prepare both release hosts once in a private folder outside any repository, then run a pair and print its report.
+
+```text
+python -m eval.trials prepare --out <folder>
+python -m eval.trials run --out <folder> --task eval/dev/measured-choir-steps --sitter astra --language pair --condition measurements --seed 1 --seconds 600
+python -m eval.trials summary --out <folder>
+```
+
+The protocol defaults to one repeat, a seeded language pair and 600 seconds per phase. Each delivery and revision gets a fresh session of GPT-6.3-Astra via Codex or Gemini 4 Neon via agy at xhigh effort. The runner allows unlimited measurements and either zero sheets or up to two per phase. It grades each delivery and its clean rebuild, records failures and excludes invalid trials. Inspect the event logs before accepting a result. The audit sees reported actions and cannot establish every file read or image view. Steps 5 and 6 remain separate.
+
 1. Give the agent an isolated copy of `brief.md` and any input it names (`blank.obj` for the stamp). **Never show the agent under test `checks.json`, `rubric.md`, `notes.md`, this evaluator guide or the target verification code.** Keep the repository and grading output outside its workspace. Supply the same file and coordinate conventions to both languages.
 2. Compare the Python library and compact command language on the same tasks with equivalent operations, the same model and settings, the same examples, feedback, budgets and grader. Match documentation coverage across the two languages. Repeat trials with fresh contexts and paired settings. Keep the number of trials and stopping rule fixed across languages.
 3. Provide routine measurements. In trials with images, deliver one compact neutral review sheet at blockout and before acceptance. Include the whole object and a complementary view, section or detail. Confirm the agent received the image. Keep comparison cameras fixed across edits. Add a requested view separately. Run measurements-only trials separately under the same conditions.
