@@ -334,10 +334,26 @@ class Trials(unittest.TestCase):
                     self.assertTrue(self.audit(command, env)[0])
 
     def test_protected_names_without_files(self):
-        for value in ("~someone/config", "~guest", "%APPDATA%/logs", "$env:HOMEDRIVE",
+        for value in ("~someone/config", r"~guest\notes", "%APPDATA%/logs", "$env:HOMEDRIVE",
                       "/root/no-file", "/tmp/no-file", "/data/.ssh/no-file", "/data/.aws/config"):
             with self.subTest(value=value):
                 self.assertTrue(self.audit("cat " + value)[0])
+
+    def test_tilde_before_a_bare_name_is_for_review(self):
+        for command, piece in (("ls ~guest", "~guest"), ('python -c "print(~5)"', "~5"),
+                               ('echo "about ~3 cm"', "~3"), ("keep = ~mask", "~mask")):
+            with self.subTest(command=command):
+                self.assertEqual(self.audit(command), ([], [piece]))
+
+    def test_integer_division_after_a_bracket(self):
+        for piece in ("//2", "//16", "//0.5"):
+            for exists in (False, True):
+                with self.subTest(piece=piece, exists=exists), mock.patch.object(
+                        Path, "resolve", autospec=True, side_effect=lambda p: p), mock.patch.object(
+                        Path, "exists", autospec=True, return_value=exists):
+                    breaches, review = self.audit(f"print(len(x){piece})")
+                    self.assertEqual(breaches, [])
+                    self.assertEqual(review, [piece] if exists else [])
 
     def test_native_files_and_roots(self):
         if hosts.WINDOWS:

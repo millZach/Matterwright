@@ -134,11 +134,20 @@ CLEAN, REVIEW, BREACH = range(3)
 
 
 def classify(value, work, host, env):
+    # A tilde before a name with no path after it can be a complement (~mask),
+    # an approximate figure (~3) or another user's home. Only a person can tell.
+    if re.fullmatch(r"~[^\\/~]+\\?", value.strip('"\'')):
+        return REVIEW
     path = expand_path(value, work, env)
     if path is None:  # Another user's home or an explicit remote URI.
         return BREACH
     if re.fullmatch(r"\\(?:[nrt]|[sSdDwW][+*?]?)|[\\/]{2,}|/dev/(?:null|stdin|stdout|stderr|tty)", path):
         return CLEAN
+    # Integer division after a bracket, as in len(x)//2. Treat it like /2.
+    division = re.fullmatch(r"[\\/]{2}(\d+(?:\.\d+)?)", path)
+    if division:
+        target = resolve_path("/" + division[1], work)
+        return REVIEW if target is None or target.exists() else CLEAN
     if path in ("/", "\\") or re.match(r"[\\/]{2}", path):
         return REVIEW
     if re.match(r"[a-zA-Z]:(?![\\/])", path):
