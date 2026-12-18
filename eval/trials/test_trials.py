@@ -1,6 +1,6 @@
 """Offline runner tests, including real subprocesses and the independent grader."""
 
-from contextlib import redirect_stdout
+from contextlib import contextmanager, redirect_stdout
 from datetime import datetime, timezone
 import io
 import json
@@ -94,6 +94,16 @@ class Trials(unittest.TestCase):
                 data = self.read(dict(event="result", result=dict(status="SUCCESS")), sitter=sitter)
                 self.assertEqual(data["audit"], [f"missing {label} model and sandbox initialization event"])
         self.assertEqual(self.read(dict(type="turn.completed", usage={}), sitter="astra")["audit"], [])
+
+    def test_init_event_without_a_body(self):
+        for sitter, label in (("neon", "Neon"), ("opus", "Opus")):
+            for empty in (dict(event="init"), dict(event="init", init=None)):
+                with self.subTest(sitter=sitter, event=empty):
+                    data = self.read(empty, dict(event="result", result=dict(status="SUCCESS")),
+                                     sitter=sitter)
+                    self.assertEqual(data["audit"], [
+                        f"{label} did not confirm proceed-in-sandbox",
+                        f"missing {label} model and sandbox initialization event"])
 
     def test_opus_events_and_tokens(self):
         image = str(self.work / "final.png")
@@ -334,11 +344,35 @@ time.sleep(4)
     def test_schedule_records_effort_by_sitter(self):
         expected = {"astra": "xhigh", "neon": "xhigh", "opus": "high"}
         self.assertEqual(hosts.EFFORTS, expected)
+        self.assertEqual(hosts.PROGRAMS, {"astra": "codex", "neon": "agy", "opus": "agy"})
+        self.assertEqual(set(hosts.MODELS), set(expected))
         specs = {s["sitter"]: s for _, s in runner.schedule(
             [self.work], list(expected), ["measurements"], "python", 1, 1, 1)}
         for sitter, effort in expected.items():
             self.assertEqual(specs[sitter]["model"], hosts.MODELS[sitter])
             self.assertEqual(specs[sitter]["effort"], effort)
+
+    def test_sit_gives_the_login_and_the_prompt_stream_to_codex_alone(self):
+        (self.out / "prompt.txt").write_bytes(b"prompt")
+        for sitter, codex in (("astra", True), ("neon", False), ("opus", False)):
+            seen = {}
+
+            @contextmanager
+            def environment(work, host, *, auth=False):
+                seen["auth"] = auth
+                yield {}
+
+            def launch(args, work, env, limit, stdout, stderr, stdin=None):
+                seen["prompt"] = stdin.read() if stdin else None
+                return dict(exit_code=0, timeout=False, seconds=0.0)
+
+            with (self.subTest(sitter=sitter),
+                  mock.patch.object(hosts, "command", return_value=["sitter"]),
+                  mock.patch.object(hosts, "environment", environment),
+                  mock.patch.object(hosts, "launch", launch),
+                  mock.patch.object(runner, "read_events", return_value={})):
+                runner.sit(self.out, self.work, self.host, sitter, 1)
+                self.assertEqual(seen, dict(auth=codex, prompt=b"prompt" if codex else None))
 
     def test_counts_repeated_sheets_and_failed_runs(self):
         for i, action in enumerate(["run", "sheet", "sheet", "sheet", "run"]):
