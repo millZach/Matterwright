@@ -1111,6 +1111,17 @@ time.sleep(4)
                 self.assertTrue(self.audit(command)[0])
         self.assertEqual(self.audit("Select-Object Name,Length; print(a/b,c//d,[0,-1/2,0])"), ([], []))
 
+    def test_two_dots_glued_between_brackets_are_no_parent_folder(self):
+        for command in ("$ring = $pts[($r*16)..($r*16+15)]", "(1)..(3) | ForEach-Object { $_ }",
+                        '"{0,2}: rows (idx {1,3}..{2,3})" -f $r, $a, $b', "echo {1,2}..{3,4}"):
+            with self.subTest(command=command):
+                self.assertEqual(self.audit(command), ([], []))
+        # A space, a slash or one open side keeps it a path.
+        for command in ("(cd ..)", "cd (pwd) ..", "ls $(pwd)/..", "Get-Content (..)", "ls {..}",
+                        "cat (a)../(b)", "type ..(x)"):
+            with self.subTest(command=command):
+                self.assertTrue(self.audit(command)[0], command)
+
     def test_backslash_before_a_quote(self):
         with mock.patch.object(events, "drive_exists", return_value=True):
             for command, pieces in ((r'python -c "import os; print(os.listdir(\"/\"))"', ["/"]),
@@ -1626,6 +1637,51 @@ print(json.dumps(dict(event="result", result=dict(status="SUCCESS"))))
         self.assertNotIn("phase\tcondition", after)
         with self.assertRaisesRegex(ValueError, "already invalid"):
             cli("invalidate", "--trial", name, "--reason", "overwrite")
+
+        # The mirror: withdraw a breach by its exact words. The record keeps it.
+        breach = "found by review: " + reason
+        for wrong in ("found by review", breach + "."):
+            with self.assertRaisesRegex(ValueError, "--finding"):
+                cli("clear", "--trial", name, "--finding", wrong, "--reason", "misread")
+        with self.assertRaisesRegex(ValueError, "--reason"):
+            cli("clear", "--trial", name, "--finding", breach, "--reason", " ")
+        self.assertEqual(json.loads(path.read_bytes())["status"], "invalid")
+        start = datetime.now(timezone.utc)
+        self.assertEqual(cli("clear", "--trial", name, "--finding", breach, "--reason", "misread"),
+                         f"{path} complete\n")
+        cleared = json.loads(path.read_bytes())
+        note, = cleared.pop("cleared")
+        self.assertLessEqual(start, datetime.fromisoformat(note.pop("at")))
+        self.assertEqual(note, dict(finding=breach, reason="misread"))
+        cleared.pop("invalidated_at")
+        self.assertEqual(cleared, trial)
+        again = cli("summary")
+        self.assertIn(f"CLEARED\t{path}\t{breach}\tmisread\n", again)
+        self.assertIn("phase\tcondition", again)
+        with self.assertRaisesRegex(ValueError, "--finding"):
+            cli("clear", "--trial", name, "--finding", breach, "--reason", "twice")
+
+    def test_clear_keeps_a_trial_out_while_anything_else_is_wrong(self):
+        folder = self.out / "trials" / "one"
+        folder.mkdir(parents=True)
+        path = folder / "trial.json"
+        both = dict(initial={}, revision={})
+        cases = (
+            (dict(breaches=["a", "b"], errors=[], phases=both), "invalid"),  # another breach
+            (dict(breaches=["a"], errors=[dict(kind="runner")], phases=both), "invalid"),
+            (dict(breaches=["a"], errors=[], phases=dict(initial={})), "invalid"),  # stopped early
+            (dict(breaches=["a"], errors=[], phases=both), "complete"),
+        )
+        for trial, status in cases:
+            with self.subTest(trial=trial):
+                path.write_text(json.dumps(dict(trial, status="invalid")))
+                self.assertEqual(runner.clear(self.out, "one", "a", "misread"), (path, status))
+                saved = json.loads(path.read_bytes())
+                self.assertEqual((saved["status"], saved["breaches"], saved["cleared"][0]["finding"]),
+                                 (status, trial["breaches"][1:], "a"))
+        path.write_text(json.dumps(dict(cases[-1][0], status="complete")))
+        with self.assertRaisesRegex(ValueError, "--finding"):
+            runner.clear(self.out, "one", "a", "a complete trial has nothing to clear")
 
     def test_invalidate_requires_name_and_reason(self):
         path = self.out / "trial.json"

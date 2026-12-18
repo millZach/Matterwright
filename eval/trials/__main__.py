@@ -33,9 +33,12 @@ def main():
     run = commands.add_parser("run", help="run assignments in order, one trial at a time")
     summary = commands.add_parser("summary", help="print tables from trial.json files")
     invalidate = commands.add_parser("invalidate", help="record a breach found by review")
-    invalidate.add_argument("--trial", required=True, help="directory name under trials/")
-    invalidate.add_argument("--reason", required=True)
-    for cmd in (prepare, run, summary, invalidate):
+    clear = commands.add_parser("clear", help="withdraw a breach that review found harmless")
+    clear.add_argument("--finding", required=True, help="the breach, word for word")
+    for cmd in (invalidate, clear):
+        cmd.add_argument("--trial", required=True, help="directory name under trials/")
+        cmd.add_argument("--reason", required=True)
+    for cmd in (prepare, run, summary, invalidate, clear):
         cmd.add_argument("--out", required=True, type=Path)
     run.add_argument("--task", nargs="+", type=Path, required=True, help="assignment directories")
     run.add_argument("--sitter", choices=hosts.MODELS, nargs="+", required=True)
@@ -53,6 +56,9 @@ def main():
     if args.action == "invalidate":
         path = runner.invalidate(out, args.trial, args.reason)
         print(path, "invalid")
+        return 0
+    if args.action == "clear":
+        print(*runner.clear(out, args.trial, args.finding, args.reason))
         return 0
     outside_repo(out)
     if args.action == "prepare":

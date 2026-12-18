@@ -276,6 +276,11 @@ def audit_command(command, work, host, env=None, *, for_review=None):
         if value.lower() in ("/c", "/b") and re.search(
                 r"(?i)\b(?:cmd(?:\.exe)?|dir)\s+$", script[:pos]):
             continue
+        # Two dots glued between a closing and an opening bracket are PowerShell's range
+        # operator or printed text, as in $rows[($r*16)..($r*16+15)] and "{0}..{1}".
+        if (value == ".." and script[pos - 1:pos] in (")", "}")
+                and script[word.end():word.end() + 1] in ("(", "{")):
+            continue
         result = classify(value, work, host, env)
         # A quoted path can contain spaces, or be the start of a whole script. The
         # whole text counts only when it names something outside that exists.

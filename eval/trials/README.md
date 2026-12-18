@@ -14,6 +14,7 @@ python -m eval.trials run --out <folder> --task eval/dev/measured-locator --lang
 python -m eval.trials run --out <folder> --task eval/dev/measured-choir-steps eval/dev/invented-hushmark --sitter astra neon opus --condition measurements images --language pair --seed 7 --repeats 3
 python -m eval.trials summary --out <folder>
 python -m eval.trials invalidate --out <folder> --trial <name> --reason "<text>"
+python -m eval.trials clear --out <folder> --trial <name> --finding "<breach>" --reason "<text>"
 python -m unittest discover -s eval/trials
 ```
 
@@ -42,7 +43,7 @@ The audit permits the workspace, active tools, runtime and fresh home (including
 
 Bare roots (`ls /`), share-shaped text (`\\server\share\file`), drive-relative names on assigned drives (`D:file`) and a tilde directly before a name (`~guest`, `~guest/notes`, `~5`, `~x/2`) go to review without a filesystem lookup. These can be real reads, separators, escapes or expressions. Unknown variables with path suffixes, missing outside paths and ordinary Windows drive paths on POSIX also need review. A file can disappear before the audit. Each finding stays in the phase's `for_review` list with its command. The sitting continues and the trial remains eligible.
 
-Recognized code escapes, switches, repeated separators alone, standard stream devices and labels resembling unassigned drives are ignored. A numeric path such as `/2` or `//2` is ignored only if absent on the workspace drive. Quoting and ambiguous operands can still cause false alarms or hide access.
+Two dots glued between a closing and an opening bracket (`$rows[($r*16)..($r*16+15)]`, `"{0}..{1}"`) are a range or printed text and pass. Recognized code escapes, switches, repeated separators alone, standard stream devices and labels resembling unassigned drives are ignored. A numeric path such as `/2` or `//2` is ignored only if absent on the workspace drive. Quoting and ambiguous operands can still cause false alarms or hide access.
 
 Known gaps: the audit does not follow `cd`, so it reads a relative path after `cd ~` against the workspace. It does not see a path built from pieces (`${x}..`, `${PWD%work}`, `a.txt+..\b.txt`) or attached to a short option (`-C/etc`). A system variable that names an existing place ends the trial even in `echo $env:SystemRoot`.
 
@@ -64,6 +65,8 @@ None of these programs gives a complete trace of reads, computed paths, actions 
 `trials/<assignment>.<sitter>.<condition>.<repeat>.<language>/trial.json` records the phases. Each sitting has a prompt, events, diagnostics, available delivered files, engine observations and both grader reports. Compare verdicts separately from byte identity. A revision ID can change without changing geometry.
 
 Before accepting the results, the lead reads every entry under `FOR REVIEW` in the summary. Each gives the trial directory name, phase and the path or refusal line with its command, or a provider error. Check the original events. For a confirmed breach, run `invalidate` with that directory name and a reason, then rerun `summary`. This records the breach and UTC time, marks the trial invalid and preserves the phase evidence. Findings remain visible even on invalid trials.
+
+The audit reads text, so it can take printed text or an expression for a path. When a breach turns out to be one of those, run `clear` with the breach word for word (as `trial.json` lists it, phase included) and a reason. This moves the breach to the trial's `cleared` list with the reason and UTC time, and the summary prints it on a `CLEARED` line. A trial with no breach or failure left counts again if every phase ran. One that a breach stopped before its last phase stays invalid. This project saw it in two of its first nine command-language trials. Both had verified in both sittings, and both breaches were two dots that were PowerShell's range operator or printed text.
 
 A breach stops the trial. Provider and runner failures also invalidate a trial and appear separately from breaches. Check failures after tool activity for sitter-induced causes such as excessive output. A provider error followed by the time limit is a provider failure. The time limit alone is a failed phase of an eligible trial. A provider error in a sitting that still finished goes to review, because the sitting's seconds include the delay.
 

@@ -291,13 +291,32 @@ def save_trial(path, trial):
         tmp.unlink(missing_ok=True)
 
 
-def invalidate(out, name, reason):
+def reviewed(out, name, reason):
     if not name or name == ".." or Path(name).name != name:
         raise ValueError("--trial must be a directory name under trials/")
     if not reason.strip():
         raise ValueError("--reason cannot be blank")
     path = safe_file(out / "trials" / name / "trial.json")
-    trial = json.loads(path.read_bytes())
+    return path, json.loads(path.read_bytes())
+
+
+def clear(out, name, finding, reason):
+    """Withdraw one breach the lead read and found harmless. The record keeps it."""
+    path, trial = reviewed(out, name, reason)
+    if trial["status"] != "invalid" or finding not in trial["breaches"]:
+        raise ValueError("--finding must be one of this invalid trial's breaches, word for word")
+    trial["breaches"].remove(finding)
+    trial.setdefault("cleared", []).append(dict(
+        finding=finding, reason=reason, at=datetime.now(timezone.utc).isoformat()))
+    # A breach stops a trial. One stopped before its last phase stays out of the results.
+    if not trial["breaches"] and not trial["errors"] and set(DELIVERIES) <= set(trial["phases"]):
+        trial["status"] = "complete"
+    save_trial(path, trial)
+    return path, trial["status"]
+
+
+def invalidate(out, name, reason):
+    path, trial = reviewed(out, name, reason)
     if trial["status"] != "complete":
         raise ValueError("trial is already invalid or incomplete")
     trial["status"] = "invalid"
