@@ -391,6 +391,9 @@ pub(crate) fn intersection_test(mesh: &Mesh, budget: Option<usize>) -> Intersect
 //    b.min[k] <= a.max[k]` for all k). Any two triangles that share a vertex or touch/cross at
 //    a real point x satisfy `min_r a[r][k] <= x[k] <= max_s b[s][k]` and symmetrically on each
 //    axis, so both their leaf boxes and every ancestor node box overlap and cannot be skipped.
+//    The exact test itself is floating point. Where the gap between two triangles is smaller
+//    than it can resolve (below about 2^-53 of the coordinates involved), the all-pairs loop
+//    could report a contact that the boxes rule out. Such pairs are skipped here.
 //
 // 2. Identical `first_pair` order: the outer loop runs `i = 1..n` in ascending triangle order.
 //    For fixed `i`, traversal tracks `best_j: Option<u32>` and `limit_j = best_j.unwrap_or(i)`,
@@ -1204,5 +1207,164 @@ mod tests {
             intersection_test(&single, Some(0)),
             IntersectionTest::Checked { first_pair: None }
         ));
+    }
+
+    fn shuffle(rng: &mut Rng, faces: &mut [Vec<u32>]) {
+        for k in (1..faces.len()).rev() {
+            let other = rng.usize(k + 1);
+            faces.swap(k, other);
+        }
+    }
+
+    /// Separate triangles scattered in a cube, so triangle order is unrelated to position.
+    fn scattered_triangles(rng: &mut Rng, count: usize, span: i32, edge: i32) -> Mesh {
+        let mut positions = Vec::with_capacity(count * 3);
+        let mut faces = Vec::with_capacity(count);
+        while faces.len() < count {
+            let origin = rng.point(span);
+            let tri = [
+                origin,
+                add(origin, rng.point(edge)),
+                add(origin, rng.point(edge)),
+            ];
+            if !squared(normal(tri)).is_normal() {
+                continue;
+            }
+            let base = positions.len() as u32;
+            positions.extend(tri);
+            faces.push(vec![base, base + 1, base + 2]);
+        }
+        Mesh::from_faces(positions, &faces).unwrap()
+    }
+
+    /// A bumpy quad sheet with upright triangles that cross, touch or clear it, faces shuffled.
+    fn shuffled_sheet(rng: &mut Rng, nx: u32, ny: u32, planted: usize) -> Mesh {
+        let mut positions = Vec::new();
+        for j in 0..=ny {
+            for i in 0..=nx {
+                positions.push([i as f64, j as f64, rng.grid_coord(1) * 0.5]);
+            }
+        }
+        let stride = nx + 1;
+        let mut faces = Vec::new();
+        for j in 0..ny {
+            for i in 0..nx {
+                let a = j * stride + i;
+                faces.push(vec![a, a + 1, a + 1 + stride, a + stride]);
+            }
+        }
+        for _ in 0..planted {
+            let base = positions.len() as u32;
+            let x = rng.usize(nx as usize) as f64 + 0.25 + 0.25 * rng.usize(3) as f64;
+            let y = rng.usize(ny as usize) as f64 + 0.25 + 0.25 * rng.usize(3) as f64;
+            let lift = 0.25 * rng.usize(6) as f64;
+            positions.extend([
+                [x, y, lift - 1.],
+                [x, y, lift + 1.],
+                [x + 0.3, y + 0.2, lift + 1.],
+            ]);
+            faces.push(vec![base, base + 1, base + 2]);
+        }
+        shuffle(rng, &mut faces);
+        Mesh::from_faces(positions, &faces).unwrap()
+    }
+
+    /// A flat strip crossed by many separate upright triangles, faces shuffled. Whichever
+    /// triangle of the strip comes first in triangle order has several partners spread over
+    /// the tree, so the walk often meets a larger partner before the smallest.
+    fn shuffled_comb(rng: &mut Rng, teeth: usize, fillers: usize) -> Mesh {
+        let length = 2. * teeth as f64;
+        let mut positions = vec![
+            [-1., -0.5, 0.],
+            [length, -0.5, 0.],
+            [length, 0.5, 0.],
+            [-1., 0.5, 0.],
+        ];
+        let mut faces = vec![vec![0, 1, 2, 3]];
+        for k in 0..teeth {
+            let base = positions.len() as u32;
+            let x = 2. * k as f64;
+            // One tooth in three stands clear of the strip.
+            let lift = if rng.usize(3) == 0 { 2. } else { 0. };
+            positions.extend([
+                [x, 0., lift - 0.5],
+                [x, 0., lift + 0.5],
+                [x + 0.5, 0.25, lift + 0.5],
+            ]);
+            faces.push(vec![base, base + 1, base + 2]);
+        }
+        for k in 0..fillers {
+            let base = positions.len() as u32;
+            let x = 3. * k as f64;
+            positions.extend([[x, 10., 0.], [x + 1., 10., 0.], [x, 11., 0.5]]);
+            faces.push(vec![base, base + 1, base + 2]);
+        }
+        shuffle(rng, &mut faces);
+        Mesh::from_faces(positions, &faces).unwrap()
+    }
+
+    #[test]
+    fn shuffled_meshes_match_all_pairs_for_every_budget() {
+        // Trees here are several levels deep and triangle order is unrelated to position, so
+        // the smallest partner of a triangle is rarely the first one the walk meets.
+        let mut rng = Rng(0x0bad_5eed_1357_9bdf);
+        let (mut clean, mut crossing, mut partial_answers) = (0usize, 0usize, 0usize);
+        for case in 0..36usize {
+            let mesh = match case % 3 {
+                0 => {
+                    let count = 17 + rng.usize(240);
+                    let span = [8, 20, 40, 80][rng.usize(4)];
+                    let edge = 2 + rng.usize(6) as i32;
+                    scattered_triangles(&mut rng, count, span, edge)
+                }
+                1 => {
+                    let (nx, ny) = (3 + rng.usize(10) as u32, 3 + rng.usize(10) as u32);
+                    let planted = rng.usize(6);
+                    shuffled_sheet(&mut rng, nx, ny, planted)
+                }
+                _ => {
+                    let (teeth, fillers) = (20 + rng.usize(60), 20 + rng.usize(80));
+                    shuffled_comb(&mut rng, teeth, fillers)
+                }
+            };
+            let n = mesh.indices().len() - 2 * mesh.face_count();
+            let pairs = n * (n - 1) / 2;
+            let expected = all_pairs_intersection_test(&mesh, Some(pairs));
+            let (actual, stats) = intersection_test_with_stats(&mesh, Some(pairs));
+            assert!(
+                same_result(&expected, &actual),
+                "case {case} (n={n}): expected {expected:?}, got {actual:?}"
+            );
+            assert!(stats.exact_tests <= pairs, "case {case}: {stats:?}");
+            assert!(
+                stats.broad_work <= 4 * pairs as u128,
+                "case {case}: {stats:?}"
+            );
+            match &expected {
+                IntersectionTest::Checked { first_pair: None } => clean += 1,
+                IntersectionTest::Checked {
+                    first_pair: Some(_),
+                } => crossing += 1,
+                IntersectionTest::NotChecked { reason } => panic!("case {case}: {reason}"),
+            }
+            for budget in [pairs / 2, pairs / 7, 9 * n, 64, 1 + rng.usize(pairs)] {
+                let (partial, stats) = intersection_test_with_stats(&mesh, Some(budget));
+                assert!(stats.exact_tests <= budget, "case {case}: {stats:?}");
+                assert!(
+                    stats.broad_work <= BROAD_WORK_PER_PAIR * budget as u128,
+                    "case {case}: {stats:?}"
+                );
+                if let IntersectionTest::Checked { .. } = &partial {
+                    partial_answers += 1;
+                    assert!(
+                        same_result(&expected, &partial),
+                        "case {case} (n={n}, budget={budget}): expected {expected:?}, got {partial:?}"
+                    );
+                }
+            }
+        }
+        assert!(clean >= 5, "clean={clean}");
+        assert!(crossing >= 15, "crossing={crossing}");
+        assert!(partial_answers >= 60, "partial_answers={partial_answers}");
     }
 }
