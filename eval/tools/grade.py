@@ -10,14 +10,14 @@ import sys
 import tempfile
 from collections import Counter
 from fractions import Fraction as Q
-from itertools import combinations
+from itertools import combinations, islice
 from pathlib import Path
 from typing import NamedTuple
 
 if __name__ == "__main__":
     sys.dont_write_bytecode = True
 
-from distance import gap2, hausdorff2
+from distance import SurfaceBudget, gap2, hausdorff2
 from geometry import Undefined, bounds, clip, norm2, require, sqrt_bounds, sub
 from glb import Delivery, parse
 from obj import read_inputs, validate_input
@@ -281,9 +281,9 @@ class EmptyMismatch(Undefined):
     pass
 
 
-def surface(c, parts, current, first, factor, reference, limits):
+def surface(c, parts, current, first, factor, reference, limits, outer):
     mirror = c["against"] == "mirror"
-    pairs = [parts] if mirror else zip(parts, reference)
+    pairs = [parts] if mirror else list(zip(parts, reference))
     if c["against"] == "input":
         # OBJ axes already match. Convert its grid from steps per unit to steps per meter.
         other_grid = reference[0].grid * factor
@@ -297,7 +297,15 @@ def surface(c, parts, current, first, factor, reference, limits):
         diagonal = diagonal2(reference) * Q(common, first.grid)**2
         require(diagonal, "initial bounding box has zero diagonal")
         unit2 = 1/diagonal
-    thresholds = tuple(max(0, x)**2 / unit2 for x in limits)
+
+    def squared(interval):
+        if interval[1] < 0:
+            return 0, -1  # Even zero exceeds a negative upper limit.
+        return tuple(max(0, x)**2 / unit2 for x in interval)
+
+    thresholds, outside = squared(limits), squared(outer)
+    budget = SurfaceBudget()
+    budget.spend("triangle", sum(len(p.faces) for pair in pairs for p in pair))
 
     def selected(part, step, reflect=False):
         faces = part.faces
@@ -310,20 +318,38 @@ def surface(c, parts, current, first, factor, reference, limits):
                            for p in f) for f in faces)
         return clip(map(sorted, faces), box) if box else faces
 
+    def collect(faces):
+        result = list(islice(faces, budget.remaining["triangle"] + 1))
+        budget.spend("triangle", len(result))
+        return result
+
     low = high = 0
-    for a, b in pairs:
-        left = list(selected(a, common//current.grid, mirror))
-        right = list(selected(b, common//other_grid))
+    left_step, right_step = common//current.grid, common//other_grid
+    for i, (a, b) in enumerate(pairs):
+        left = selected(a, left_step, mirror)
+        right = selected(b, right_step)
+        if i and low > outside[1]:
+            # A previous part already proves failure. Check only for empty
+            # clips and enclose all remaining distances by the uncut boxes.
+            if any(left) != any(right):
+                raise EmptyMismatch("only one clipped surface is empty")
+            boxes = ((a.box, left_step), (b.box, right_step))
+            corners = (tuple(x*k for x in p) for ends, k in boxes for p in ends)
+            high = max(high, norm2(sub(*bounds(corners))))
+            continue
+        left, right = collect(left), collect(right)
         if not left or not right:
             if left or right:
                 raise EmptyMismatch("only one clipped surface is empty")
             continue
-        x, y = hausdorff2(left, right, thresholds)
+        x, y = hausdorff2(left, right, thresholds, outside, budget)
         low, high = max(low, x), max(high, y)
+        if low >= thresholds[0]:
+            thresholds = (0, thresholds[1])
     return sqrt_bounds(low*unit2)[0], sqrt_bounds(high*unit2)[1]
 
 
-def measure(c, parts, current, first, factor, limits):
+def measure(c, parts, current, first, factor, limits, outer):
     kind = c["kind"]
     scale = Q(factor, current.grid)
     part = parts[0]
@@ -356,7 +382,7 @@ def measure(c, parts, current, first, factor, limits):
         d = stat(min(gap2(a, b) for a in part.solids) for b in parts[1].solids)
         return sqrt_bounds(d*scale**2)
     elif kind == "surface_error":
-        return surface(c, parts, current, first, factor, original, limits)
+        return surface(c, parts, current, first, factor, original, limits, outer)
     else:
         axis = "xyz".index(c["plane"])
         if kind == "radial_error":
@@ -422,8 +448,10 @@ def result(c, current, first, default, inputs, profiles):
         reported = (decimal_interval(limits[0])[0],
                     None if limits[1] is None else decimal_interval(limits[1])[1])
         row["accepted"] = reported
+        outer = (min(outer[0], reported[0]),
+                 None if outer[1] is None else max(outer[1], reported[1]))
         if c.get("against") == "input":
-            low, high = surface(c, parts, current, None, factor, [obj], limits)
+            low, high = surface(c, parts, current, None, factor, [obj], limits, outer)
         elif "section" in c:
             low, row["station"] = section_extent(c, parts, scale, profiles)
             high = low
@@ -431,14 +459,13 @@ def result(c, current, first, default, inputs, profiles):
             low, row["operands"] = compare_extents(c, parts, scale, factor)
             high = low
         else:
-            low, high = measure(c, parts, current, reference, factor, limits)
+            low, high = measure(c, parts, current, reference, factor, limits, outer)
         within = limits[0] <= low and (limits[1] is None or high <= limits[1])
         low, high = decimal_interval(low)[0], decimal_interval(high)[1]
         row.update(value=(low+high)/2, uncertainty=(high-low)/2)
         if within:
             row["status"] = "pass"
-        elif high < min(outer[0], reported[0]) or (
-                outer[1] is not None and low > max(outer[1], reported[1])):
+        elif high < outer[0] or (outer[1] is not None and low > outer[1]):
             row["status"] = "fail"
         else:
             row["reason"] = "measurement interval straddles an acceptance limit"

@@ -10,9 +10,11 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import numpy as np
 
+from distance import SURFACE_LIMITS
 from grade import encode, grade
 
 TOOLS = Path(__file__).resolve().parent
@@ -614,6 +616,103 @@ class Cases(GradeCase):
             row = r["results"][0]
             self.assertEqual(row["status"], expected, row)
             self.assertLessEqual(abs(250-row["value"]), row["uncertainty"]+1e-10)
+
+    def test_dense_surface_covered_without_search_or_refinement(self):
+        n = 32
+
+        def sheet(flip):
+            points = [(x/8192, y/8192, int(flip)/262144)
+                      for y in range(n+1) for x in range(n+1)]
+            faces = []
+            for y in range(n):
+                for x in range(n):
+                    a = y*(n+1) + x
+                    b, d, e = a+1, a+n+1, a+n+2
+                    faces.extend([(a,b,d), (b,e,d)] if flip else [(a,b,e), (a,e,d)])
+            return scene(A=(points, faces))
+
+        c = check("surface_error", 0, against="initial", tolerance=.15)
+        first, revised = sheet(False), sheet(True)
+        with patch.dict(SURFACE_LIMITS, search=0, refinement=0):
+            row = self.run_grade(checks([], [c]), first, revised)["revision"]["results"][0]
+        self.assertEqual(row["status"], "pass", row)
+        self.assertLessEqual(row["value"] + row["uncertainty"], .15)
+        self.assertLessEqual(abs(row["value"]-1000/262144), row["uncertainty"] + 1e-12)
+        # Both directions share one budget. The last triangle still needs proof.
+        with patch.dict(SURFACE_LIMITS, assessment=4*n*n-1):
+            row = self.run_grade(checks([], [c]), first, revised)["revision"]["results"][0]
+        self.assertEqual(row["status"], "no_evidence", row)
+        self.assertEqual(row["reason"], "surface assessment budget exhausted")
+
+    def test_surface_first_probe_proves_failure(self):
+        # Identical bounding boxes. The first revised corner is outside the
+        # original triangle. Allow exactly one tree visit and one face test.
+        points = box()[0][:4]
+        first = scene(A=(points, [(1,2,3)]), B=box())
+        revised = scene(A=(points, [(0,1,2)]), B=box((5,0,0), (6,1,1)))
+        c = check("surface_error", 0, "A", "B", against="initial", tolerance=.15)
+        with patch.dict(SURFACE_LIMITS, {"search": 1, "point-to-triangle": 1,
+                                         "assessment": 1, "refinement": 0}):
+            row = self.run_grade(checks([], [c]), first, revised)["revision"]["results"][0]
+        self.assertEqual(row["status"], "fail", row)
+        self.assertGreater(row["value"] - row["uncertainty"], .15)
+        self.assertLessEqual(abs(row["value"]-5000), row["uncertainty"])
+
+    def test_surface_matches_long_faces_after_their_order_changes(self):
+        def panels(offsets):
+            points = [(x+dx, y+dy, 0) for dx, dy in zip(offsets, (0, 2))
+                      for x, y in [(0,0), (1,0), (0,1)]]
+            return points, [(0,1,2), (3,4,5)]
+
+        # Opposite shifts reverse the sorted order. The long edges rule
+        # out a corner-radius proof, but the matched corners span faces.
+        shift = 1/65536
+        a, b = panels((0, shift)), panels((shift, 0))
+        c = check("surface_error", 0, "A", "B", against="initial", tolerance=.15)
+        with patch.dict(SURFACE_LIMITS, search=0, refinement=0):
+            row = self.run_grade(checks([], [c]), scene(A=a, B=a), scene(A=b, B=b))
+        row = row["revision"]["results"][0]
+        self.assertEqual(row["status"], "pass", row)
+        self.assertEqual(row["value"] + row["uncertainty"], 1000*shift)
+        with patch.dict(SURFACE_LIMITS, assessment=7):
+            row = self.run_grade(checks([], [c]), scene(A=a, B=a), scene(A=b, B=b))
+        row = row["revision"]["results"][0]
+        self.assertEqual(row["status"], "no_evidence", row)
+        self.assertEqual(row["reason"], "surface assessment budget exhausted")
+
+    def test_surface_corner_agreement_can_hide_an_interior_gap(self):
+        # The centroid of this equilateral triangle is farther from every
+        # corner than half the longest edge. Keep just three small tips.
+        corners = [(0,0,0), (1,1,0), (0,1,1)]
+        tips = []
+        for p in corners:
+            points = [tuple(a+(b-a)/64 for a, b in zip(p, q)) for q in corners]
+            tips.append((points, [(0,1,2)]))
+        first = scene(A=join(*tips))
+        revised = scene(A=(corners, [(0,1,2)]))
+        c = check("surface_error", 0, against="initial", tolerance=750)
+        data = checks([], [c])
+        for kind in ("triangle", "search", "point-to-triangle", "refinement", "projection"):
+            with self.subTest(kind=kind), patch.dict(SURFACE_LIMITS, {kind: 0}):
+                row = self.run_grade(data, first, revised)["revision"]["results"][0]
+                self.assertEqual(row["status"], "no_evidence", row)
+                self.assertEqual(row["reason"], f"surface {kind} budget exhausted")
+                self.assertIsNone(row["value"])
+        row = self.run_grade(data, first, revised)["revision"]["results"][0]
+        self.assertEqual(row["status"], "fail", row)
+        self.assertGreater(row["value"] - row["uncertainty"], 750)
+
+    def test_surface_preserves_lower_limit_on_nonzero_target(self):
+        # The same planar sheet with a different center vertex. A loose
+        # upper bound inside the maximum cannot prove the positive minimum.
+        def sheet(x):
+            points = box()[0][:4] + [(x, .5, 0)]
+            return scene(A=(points, [(i, (i+1)%4, 4) for i in range(4)]))
+
+        c = check("surface_error", 500, tolerance=450, against="initial")
+        row = self.run_grade(checks([], [c]), sheet(.4), sheet(.6))["revision"]["results"][0]
+        self.assertEqual(row["status"], "fail", row)
+        self.assertEqual(row["value"], 0)
 
     def test_region_ratio_and_preservation(self):
         items = [check("extent", 250, stat="span", axis="x", region={"x":[0,250]})]
