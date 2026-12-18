@@ -18,10 +18,11 @@ guard outside the bounds and allow no further approach from inside. Reset restor
 the model center. A pin still needs only the eye, target and up vector to recover
 that view. A recalled close view turns about the pinned spot.
 
-Keep multisampling and let the rasterizer test depth per sample. Start with the
-joint bounds projected along the view, with a 1% radius margin. If that range
-extends close to the eye, split at 2R divided by successive powers of 64 for
-24-bit depth or 16 for 16-bit depth, where R is the bounding radius. Stop at
+The following design choices apply to both D3D11 and SwiftShader in `7d378ce`.
+Keep multisampling and let the rasterizer test depth per sample. Project the
+sphere enclosing the joint bounds onto the view axis and add 1% of its radius R
+at each end. If that range extends close to the eye, split at 2R divided by
+successive powers of 64 for 24-bit depth or 16 for 16-bit depth. Stop at
 2⁻²³R, about one float32 step at scene scale. Only foreground closer than this
 can be clipped. Draw far to near with 1% overlap at each split to avoid cracks
 from rounding. Clear depth between slices while keeping the color samples.
@@ -59,9 +60,9 @@ original mesh or the distance to that part in the new revision.
 Each redraw casts at most one visibility ray per pin. A pin viewed from behind
 its saved face needs no ray. For earlier pins the page also checks once per revision
 whether the named part still touches the spot. Bounds over runs of 256 triangles
-let rays skip whole regions of a large mesh. With ten pins, this project measured
-the median redraw callback increasing by 0.3 ms on the plug gauge and 1.0 ms on
-Benchmark One. The bounds on One cost an estimated 94.5 KiB.
+let rays skip whole regions of a large mesh. The [viewer guide](../../crates/mw-view/README.md#what-this-change-costs)
+compares this project's redraw times and memory use on the plug gauge and
+Benchmark One with the previous viewer.
 
 Near slices reuse the geometry buffers. Draw only runs of blocks intersecting
 a ball from the eye to a far corner of the slice. Stop when none intersect.
@@ -69,7 +70,6 @@ The browser holds the GLB buffers and graphics resources for both versions durin
 Changes to the exporter layout need corresponding reader tests. The project keeps generated
 GLBs, pictures and a mutable record of notes and answers. They do not participate in geometry
 identity or measurement reuse. Rebuilding the surface index costs time on every checked read.
-See the [measurements and limits](../../crates/mw-view/README.md).
 
 Anyone with the link can see the shown models and change their notes. Keep links and the
 project folder private. The server speaks plain HTTP. A remote deployment needs a protected

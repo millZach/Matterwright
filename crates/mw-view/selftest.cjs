@@ -5,8 +5,15 @@ const vm = require("node:vm");
 const assert = require("node:assert/strict");
 const html = fs.readFileSync(path.join(__dirname, "src/viewer.html"), "utf8");
 const script = html.split("<script>")[1].split("</script>")[0];
-const {selftest, cast, covered, onSurface, spotTolerance, blockBounds, BLOCK, zoomAt, orbitCamera, depthRanges, nearbyBlocks} = vm.runInNewContext(
-    script + "\n({selftest, cast, covered, onSurface, spotTolerance, blockBounds, BLOCK, zoomAt, orbitCamera, depthRanges, nearbyBlocks})", {TextEncoder, TextDecoder});
+const {
+    selftest, cast, covered, onSurface, spotTolerance, blockBounds, BLOCK,
+    zoomAt, orbitCamera, depthRanges, nearbyBlocks,
+    ZOOM_STOP, SPHERE_EXTENT, SLICE_OVERLAP, NEAR_LIMIT, SPLIT_24, SPLIT_16
+} = vm.runInNewContext(script + `
+    ({selftest, cast, covered, onSurface, spotTolerance, blockBounds, BLOCK,
+      zoomAt, orbitCamera, depthRanges, nearbyBlocks,
+      ZOOM_STOP, SPHERE_EXTENT, SLICE_OVERLAP, NEAR_LIMIT, SPLIT_24, SPLIT_16})
+`, {TextEncoder, TextDecoder});
 
 // A two-sided sheet at z=3. The ray from (2,3,7) reaches the sheet halfway
 // to (2,3,-1). Put an unrelated block of triangles outside the ray first.
@@ -136,8 +143,8 @@ assert.deepEqual([...closer.pan],[-.5,1]);
 assert.deepEqual([...zoomAt(start,[.5,0],.5,2).pan],[-2,0]);
 const limit = zoomAt(start,from,0,2);
 assert.equal(limit.distance,1/128);
-assert.deepEqual([...limit.pan],[-1/512,1/256]);
-const stopped = zoomAt({...start,...limit,centerDepth:2+1/128},from,.5,2);
+assert.deepEqual([...limit.pan],[-.25*limit.distance,.5*limit.distance]);
+const stopped = zoomAt({...start,...limit,centerDepth:2+limit.distance},from,.5,2);
 assert.equal(stopped.distance,limit.distance);
 assert.deepEqual([...stopped.pan],[...limit.pan]);
 assert.equal(zoomAt(start,from,Infinity,2).distance,198);
@@ -157,29 +164,33 @@ for (const c of [turned,orbitCamera(wheel,1,.4)]) {
     assert.ok(Math.abs(along(c.up)+2)<1e-14);
     assert.ok(Math.abs(along(c.back)+4)<1e-14);
 }
+
+// The near plane is one 32,768th of the zoom stop on both depth buffers.
+assert.equal(NEAR_LIMIT,ZOOM_STOP/32768);
 // Window depth is linear in reciprocal distance within each slice.
 function stored({near,far},d,bits) {
     return Math.round((1/near-1/d)/(1/near-1/far)*(2**bits-1));
 }
-for (const bits of [24,16]) {
-    const fit = depthRanges(3,bits), mid = depthRanges(.1,bits), stop = depthRanges(1/256,bits);
+for (const [bits,ratio] of [[24,SPLIT_24],[16,SPLIT_16]]) {
+    const fit = depthRanges(3,bits), mid = depthRanges(.1,bits), stop = depthRanges(ZOOM_STOP,bits);
     assert.equal(fit.length,1);
     assert.deepEqual({...fit[0]},{near:1.99,far:4.01});
     assert.deepEqual({...depthRanges(100,bits)[0]},{near:98.99,far:101.01});
     assert.equal(depthRanges(-2,bits).length,0);
     assert.deepEqual(Array.from(stop,r=>r.near),bits===24
-        ? [1/32,1/2048,2**-17,2**-23]
-        : [1/8,1/128,1/2048,2**-15,2**-19,2**-23]);
+        ? [1/32,1/2048,2**-17,NEAR_LIMIT]
+        : [1/8,1/128,1/2048,2**-15,2**-19,NEAR_LIMIT]);
     // Sweep the sphere past the eye. There must be no gaps, including when
     // a sphere bound falls on a slice boundary or lies behind the eye.
-    for (const center of [3,1.12,1.01+1/32,1.02,.1,1/256,0,-.99]) {
+    for (const center of [3,1.12,SPHERE_EXTENT+2/ratio,1.02,.1,ZOOM_STOP,0,-.99]) {
         const ranges = depthRanges(center,bits);
-        assert.equal(ranges[0].far,center+1.01);
-        assert.equal(ranges.at(-1).near,Math.max(center-1.01,2**-23));
+        assert.equal(ranges[0].far,center+SPHERE_EXTENT);
+        assert.equal(ranges.at(-1).near,Math.max(center-SPHERE_EXTENT,NEAR_LIMIT));
         for (const [i,range] of ranges.entries()) {
             const {near,far} = range;
-            if (i) assert.equal(far,ranges[i-1].near*1.01);
-            assert.ok(near<far && far/near<=(bits===24?66:18));
+            if (i) assert.equal(far,ranges[i-1].near*SLICE_OVERLAP);
+            // Allow for the first cut and the extra margin at the far end.
+            assert.ok(near<far && far/near<=ratio+2);
             assert.equal(stored(range,near,bits),0);
             assert.equal(stored(range,far,bits),2**bits-1);
             for (let j=1;j<=128;j++) {
@@ -188,7 +199,7 @@ for (const bits of [24,16]) {
             }
         }
     }
-    const samples = [[fit,3],[mid,.1],[stop,1/256]].flatMap(([ranges,d]) =>
+    const samples = [[fit,3],[mid,.1],[stop,ZOOM_STOP]].flatMap(([ranges,d]) =>
         [d,d+1].map(z=>stored(ranges.findLast(r=>r.near<=z && z<=r.far),z,bits)));
     assert.deepEqual(samples,bits===24
         ? [11212772,16735895,11868470,16772797,14910737,16771900]

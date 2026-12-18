@@ -363,31 +363,42 @@ function orbitCamera({pivot,distance,pan},yaw,pitch) {
   return {right,back,up,target,eye:plus(target,times(back,distance))};
 }
 
+const ZOOM_STOP=1/256; // Minimum depth of the picked surface in bounding radii.
+
 // Distances are measured along the optical axis. Keep the old sphere guard
 // on a miss. Inside it a miss may back out or pan, but never advance.
 function zoomAt(start,to,factor,radius) {
   const {pivot,from,distance,pan,centerDepth,surface}=start;
-  const min=surface?radius/256:Math.max(radius/256,distance+1.06*radius-centerDepth);
+  const closest=radius*ZOOM_STOP;
+  // On a miss, shift the pivot depth by the change needed to put the center 1.06 radii ahead.
+  const min=surface?closest:Math.max(closest,distance+1.06*radius-centerDepth);
   const max=distance+100*radius-centerDepth;
   const next=clamp(distance*factor,Math.min(min,distance),Math.max(max,distance));
-  // Follow the moving midpoint at the pivot depth as well as zooming.
+  // Old minus new screen offsets, each scaled by its depth, give the pan in scene units.
   return {pivot,distance:next,pan:pan.map((p,i)=>p+(from[i]*distance-to[i]*next))};
 }
 
+const SPHERE_EXTENT=1.01; // Pad the bounding sphere by 1% on each side.
+const SLICE_OVERLAP=1.01; // Extend each nearer slice by 1% to cover rounding at the split.
+const NEAR_LIMIT=2**-23; // One float32 step at unit radius keeps the near plane positive.
+const SPLIT_24=64; // Divide successive split depths by this for at least 24 depth bits.
+const SPLIT_16=16; // Use narrower slices for a 16-bit depth buffer.
+
 // Hardware depth is tested at every MSAA sample. Split the enclosing sphere
 // into overlapping ranges in radii, farthest first. The fitted camera needs
-// only one. In close views 1/256 lies well inside a range on either buffer.
+// only one. The zoom stop lies well inside a range on either buffer.
 function depthRanges(centerDepth,bits) {
-  const ratio=bits>=24?64:16, ranges=[];
-  const limit=Math.max(2**-23,centerDepth-1.01);
-  let far=centerDepth+1.01;
+  const ratio=bits>=24?SPLIT_24:SPLIT_16, ranges=[];
+  const limit=Math.max(NEAR_LIMIT,centerDepth-SPHERE_EXTENT);
+  let far=centerDepth+SPHERE_EXTENT;
+  // An eye on the sphere can see two radii ahead. The first cut, in radii,
+  // divides that diameter by the desired far-to-near ratio.
   for (let cut=2/ratio;far>limit;cut/=ratio) {
     if (cut>=far) continue;
     const near=Math.max(cut,limit);
     ranges.push({near,far});
     if (near===limit) break;
-    // Redraw a narrow overlap so roundoff at a clip plane cannot open a seam.
-    far=near*1.01;
+    far=near*SLICE_OVERLAP;
   }
   return ranges;
 }
@@ -478,7 +489,8 @@ function webgl() {
     uniform vec3 base;
     out vec4 color;
     void main() {
-      // Screen-space derivatives already face the eye on either side.
+      // In view space +Y is up and +Z points toward the eye, so the
+      // cross of the screen derivatives faces the eye on either side.
       vec3 normal=normalize(facets?cross(dFdx(p),dFdy(p)):(gl_FrontFacing?n:-n));
       float key=max(0.,dot(normal,normalize(vec3(-0.5,0.85,0.45))));
       float fill=max(0.,dot(normal,normalize(vec3(0.7,0.4,-0.5))));
@@ -512,14 +524,16 @@ function webgl() {
     const corner=Math.hypot(1,tangent,tangent*aspect);
     const ranges=depthRanges(dot(minus(camera.eye,center),camera.back)/radius,bits);
     for (const [slice,{near,far}] of ranges.entries()) {
+      // started guards the depth clear and projection once per nonempty slice.
+      // bound guards vertex and uniform setup once per part in that slice.
+      // If no block reaches this slice's ball, none reaches a smaller one.
       let started=false;
       model.forEach((p,i) => {
         if (!p.vao) upload(p);
         let bound=false;
         function draw(start,count) {
           if (!started) {
-            // Keep the farther colors. A nearer fragment wins only at its
-            // own covered samples. Empty slices cost no clears or draws.
+            // Keep the farther colors at samples the nearer geometry misses.
             if (slice) gl.clear(gl.DEPTH_BUFFER_BIT);
             gl.uniform4f(loc("projection"),1/(aspect*tangent),1/tangent,
               (far+near)/(far-near),-2*far*near/(far-near));

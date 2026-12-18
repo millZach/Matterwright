@@ -1,4 +1,4 @@
-# Usage: python tools/review_drive.py <mw> <output-dir> [--large <benchmark-one.mw>] [--angle d3d11]
+# Usage: python tools/review_drive.py <mw> <output-dir> [--large <benchmark-one.mw> [--measure-only]] [--angle d3d11]
 """Drive real reviews in isolated stores. Requires Playwright, Edge and psutil."""
 import argparse
 import base64
@@ -373,10 +373,23 @@ def ten_pins(page, working, command, revision, out, large):
         verify(working, revision, item)
     if large:
         page.screenshot(path=out / "large.png")
+
+
+def measure_turns(page):
+    print("Fitted view")
     time_turn(page)
-    if large:
-        page.locator("#reset").click()
-        inspect_detail(page)
+    # The Facets control arrived with close zoom. Earlier pages only have
+    # the fitted turn in common with this one.
+    if not page.locator("#facets").count():
+        return
+    page.locator("#reset").click()
+    anchor = marker(page)
+    page.mouse.move(*anchor)
+    page.mouse.wheel(0, -6000)
+    frame(page)
+    assert math.dist(anchor, marker(page)) <= 2
+    print("Zoom stop")
+    time_turn(page)
 
 
 def inspect_detail(page):
@@ -542,6 +555,13 @@ def drive(args, browser, page, script, store, measure=False, errors=None):
     try:
         visit(page, before)
         if measure == "memory":
+            if args.measure_only:
+                renderer = page.evaluate("""() => {
+                    const gl = document.getElementById("view").getContext("webgl2");
+                    const ext = gl.getExtension("WEBGL_debug_renderer_info");
+                    return ext && gl.getParameter(ext.UNMASKED_RENDERER_WEBGL);
+                }""")
+                print(f"WebGL renderer · {renderer}")
             return
         if measure:
             large = script == args.large
@@ -549,6 +569,13 @@ def drive(args, browser, page, script, store, measure=False, errors=None):
                 assert base["parts"]["p0"]["measurements"]["face_count"] == 516096
             ten_pins(page, store, [command[0], "pins", base["revision"], *command[1:]],
                      base, args.output, large)
+            if args.measure_only:
+                measure_turns(page)
+            else:
+                time_turn(page)
+                if large:
+                    page.locator("#reset").click()
+                    inspect_detail(page)
             return
         if script.stem == "disk":
             return outline_check(page, shot, args.angle)
@@ -983,8 +1010,12 @@ def main():
     parser.add_argument("mw", type=Path)
     parser.add_argument("output", type=Path)
     parser.add_argument("--large", type=Path)
+    parser.add_argument("--measure-only", action="store_true",
+                        help="measure the gauge and Benchmark One without running feature checks")
     parser.add_argument("--angle", choices=["swiftshader", "d3d11"], default="swiftshader")
     args = parser.parse_args()
+    if args.measure_only and not args.large:
+        parser.error("--measure-only requires --large <benchmark-one.mw>")
     args.output.mkdir(exist_ok=True, parents=True)
     with sync_playwright() as pw:
         browser = pw.chromium.launch(channel="msedge", args=["--use-angle=" + args.angle])
@@ -1000,15 +1031,16 @@ def main():
             for script, mode in ((gauge, "memory"), (args.large, "turn"), (gauge, "turn")):
                 with tempfile.TemporaryDirectory(dir=args.output) as tmp:
                     drive(args, browser, page, script, Path(tmp) / "store", mode)
-        extra = {name: before for name, (before, _) in COMPARISONS.items()}
-        extra["signal"] = SIGNAL
-        for name in [*extra, *EDITS]:
-            with tempfile.TemporaryDirectory(dir=args.output) as tmp:
-                script = ROOT / "examples" / f"{name}.mw"
-                if name in extra:
-                    script = Path(tmp) / f"{name}.mw"
-                    script.write_text(extra[name])
-                drive(args, browser, page, script, Path(tmp) / "store", errors=errors)
+        if not args.measure_only:
+            extra = {name: before for name, (before, _) in COMPARISONS.items()}
+            extra["signal"] = SIGNAL
+            for name in [*extra, *EDITS]:
+                with tempfile.TemporaryDirectory(dir=args.output) as tmp:
+                    script = ROOT / "examples" / f"{name}.mw"
+                    if name in extra:
+                        script = Path(tmp) / f"{name}.mw"
+                        script.write_text(extra[name])
+                    drive(args, browser, page, script, Path(tmp) / "store", errors=errors)
         browser.close()
         assert not errors, errors
         print("No page or console errors.")

@@ -30,10 +30,11 @@ These are design choices. See [the engine](../mw-engine/README.md) and
   bends stay crisp. Facets starts off and applies to both revisions. The shader takes
   screen derivatives of view-space position for flat shading without another buffer.
   A tap always records the geometric normal from the triangle's three corners.
-- Zoom multiplies depth to the picked surface down to 1/256 of the joint bounds'
-  radius. At the chosen 35-degree field of view even a detail one hundredth of the
-  diagonal can fill the view, with room to inspect its edges. The pivot stays at the
-  same pixel when turning. Recalling a close note uses its point as the pivot.
+- Zoom scales the depth to the picked surface. In `7d378ce` the chosen minimum
+  is 1/256 of the joint bounding radius on both D3D11 and SwiftShader. At a
+  35-degree field of view even a detail one hundredth of the diagonal can fill
+  the view, with room to inspect its edges. The pivot stays at the same pixel
+  when turning. Recalling a close note uses its point as the pivot.
   Background zoom stops at 1.06 radii from the center plane or stays put if already
   closer. Zoom out stops at 100 radii.
 - Keep multisampling and hardware depth at every zoom. Draw the fitted view once.
@@ -42,9 +43,10 @@ These are design choices. See [the engine](../mw-engine/README.md) and
   of float32 positions at unit scale. A surface nearer than that can be clipped.
 - Draw both sides of every triangle, including where a closed shell crosses itself.
   Software WebGL can show a faint dark line along an outline. In this project's
-  nine views of a thin disk, at most 831 pixels (0.13% of the canvas) differed
+  nine views of a thin disk on `7d378ce`, at most 831 pixels (0.13%) differed
   from a front-only draw on SwiftShader, compared with two on D3D11. The check
-  counts a pixel when any RGB channel differs by more than 10 out of 255.
+  counts a pixel on the 896 × 731 canvas when any RGB channel differs by more
+  than 10 out of 255.
 - `start` launches or reuses a server and returns a URL and process ID. `serve` runs
   inside that child. The default is loopback on a free port. To change the binding,
   `stop` first, then pass `--address <ip:port>`. With a wildcard IP the URL uses loopback.
@@ -98,103 +100,56 @@ of z, excluding rounding during vertex transformation and rasterization.
 
 ## Measurements
 
-### Drawing both sides
+### What this change costs
 
-This project measured Windows release builds before (`937ab27`) and after
-restoring both sides on closed shells. These are medians across three fresh
-1280 × 800 Edge launches per build on one laptop using D3D11. Working sets
-in MiB count shared pages in each process. Each model was open alone before
-adding notes. Turns used ten pins and 35 frames after five warmup frames.
+This project compared release builds on one Windows laptop. Arrows run from
+`5dce3c2` (main) to `7d378ce` (close zoom and smooth shading). Each value is
+the median of three fresh headless Edge launches per build and backend.
+We alternated builds at 1280 × 800. D3D11 used the graphics card and
+SwiftShader ran in software.
 
-| Page | Browser before → after | Server before → after |
+Preparing [Benchmark One](../mw-bench/README.md) (516,096 faces) with smooth
+normals raised peak memory by about 48 MiB. That process exits after writing
+and verifying the review GLB and starting the server.
+
+| Backend | One preparation (ms) | Preparation peak (MiB) |
 | --- | ---: | ---: |
-| Empty tab | 405.02 → 407.31 | — |
-| Plug gauge | 439.58 → 442.54 | 6.75 → 6.78 |
-| Benchmark One, 516,096 faces | 525.59 → 525.17 | 6.75 → 6.77 |
+| D3D11 | 868.9 → 979.2 | 97.48 → 145.00 |
+| SwiftShader | 1,057.3 → 1,129.5 | 97.45 → 144.99 |
 
-| Turn | Redraw callback in ms | Frame interval in ms |
-| --- | ---: | ---: |
-| Plug gauge fitted | 0.70 → 0.80 | 16.70 → 16.65 |
-| Plug gauge at stop | 0.80 → 0.70 | 16.70 → 16.70 |
-| One fitted | 0.90 → 0.80 | 16.70 → 16.70 |
-| One at stop | 0.90 → 0.80 | 16.70 → 16.70 |
+With One open, browser memory fell on both backends. The driver sampled
+working sets before adding notes, with each model open alone in the order
+shown. Browser totals count shared pages in each process.
 
-Preparing One and starting the server took 926.0 → 795.0 ms and peaked at
-144.99 → 144.97 MiB. Working sets and timings vary with system load.
+| Backend | Page | Browser (MiB) | Server (MiB) |
+| --- | --- | ---: | ---: |
+| D3D11 | Empty tab | 405.10 → 405.98 | — |
+| D3D11 | Plug gauge | 439.28 → 439.50 | 6.74 → 6.78 |
+| D3D11 | One | 581.46 → 525.72 | 6.72 → 6.77 |
+| SwiftShader | Empty tab | 450.10 → 455.47 | — |
+| SwiftShader | Plug gauge | 516.59 → 530.99 | 6.74 → 6.78 |
+| SwiftShader | One | 680.60 → 653.25 | 6.73 → 6.77 |
 
-### Earlier multisampled depth
+Turn times are in milliseconds with ten pins. Each launch used the median
+of 35 redraws after five warmup frames. Redraw measures the page callback.
+Frame intervals also include painting and input. Only `7d378ce` supports the
+close view, so the last two columns show that build alone.
 
-This project compared Windows release builds `cc2ae53` and `937ab27` on one
-laptop. Each value is the median of three fresh 1280 × 800 Edge launches
-using D3D11. Browser working sets in MiB count shared pages in every
-process. Each model was open alone before adding notes.
+| Backend | Model | Fitted redraw | Fitted interval | Stop redraw | Stop interval |
+| --- | --- | ---: | ---: | ---: | ---: |
+| D3D11 | Plug gauge | 1.10 → 1.40 | 16.70 → 16.70 | 0.90 | 16.70 |
+| D3D11 | One | 1.30 → 1.10 | 16.70 → 16.70 | 1.30 | 16.60 |
+| SwiftShader | Plug gauge | 1.30 → 1.50 | 27.75 → 29.25 | 1.30 | 34.60 |
+| SwiftShader | One | 1.40 → 1.40 | 264.55 → 265.65 | 1.80 | 278.80 |
 
-| Page | Browser before → after | Server before → after |
-| --- | ---: | ---: |
-| Empty tab | 407.55 → 404.65 | — |
-| Plug gauge | 442.13 → 439.69 | 6.76 → 6.76 |
-| Benchmark One, 516,096 faces | 525.04 → 523.14 | 6.75 → 6.74 |
+To repeat one launch, run the [Edge driver](../../tools/review_drive.py)
+with `--large <benchmark-one.mw> --measure-only` and either `--angle d3d11`
+or `--angle swiftshader`. Timings and memory vary with system load.
 
-Preparing One and starting the server took 815.5 → 869.0 ms and peaked at
-144.98 → 145.00 MiB. Browser memory and timings vary with load.
+### Original viewer (`9d25c43`, SwiftShader)
 
-Each turn with ten pins measured 35 frames after five warmup frames. Median
-frame intervals were 16.70 ms in all four comparisons. Redraw callbacks on
-the gauge took 0.70 → 0.70 ms fitted and 0.80 → 0.70 ms at the zoom stop.
-On One they took 0.90 → 1.00 ms fitted and 0.90 → 1.30 ms at the stop.
-
-In a separate GPU timer run at the stop, the first slice on One took a median
-92 µs for 1,032,192 triangles. The next took 14 µs for 2,048 triangles. A third
-ran on four of 35 frames and took 4 µs for 256 triangles. Block bounds let
-the renderer skip the rest. GPU timings exclude pin handling and compositing.
-
-### Earlier logarithmic depth at contact edges
-
-This project compared the depth change with `d8f6ead` on one Windows laptop. These
-are medians across three fresh Edge launches per release build with software WebGL.
-Working sets in MiB include shared pages in each process, measured before adding
-notes. Times in ms are medians for fitted turns with ten pins, 35 frames per run.
-
-| Page | Browser before → after | Server before → after | Redraw before → after | Frame interval before → after |
-| --- | ---: | ---: | ---: | ---: |
-| Empty tab | 449.04 → 451.33 | — | — | — |
-| Plug gauge | 518.55 → 500.34 | 6.76 → 6.76 | 1.20 → 1.30 | 29.05 → 29.20 |
-| Benchmark One, 516,096 faces | 653.14 → 622.71 | 6.74 → 6.75 | 1.70 → 1.50 | 339.15 → 264.15 |
-
-Preparing One and starting the server took 1,096.3 ms before and 898.2 ms after,
-with a peak of 144.98 MiB both times. Timings varied with system load. In two
-additional turns starting close to One, median frame intervals were 219.40 and
-231.15 ms before, 221.05 and 228.10 ms after.
-
-### Close zoom and smooth shading
-
-This project measured Windows release builds before (`5dce3c2`) and after close
-zoom and smooth shading. Each column shows the median of three fresh headless Edge
-launches with software WebGL on one laptop. Working sets in MiB count shared pages
-in every process. Each model was open alone, before notes, in the order shown.
-
-| Page | Browser before | Browser after | Server before | Server after |
-| --- | ---: | ---: | ---: | ---: |
-| Empty tab | 446.14 | 455.28 | — | — |
-| Plug gauge | 542.20 | 548.91 | 6.75 | 6.75 |
-| [Benchmark One](../mw-bench/README.md), 516,096 faces | 677.43 | 612.33 | 6.72 | 6.74 |
-
-For One, preparing the review GLB took 823.1 ms before and 1,144.6 ms after.
-The one-shot process peaked at 97.46 and 144.97 MiB respectively. This includes
-launch, mesh evaluation, writing, verification and server startup. The extra peak
-ends when that process exits. The server working set excludes it.
-
-Turning with ten pins, the median redraw callback took 1.1 ms before and 1.3 ms
-after on the gauge, and 1.4 ms before and 1.8 ms after on One. Median frame intervals
-including painting and input rose from 24.55 to 29.10 ms and 276.45 to 342.20 ms
-respectively. Timing varied with system load. One's new frame intervals ranged
-from 252.25 to 377.70 ms across runs. The browser figures also vary with prior
-activity and graphics backend.
-
-### Earlier measurements
-
-This project measured a release build on one Windows laptop with one dedicated headless
-Edge instance using software WebGL. The table sums the browser processes, including
+This project measured the release build on one Windows laptop with one dedicated
+headless Edge instance at 1280 × 800. The table sums the browser processes, including
 shared pages in every working set. Each model was open alone, before adding notes.
 
 | Page in order | Server working set | Browser working set | Browser private bytes |
@@ -209,8 +164,10 @@ after drawing, an estimate of time to first picture. Reading ten distinct pins t
 set was 58.27 MiB. These are individual runs. Browser memory and startup vary with
 graphics backend, viewport and prior activity.
 
-This project measured three fresh Edge launches before and three after adding covered
-pins and pointer zoom. Median browser working sets changed from 453.53 to 453.58 MiB
+### Covered pins and pointer zoom (`2e4daaa` → `96ed25e`, SwiftShader)
+
+This project measured three fresh 1280 × 800 Edge launches per release build on
+one Windows laptop. Median browser working sets changed from 453.53 to 453.58 MiB
 for the empty tab, 519.46 to 503.08 MiB for the gauge and 680.46 to 679.45 MiB for One.
 Each change was smaller than the spread between runs. In the same tests, median
 redraw time in the page script while turning with ten pins rose from 1.1 to 1.4 ms
