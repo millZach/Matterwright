@@ -89,7 +89,7 @@ Distances refer to the named part in the requested revision, even where another 
 
 ## From script to geometry
 
-1. `mw_engine::registry()` registers `mw_geom`, `mw_subdiv` and `mw_solid`. This project counted 30 operations with `mw ops --json`. The engine opens a `Session<Mesh>` on the project store.
+1. `mw_engine::registry()` registers `mw_geom`, `mw_subdiv` and `mw_solid`. This project counted 31 operations with `mw ops --json`. The engine opens a `Session<Mesh>` on the project store.
 2. `mw run` takes the file first, even when its name starts with a dash. A literal `.json` suffix selects a recipe and every other file is a script. The wire request names `script` or `recipe` explicitly. `mw_lang::parse` resolves chains and checks the registry. For example, [the bud](../examples/bud.mw) moves a named face group before subdivision.
 3. `session.prepare(recipe)` resets counters, validates the graph, binds defaults and computes identities in dependency order. Iterative traversal accepts forward references and rejects cycles. Only the preparing session can evaluate or save a scene.
 4. For each selected output (`--part`), `run` checks that the [measurement record](adr/0024-stored-measurements.md) and mesh each resolve to a regular file. A hit requires a valid digest, the expected fields and types, and an exact round trip of the compact JSON bytes. It returns the measurements without loading the mesh or visiting its inputs. This works across revisions and processes, with or without a parent.

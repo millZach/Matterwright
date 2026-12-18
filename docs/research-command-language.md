@@ -2,7 +2,7 @@
 
 18 December 2026 · Research snapshot · [Current language](adr/0017-command-language.md) · [Plan](plan.md)
 
-**Two decisions are separate.** One is which interfaces to keep. The other is which operations to add, and it helps under every answer to the first. **Add `net` first.** It joins rows of points into faces and would have generated 95% of the faces that agents listed by hand. Try `deform`, which moves vertices by a formula, only if it can restate real deliveries. **Keep both interfaces until the running comparison ends.** If one had to go today, the evidence leans towards keeping Python, with three safeguards.
+**Two decisions are separate.** One is which interfaces to keep. The other is which operations to add, and it helps under every answer to the first. **Add `net` first.** It joins rows of points into faces and would have generated 95% of the faces that agents listed by hand. Step 1 of the experiment has been run for `net`, and [its result](#step-1-result-for-net) is mixed. Try `deform`, which moves vertices by a formula, only if it can restate real deliveries. **Keep both interfaces until the running comparison ends.** If one had to go today, the evidence leans towards keeping Python, with three safeguards.
 
 ## Which interfaces to keep
 
@@ -48,6 +48,27 @@ Fix issue 58 first, or a dense mesh can spend a sitting again. Change nothing th
 | Python against commands with both | Reported, no verdict | The same 10 of 12 rule in either direction. Otherwise no difference is shown. |
 
 **What the small one cannot show.** With no real difference an arm still wins three of four pairs 31% of the time, so a pass only earns the large run. It says nothing about dimensioned work, the spread between repeats or which interface is better. In the large run the same chance is 2% per comparison. Three briefs still cannot speak for all subjects. Report each arm's guide length, since a longer guide is part of what is tested.
+
+### Step 1 result for `net`
+
+**As sketched, `net` misses the bar. The form that was built meets it, and that form was shaped on the same scripts.** On 18 December 2026 this project rewrote six delivered command scripts with `net` and counted proxy tokens. For each `mesh`, a program chose the `net` settings that generate the most of its faces and proved by coordinates that the rewritten statements give the same oriented faces. No model was involved. Each rewrite and its original then ran through an engine build that has [the operation](../crates/mw-geom/README.md), and their GLB exports were compared triangle by triangle.
+
+| Script | Proxy tokens | Fewer with rows only | Fewer with `rows` and `faces` | Faces stated by one `net` per `mesh` | Export equals the original |
+| --- | ---: | ---: | ---: | ---: | --- |
+| Petal, Gemini 4 Neon | 6,787 | 37.7% | 37.7% | 256 of 256 | Yes |
+| Tooth, GPT-6.3-Astra | 40,517 | 32.2% | 32.2% | 1,298 of 1,342 | Yes |
+| Tooth, Gemini 4 Neon | 9,600 | 22.1% | 30.4% | 296 of 344 | Yes |
+| Invented subject, Gemini 4 Neon | 6,896 | 22.2% | 22.2% | 178 of 178 | One part of two |
+| Petal, GPT-6.3-Astra, excluded trial | 21,398 | 38.1% | 38.1% | 816 of 816 | Yes |
+| Manatee, Gemini 4 Neon, sat after the bar was set | 4,414 | 0.6% | 5.3% | 24 of 167 | Yes |
+
+- **The bar names the first four scripts.** "Rows only" is the sketch under [`net`](#net) below. Faces it cannot state stay in a second `mesh`, and both pieces pass through `join` and `weld`. Two scripts reach 25% and two stop at 22%, so it misses.
+- **The built form meets it.** `rows` and `faces` keep points after the rows and listed faces in the same statement. Three scripts reach 25% and the fourth 22%. This form was added after the first count, on these scripts, so the pass is fitted and proves little.
+- **The one script written after the bar was set gains almost nothing.** Its cage is a single mesh whose rows change width, which one `net` cannot state.
+- **Face counts are for the best single `net` per `mesh`.** They can be lower than the shares under "What the records say".
+- **One export differs.** Five scripts subdivide their cages and export the same triangles as their originals. In the invented script one part keeps the same faces, but `triangulate` then splits its 80 four-sided faces along the other diagonal. It starts from a face's first corner, and `net` fixes that corner. After the unions and cuts that follow, the part differs from the original by 0.02% in volume and 0.007% in area, with equal bounds.
+
+**Not shown.** Whether a model reaches for `net` unprompted, or finishes sooner with it. Step 2 tests that.
 
 ## What this project measured
 
@@ -214,6 +235,7 @@ The bracket is already short because `repeat` states the hole pattern. The petal
 shard=net points=[[...],...] columns=6 closed=true caps="point"
 ```
 
+- **As built.** `net@1` takes `start` and `end` in place of `caps`, and adds `rows` and `faces` so that further points and listed faces stay in the statement. The [geometry README](../crates/mw-geom/README.md) has the exact form. It does not report collapsed faces, which `describe` finds afterwards. Its reference line states which way the faces point, and the command guide grew by 338 characters and the Python guide by 332 (this project counted), against the 200 estimated below.
 - **Writing it.** Rows of points and a column count go in and faces come out. Rows can close into rings. Ends can stay open, take a flat cap or close on a centre point, as the delivered sources do. Forks and patches still need `mesh` and `weld`.
 - **Identities.** The same as `mesh`: points are stored and hashed by their bits. No new maths.
 - **Errors.** Report a point count that the columns do not divide, and the row of any collapsed face.

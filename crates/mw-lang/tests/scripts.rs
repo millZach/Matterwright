@@ -11,6 +11,7 @@ use std::{
 const BOX: &str = include_str!("scripts/box.mw");
 const SAIL: &str = include_str!("scripts/sail.mw");
 const HARP: &str = include_str!("scripts/harp.mw");
+const NET: &str = include_str!("scripts/net.mw");
 const AWKWARD: &str = r##"# Both outputs refer forward to the same node.
 part "Wing #1"=part
 part mirror=part
@@ -247,6 +248,27 @@ fn reference_comes_from_the_supplied_registry() {
     assert!(
         extended.contains("collect@3 mesh+ serial:Integer locked:Boolean label:Text -> assembly")
     );
+    assert!(base.contains(
+        r#"net@1 points:Points(scene) columns:Integer closed:Boolean=false start:Text="open" end:Text="open" rows:Integer=0 faces:Faces=[] -> mesh  "#
+    ));
+}
+
+#[test]
+fn net_fixture_pins_identity_and_matches_mesh() {
+    let (_project, mut host) = Project::open();
+    let scene = script(&mut host, NET);
+    assert_eq!(
+        scene.parts()["hull"].to_string(),
+        "a05a280463dc72786ea07281ee990e9bffa71717e70764c3e53f9d129c91e8b7"
+    );
+    let net_mesh = host.evaluate(&scene, "hull").unwrap();
+    let mesh_source = "units mm\n\
+shell=mesh vertices=[[0,0,-2],[2,0,0],[0,2,0],[-2,0,0],[0,-2,0],[1.5,0.25,3],[-0.25,1.5,3],[-1.5,-0.25,3],[0.25,-1.5,3],[0.5,0,5],[3,1,1.5]] \
+faces=[[1,2,6,5],[2,3,7,6],[3,4,8,7],[4,1,5,8],[0,2,1],[0,3,2],[0,4,3],[0,1,4],[9,5,6],[9,6,7],[9,7,8],[9,8,5],[1,5,10]]\n\
+part hull=shell\n";
+    let expected_scene = script(&mut host, mesh_source);
+    let expected_mesh = host.evaluate(&expected_scene, "hull").unwrap();
+    assert_eq!(net_mesh, expected_mesh);
 }
 
 #[test]

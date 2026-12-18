@@ -110,6 +110,7 @@ fn example_replies_match_after_reopening_and_remeasuring_stored_meshes() {
         include_str!("../../../examples/gauge.mw"),
         include_str!("../../../examples/bud.mw"),
         include_str!("../../../examples/echo.mw"),
+        include_str!("../../../examples/lure.mw"),
     ];
     let recipes = [
         include_str!("../../../examples/box.recipe.json"),
@@ -876,8 +877,111 @@ fn helper_failure_is_local_to_one_request() {
         );
         let reference = success(&mut engine, json!({"request":"reference"}));
         let text = reference["text"].as_str().unwrap();
-        for term in ["subdivide@", "difference@", "box@", "compare revision"] {
+        for term in [
+            "subdivide@",
+            "difference@",
+            "box@",
+            "net@",
+            "compare revision",
+        ] {
             assert!(text.contains(term));
         }
     }
+}
+
+#[test]
+fn net_closed_tubes_unite_with_a_box_and_pin_fixture_bytes() {
+    let project = Project::new("net-union");
+    let mut engine = project.engine(None);
+    let ring = |r: f64, z: f64| -> Vec<[f64; 3]> {
+        (0..6)
+            .map(|c| {
+                let (s, k) = (std::f64::consts::TAU * c as f64 / 6.).sin_cos();
+                [r * k, r * s, z]
+            })
+            .collect()
+    };
+    let mut flat_pts = Vec::new();
+    for z in [0., 1.5, 3.] {
+        flat_pts.extend(ring(1.2, z));
+    }
+    let mut pole_pts = vec![[0., 0., -1.]];
+    pole_pts.extend(flat_pts.iter().copied());
+    pole_pts.push([0., 0., 4.]);
+
+    let recipe = json!({
+        "nodes": {
+            "b": {"op": "box", "params": {"size": [2, 2, 2]}},
+            "block": {"op": "translate", "inputs": ["b"], "params": {"offset": [1, 0, 1.5]}},
+            "flat": {"op": "net", "params": {"points": flat_pts, "columns": 6, "closed": true, "start": "flat", "end": "flat"}},
+            "pole": {"op": "net", "params": {"points": pole_pts, "columns": 6, "closed": true, "start": "point", "end": "point"}},
+            "u_flat": {"op": "union", "inputs": ["flat", "block"]},
+            "u_pole": {"op": "union", "inputs": ["pole", "block"]}
+        },
+        "outputs": {
+            "block": "block",
+            "flat": "flat",
+            "pole": "pole",
+            "u_flat": "u_flat",
+            "u_pole": "u_pole"
+        }
+    });
+    let ran = success(&mut engine, json!({"request": "run", "recipe": recipe}));
+    let vol = |name: &str| {
+        ran["parts"][name]["measurements"]["volume"]
+            .as_f64()
+            .unwrap()
+    };
+    let v_box = vol("block");
+    let v_flat = vol("flat");
+    let v_pole = vol("pole");
+    let v_u_flat = vol("u_flat");
+    let v_u_pole = vol("u_pole");
+    assert!(v_flat > 0. && v_pole > v_flat);
+    assert!(v_u_flat > v_flat && v_u_flat > v_box && v_u_flat < v_flat + v_box);
+    assert!(v_u_pole > v_pole && v_u_pole > v_box && v_u_pole < v_pole + v_box);
+
+    let fixture = include_str!("../../mw-lang/tests/scripts/net.mw");
+    let pinned = success(&mut engine, json!({"request": "run", "script": fixture}));
+    let id = pinned["parts"]["hull"]["id"].as_str().unwrap();
+    let mesh_bytes = fs::read(project.0.join("objects").join(id)).unwrap();
+    let mesh_digest = blake3::hash(&mesh_bytes).to_hex().to_string();
+    assert_eq!(
+        id,
+        "a05a280463dc72786ea07281ee990e9bffa71717e70764c3e53f9d129c91e8b7"
+    );
+    assert_eq!(
+        mesh_digest,
+        "b8cb92897b8fecec92d3548b4465af9037e3bd5041de9974da04f800dc027b70"
+    );
+
+    // Check the multi-net lure example has clean geometry and intentional open/closed mix.
+    let lure = success(
+        &mut engine,
+        json!({"request": "run", "script": include_str!("../../../examples/lure.mw")}),
+    );
+    let described = success(
+        &mut engine,
+        json!({"request": "describe", "revision": lure["revision"], "pair_budget": 100000}),
+    );
+    let parts = &described["parts"];
+    for name in ["horn", "vane", "pod"] {
+        let p = &parts[name];
+        assert_eq!(p["non_manifold_edges"], json!([]), "{name}: {p}");
+        assert_eq!(p["winding_conflicts"], json!([]), "{name}: {p}");
+        assert_eq!(p["zero_area_faces"], json!([]), "{name}: {p}");
+        assert_eq!(p["coincident_vertices"], json!([]), "{name}: {p}");
+        assert_eq!(p["unused_vertices"], json!([]), "{name}: {p}");
+        assert_eq!(p["self_intersection"]["status"], "checked", "{name}: {p}");
+        assert!(
+            p["self_intersection"]["first_pair"].is_null(),
+            "{name}: {p}"
+        );
+    }
+    assert_eq!(parts["horn"]["closed"], true);
+    assert!(parts["horn"]["volume"].as_f64().unwrap() > 0.);
+    assert_eq!(parts["pod"]["closed"], true);
+    assert!(parts["pod"]["volume"].as_f64().unwrap() > 0.);
+    assert_eq!(parts["vane"]["closed"], false);
+    assert!(parts["vane"]["volume"].is_null());
 }

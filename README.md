@@ -4,7 +4,7 @@
 
 The goal is to keep system RAM use low while agents model, inspect and revise scenes. Agents will be able to build, rig, animate, light and render a scene from a text brief alone. Photographs, drawings and dimensions can guide the work. A person will be able to open any revision in a light viewer, point at a spot and leave a note for the agent. Blender will be needed only to export an editable `.blend` file.
 
-**Status** · The [stage 1 engine](docs/architecture.md) accepts scripts, [Python calls](crates/mw-py/README.md) and JSON recipes, saves revisions, checks geometry, makes CPU review sheets and verifies GLB exports. This project counted 30 operations with `mw ops`. In [this project's benchmark](crates/mw-bench/README.md) on one Windows laptop, modeling half-million-face meshes peaked at an estimated 19% to 28% of headless Blender's RAM, and Blender revised them about ten times faster. A person can [open a revision in the review viewer](#review-a-revision), pin notes to its surface and answer whether an edit fixed them.
+**Status** · The [stage 1 engine](docs/architecture.md) accepts scripts, [Python calls](crates/mw-py/README.md) and JSON recipes, saves revisions, checks geometry, makes CPU review sheets and verifies GLB exports. This project counted 31 operations with `mw ops`. In [this project's benchmark](crates/mw-bench/README.md) on one Windows laptop, modeling half-million-face meshes peaked at an estimated 19% to 28% of headless Blender's RAM, and Blender revised them about ten times faster. A person can [open a revision in the review viewer](#review-a-revision), pin notes to its surface and answer whether an edit fixed them.
 
 ## Try a script
 
