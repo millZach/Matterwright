@@ -1,7 +1,7 @@
 use crate::{
     Mesh, Point, faces,
     math::{cross, dot},
-    modify, primitives, sweep,
+    modify, net, primitives, sweep,
 };
 use mw_core::{Evaluate, Kind, Operation, Parameter, Params, Registry, Value};
 use std::sync::Arc;
@@ -134,6 +134,31 @@ pub fn register(registry: &mut Registry<Mesh>) -> Result<(), String> {
         output: "mesh",
         evaluate: raw_mesh,
     })?;
+    registry.register(primitive(
+        "net",
+        1,
+        "Join rows of columns points into quads; closed wraps rings. start/end: open, flat (closed) or point (pole). points: start pole, rows, end pole, extras (rows>0 sets count); faces appends polygons.",
+        vec![
+            points("points"),
+            Parameter {
+                name: "columns",
+                kind: Kind::Integer,
+                unit: "",
+                default: None,
+            },
+            switch("closed", false),
+            text("start", Some("open")),
+            text("end", Some("open")),
+            integer("rows", 0),
+            Parameter {
+                name: "faces",
+                kind: Kind::Faces,
+                unit: "",
+                default: Some(Value::Faces(vec![])),
+            },
+        ],
+        net::net,
+    ))?;
     registry.register(Operation {
         name: "translate",
         description: "Move a mesh by an XYZ offset.",

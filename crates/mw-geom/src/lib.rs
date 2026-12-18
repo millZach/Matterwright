@@ -7,6 +7,7 @@ mod math;
 mod measure;
 mod mesh;
 mod modify;
+mod net;
 mod ops;
 mod polygon;
 mod primitives;

@@ -9,6 +9,7 @@ Use right-handed XYZ triples, +Z up, scene lengths and degrees. [Coordinate and 
 | Operation | Behavior |
 | --- | --- |
 | `mesh` | Supply `vertices` and zero-based polygon `faces`. Open surfaces and disconnected parts are valid. |
+| `net` | Join rows of `columns` points into quad bands; `closed` wraps rows into rings. `start` and `end` accept `open`, `flat` (requires `closed`) or `point` (uses a pole). `points` holds an optional start pole, rows, an optional end pole and, when `rows > 0`, further points; `faces` appends zero-based polygons. Rows rising along +Z with anticlockwise columns face outward; columns along +X and rows along +Y face +Z. Rows of different widths, rows that close back onto the first row and named face groups are not covered in this version. |
 | `box@2` | Center positive XYZ lengths `size` at the origin. Each face has a group. |
 | `cylinder` | Center `height` on Z. Set either `bottom_radius` or `top_radius` to zero for a cone. Disable `caps` for an open wall. |
 | `sphere` | Set `radius`, `segments` around Z and `rings` from pole to pole, counting both triangle bands (minimum two bands). |
@@ -45,6 +46,7 @@ See the [recess recipe](../../examples/recess.recipe.json) and [face editing dec
 
 ## Limits
 
+- `net` requires at least two `columns` (three when `closed`), nonnegative `rows`, at least one row and at least one generated or listed face. Without `rows`, non-pole points must divide by `columns`; with `rows`, `points` must hold at least the poles and `rows × columns` points. Final vertices and faces pass through `mesh` validation.
 - Use at least three segments per turn and three points per simple profile without holes. Keep grid lines, angular samples and sweep sections distinct in `f64`. Spin operations check vertex and index counts before sampling. A mesh within the format limits can still exceed available RAM.
 - XY profiles have Z zero and XZ profiles have Y zero. Repeating the first point closes a profile or path. Closed contours accept either winding. Open meridians follow point order unless both ends meet the axis.
 - A path needs two points, or three for a loop. Avoid zero-length segments and reversals. Loops require unit end scale. Check clearance at tight bends.
@@ -96,3 +98,5 @@ This project measured debug `mw run` processes on one Windows laptop, the last r
 | Unit grid with 512 × 512 divisions (262,144 quads) | 29.6 MiB | 1.58 s | Grid 127 ms |
 | Rotate a 256 × 256 grid onto the mirror plane and mirror with the original | 16.3 MiB | 0.77 s | Mirror 388 ms |
 | Grid of 512 × 512 unit quads, select the central 256 × 256 by bounds and extrude by 8. This project measured 263,168 faces and a surface area of 270,336. | 39.0 MiB | 2.09 to 2.15 s | Select 136 to 140 ms, extrude faces 564 to 583 ms |
+
+In three release `mw run --stats` processes per script on one shared Windows laptop, this project measured an open 500 × 500 point sheet (250,000 vertices and 249,001 quads, identical stored mesh bytes) with `net` and with `mesh`: `net` peaked at a median 42.25 MiB (42.23 to 42.59 MiB) in 367.55 ms total (operation 109.68 ms), and `mesh` peaked at a median 91.41 MiB (91.37 to 91.49 MiB) in 706.35 ms total (operation 200.94 ms).
