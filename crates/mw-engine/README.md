@@ -20,7 +20,7 @@ including explicit null, even if request fields are wrong. Invalid JSON gets an 
 Match these failures by line order. In Rust, use `RawJson::get()` for the ID, result or error text.
 Failures include `message` and available script or node context. `mw request` and
 `mw serve` return the full envelope. Named commands print the result or diagnose on stderr.
-`mw reference` prints `result.text` directly. This project counted 11,658 characters in that
+`mw reference` prints `result.text` directly. This project counted 11,786 characters in that
 output, including the final newline, with the current registry.
 Revision references accept a full ID or a unique prefix of at least eight hex digits.
 The revision ID depends on the normalized recipe including node labels, named part IDs,
