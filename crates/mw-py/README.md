@@ -64,9 +64,9 @@ print(first.id, first.parts["body"]["measurements"])
 
 ## Measurements
 
-This project counted 10,939 characters in the Python guide and 11,320 in `mw reference`,
-including final newlines. It measured release builds with engine `70d6764` on one Windows
-laptop with CPython 3.14.9. In five fresh processes, `import matterwright` took a median
+This project counted 11,271 characters in the Python guide and 11,658 in `mw reference`
+with the current registry, including final newlines. It measured the times and memory below
+on release builds with engine `70d6764` on one Windows laptop with CPython 3.14.9. In five fresh processes, `import matterwright` took a median
 53.37 ms (47.15–60.91 ms), excluding interpreter startup. Median peak working set was 15.41 MiB.
 
 Each row below gives medians from three new processes and empty stores with statistics enabled.
