@@ -17,6 +17,9 @@ def positive(value):
 
 
 def outside_repo(out):
+    # Words in a command end at white space, so an allowed place may not contain any.
+    if any(char.isspace() for char in str(out)):
+        raise ValueError("--out must not contain white space")
     for folder in (out, *out.parents):
         if any((folder / marker).exists() for marker in (".git", ".hg", ".svn")):
             raise ValueError("--out must be outside every repository")

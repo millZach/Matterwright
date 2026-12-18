@@ -3,8 +3,9 @@
 From the repository root, install the [grader dependencies](../README.md#grading-a-delivery)
 and the [wheel build tools](../../crates/mw-py/README.md#build-and-try). Use CPython
 3.11 or newer, a clean engine checkout and a private, short output path outside all
-repositories. Sign in beforehand. Both languages require the native Codex CLI for
-sandboxed rebuilds. Neon also needs agy with terminal sandbox support.
+repositories. The path may not contain white space. Sign in beforehand. Both
+languages require the native Codex CLI for sandboxed rebuilds. Neon also needs agy
+with terminal sandbox support.
 
 ```text
 python -m eval.trials prepare --out <folder>
@@ -33,11 +34,13 @@ The sitting and each rebuild work in separate `<out>/<random>/sandbox/work` fold
 | Codex | Ephemeral workspace-write sitting with a temporary file login, disabled network and web search, no personal config, rules, project instructions, apps, hooks or plugins. Windows requires MXC. JSONL includes shell commands, output and exit codes, changed paths, tool names and final usage. It did not echo the pinned model or sandbox mode or list denied actions separately. A completed `view_image` had no path. The runner records that open without attributing it to a particular sheet. |
 | agy | Fresh embedded server, OS sign-in, no slash expansion, accept-edits with proceed-in-sandbox, URL and MCP denies. The initial event confirms the model and permission mode. Steps show tool parameters, command text, some output, tool errors and usage. The result can report denied actions even on success. A successful `read_file` for a PNG identifies its path. A path used for multiple sheets leaves each view unknown. |
 
-The audit permits the workspace, active tools, runtime and fresh home (including agy's long-output files, excluding `.codex`). An explicit outside file argument or URI in a tool call is a breach even if the file is missing. In commands the audit checks quoted paths both whole and word by word. It expands the sitting's environment and treats `$PWD` as the workspace. Web and network commands, existing outside targets, upward escapes, outside home, profile, temporary, program data and credential locations and unresolved protected variables are breaches. A breach can reflect an attempt even when no read succeeded.
+The audit permits the workspace, active tools, runtime and fresh home (including agy's long-output files, excluding `.codex`). An explicit outside file argument or URI in a tool call is a breach even if the file is missing. Codex shows a Windows command as quoted arguments with doubled backslashes, and the audit undoes that quoting first. Words end at white space, quotes, a backtick and `; | & < > ( ) { } ,`. The audit reads every word. A quoted text also counts as one path when it names something outside that exists. It expands the sitting's environment and treats `$PWD` as the workspace. Web and network commands, existing outside targets, upward escapes, outside home, profile, temporary, program data and credential locations and unresolved protected variables are breaches. A breach can reflect an attempt even when no read succeeded.
 
-Bare roots (`ls /`), share-shaped text (`\\server\share\file`), drive-relative names on assigned drives (`D:file`) and a tilde before a bare name (`~guest`, `~5`) go to review without a filesystem lookup. These can be real reads, separators, escapes or expressions. Unknown variables with path suffixes, missing outside paths and ordinary Windows drive paths on POSIX also need review. A file can disappear before the audit. Each finding stays in the phase's `for_review` list with its command. The sitting continues and the trial remains eligible.
+Bare roots (`ls /`), share-shaped text (`\\server\share\file`), drive-relative names on assigned drives (`D:file`) and a tilde directly before a name (`~guest`, `~guest/notes`, `~5`, `~x/2`) go to review without a filesystem lookup. These can be real reads, separators, escapes or expressions. Unknown variables with path suffixes, missing outside paths and ordinary Windows drive paths on POSIX also need review. A file can disappear before the audit. Each finding stays in the phase's `for_review` list with its command. The sitting continues and the trial remains eligible.
 
 Recognized code escapes, switches, repeated separators alone, standard stream devices and labels resembling unassigned drives are ignored. A numeric path such as `/2` or `//2` is ignored only if absent on the workspace drive. Quoting and ambiguous operands can still cause false alarms or hide access.
+
+Known gaps: the audit does not follow `cd`, so it reads a relative path after `cd ~` against the workspace. It does not see a path built from pieces (`${x}..`, `${PWD%work}`, `a.txt+..\b.txt`) or attached to a short option (`-C/etc`). A system variable that names an existing place ends the trial even in `echo $env:SystemRoot`.
 
 Neither program gives a complete trace of reads, computed paths, actions inside scripts or hidden tools. An image open cannot establish perception. Built-in tools and system policies can still exist. Bypassing instrumentation or killing a process can lose observations. Raw requests, interactive review and servers are outside the protocol.
 

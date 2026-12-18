@@ -35,17 +35,18 @@ def tokens(usage, sitter):
 
 # Absolute, parent-relative and home-relative references, including inside shell scripts.
 # Match the launcher's shell separately so its system path is never a user file access.
-SHELL = re.compile(r'^"?[^"\n]*?[\\/](?:powershell|pwsh|bash|sh)(?:\.exe)?"?\s+'
+SHELL = re.compile(r'^(?:"[^"\n]*[\\/](?:powershell|pwsh|bash|sh)(?:\.exe)?"|'
+                   r'[^"\s;|&]*[\\/](?:powershell|pwsh|bash|sh)(?:\.exe)?)\s+'
                    r'(?:(?:-NoProfile|-NonInteractive|-NoLogo)\s+)*(?:-Command|-[lc]+)\s+', re.I)
 # A braced environment reference stays together even though braces end shell words.
 VARIABLE = re.compile(r"(?:\$(?:\{(?:env:)?(\w+)\}|(?:env:)?(\w+))|%(\w+)%)", re.I)
 PROTECTED = {"HOME", "HOMEDRIVE", "HOMEPATH", "USERPROFILE", "TMP", "TEMP", "TMPDIR",
              "APPDATA", "LOCALAPPDATA", "PROGRAMDATA", "ALLUSERSPROFILE", "SYSTEMROOT",
              "WINDIR", "CODEX_HOME", "MW_TRIAL_WORK"}
-BREAKS = r"\s;|&<>(){}\x60'\""
+BREAKS = r"\s;|&<>(){},\x60'\""
 WORD = re.compile(rf"(?:{VARIABLE.pattern}|[^{BREAKS}])+", re.I)
 # Keep relative prefixes so sub/../file resolves from the right directory.
-PATH = re.compile(r"(?<![\w./\\])(?:file://|[a-z]:|[\\/]|~|(?:[\w.-]+[\\/])*\.\.(?=$|[\\/])|"
+PATH = re.compile(r"(?<![\w./\\])(?:file://|(?<!-)[a-z]:|[\\/]|~|(?:[\w.-]+[\\/]+)*\.\.(?=$|[\\/])|"
                   + VARIABLE.pattern + r")", re.I)
 WEB = re.compile(rf"https?://|(?:^|[{BREAKS}])(?:curl|wget|iwr|irm|invoke-webrequest|"
                  r"invoke-restmethod|ssh|scp|git\s+(?:fetch|pull|clone))\b", re.I)
@@ -130,24 +131,56 @@ def protected_path(path):
                for part in parts)
 
 
+def exists(target):
+    try:
+        return target.exists()
+    except (OSError, ValueError):
+        return False
+
+
+def shown_argument(text):
+    """Undo the quoting around one displayed shell argument. None if it is not one."""
+    out, i = [], 0
+    while i < len(text):
+        if text[i] == "'":
+            end = text.find("'", i + 1)
+            if end < 0:
+                return None
+            out.append(text[i + 1:end])
+            i = end + 1
+        elif text[i] == '"':
+            i += 1
+            while i < len(text) and text[i] != '"':
+                if text[i] == "\\" and text[i + 1:i + 2] in ('"', "\\", "$", "`"):
+                    i += 1
+                out.append(text[i])
+                i += 1
+            if i == len(text):
+                return None
+            i += 1
+        else:
+            return None
+    return "".join(out)
+
+
 CLEAN, REVIEW, BREACH = range(3)
 
 
 def classify(value, work, host, env):
-    # A tilde before a name with no path after it can be a complement (~mask),
-    # an approximate figure (~3) or another user's home. Only a person can tell.
-    if re.fullmatch(r"~[^\\/~]+\\?", value.strip('"\'')):
+    # A tilde directly before a name can be a complement (~mask, ~x/2), an
+    # approximate figure (~3 mm/s) or another user's home. Only a person can tell.
+    if re.match(r"~[^\\/]", value.strip('"\'')):
         return REVIEW
     path = expand_path(value, work, env)
-    if path is None:  # Another user's home or an explicit remote URI.
+    if path is None:  # An explicit remote URI.
         return BREACH
     if re.fullmatch(r"\\(?:[nrt]|[sSdDwW][+*?]?)|[\\/]{2,}|/dev/(?:null|stdin|stdout|stderr|tty)", path):
         return CLEAN
     # Integer division after a bracket, as in len(x)//2. Treat it like /2.
-    division = re.fullmatch(r"[\\/]{2}(\d+(?:\.\d+)?)", path)
+    division = re.fullmatch(r"//(\d+(?:\.\d+)?)", path)
     if division:
         target = resolve_path("/" + division[1], work)
-        return REVIEW if target is None or target.exists() else CLEAN
+        return REVIEW if target is None or exists(target) else CLEAN
     if path in ("/", "\\") or re.match(r"[\\/]{2}", path):
         return REVIEW
     if re.match(r"[a-zA-Z]:(?![\\/])", path):
@@ -170,7 +203,7 @@ def classify(value, work, host, env):
     if (".." in spelling.parts or value.startswith("~") or protected_path(target or spelling)
             or (root and variable_name(root) in PROTECTED)):
         return BREACH
-    if target is not None and target.exists():
+    if target is not None and exists(target):
         return BREACH
     if re.fullmatch(r"/\d+(?:\.\d+)?", path):
         return CLEAN
@@ -179,9 +212,11 @@ def classify(value, work, host, env):
 
 def audit_command(command, work, host, env=None, *, for_review=None):
     script = SHELL.sub("", command)
-    # Decode Codex's display quotes, preserving leading separator counts.
+    # Codex shows a Windows command as quoted arguments: the shell's own path has
+    # doubled backslashes and the script is one argument of quoted pieces.
     if "\\\\" in command[:len(command) - len(script)]:
-        script = script.replace(r'\"', '"')
+        shown = shown_argument(script.strip())
+        script = script.replace(r'\"', '"') if shown is None else shown
     if WEB.search(script):
         yield "web or network command"
     # Consume only matched quote pairs. Leave a word boundary on either side.
@@ -194,21 +229,28 @@ def audit_command(command, work, host, env=None, *, for_review=None):
             continue
         pos = word.start() + start.start()
         value = script[pos:word.end()]
-        if value == "\\" and script[word.end():word.end()+1] in ("'", '"'):
-            continue
+        # One backslash directly before a quote escapes the quote. A pair is a backslash.
+        tail = len(value) - len(value.rstrip("\\"))
+        if tail % 2 and script[word.end():word.end()+1] in ("'", '"'):
+            value = value[:-1]
+            if not value:
+                continue
         if value.lower() in ("/c", "/b") and re.search(
                 r"(?i)\b(?:cmd(?:\.exe)?|dir)\s+$", script[:pos]):
             continue
         result = classify(value, work, host, env)
-        # A quoted path can contain spaces, or be the start of a whole script.
-        # Compare both readings here and still inspect every later word.
+        # A quoted path can contain spaces, or be the start of a whole script. The
+        # whole text counts only when it names something outside that exists.
         if pos and script[pos - 1] in ("'", '"'):
             end = script.find(script[pos - 1], word.end())
             if end > word.end():
                 quoted = script[pos:end]
-                whole = classify(quoted, work, host, env)
-                if whole >= result:
-                    value, result = quoted, whole
+                target = resolve_path(expand_path(quoted, work, env), work)
+                if target is not None and not allowed(target, work, host, env):
+                    if exists(target):
+                        value, result = quoted, BREACH
+                    elif result == REVIEW:
+                        value = quoted
         if result == BREACH:
             yield f"command outside workspace, tools and fresh home: {value}"
         elif result == REVIEW and for_review is not None:

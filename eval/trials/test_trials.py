@@ -162,6 +162,9 @@ class Trials(unittest.TestCase):
                 self.assertNotIn(str(hosts.ROOT), env["PATH"])
                 self.assertEqual(list(self.work.iterdir()), [])
         self.assertFalse(Path(env["HOME"]).exists())
+        with self.assertRaisesRegex(ValueError, "white space"):
+            outside_repo(self.out / "two words" / "results")
+        self.assertFalse((self.out / "two words").exists())
         (self.out / ".git").touch()
         with self.assertRaisesRegex(ValueError, "outside"):
             outside_repo(self.work / "results")
@@ -308,8 +311,14 @@ class Trials(unittest.TestCase):
                     self.assertEqual(self.audit("type " + value), ([], [value]))
                     self.assertIsNone(events.local_path(value, self.work, self.host, None))
             self.assertEqual(self.audit(r"""python -c "print(r'[/\\]')" """), ([], [r"/\\]"]))
-            wrapped = r'"C:\\bin\\pwsh.exe" -Command "type \\other\volume\file"'
-            self.assertEqual(self.audit(wrapped), ([], [r"\\other\volume\file"]))
+            for piece in (r"\\2", r"\/2", r"/\2"):
+                with self.subTest(piece=piece):
+                    self.assertEqual(self.audit("type " + piece), ([], [piece]))
+            # Codex doubles each backslash inside double quotes and none inside single quotes.
+            for wrapped in (r'"C:\\bin\\pwsh.exe" -Command "type \\\\other\\volume\\file"',
+                            r""""C:\\bin\\pwsh.exe" -Command 'type \\other\volume\file'"""):
+                with self.subTest(wrapped=wrapped):
+                    self.assertEqual(self.audit(wrapped), ([], [r"\\other\volume\file"]))
 
     def test_assigned_drive_for_review_without_lookup(self):
         with mock.patch.object(events, "drive_exists", return_value=True), \
@@ -334,16 +343,69 @@ class Trials(unittest.TestCase):
                     self.assertTrue(self.audit(command, env)[0])
 
     def test_protected_names_without_files(self):
-        for value in ("~someone/config", r"~guest\notes", "%APPDATA%/logs", "$env:HOMEDRIVE",
+        for value in ("%APPDATA%/logs", "$env:HOMEDRIVE",
                       "/root/no-file", "/tmp/no-file", "/data/.ssh/no-file", "/data/.aws/config"):
             with self.subTest(value=value):
                 self.assertTrue(self.audit("cat " + value)[0])
 
-    def test_tilde_before_a_bare_name_is_for_review(self):
-        for command, piece in (("ls ~guest", "~guest"), ('python -c "print(~5)"', "~5"),
-                               ('echo "about ~3 cm"', "~3"), ("keep = ~mask", "~mask")):
+    def test_tilde_before_a_name_is_for_review(self):
+        for command, *pieces in (
+                ("ls ~guest", "~guest"), ('python -c "print(~5)"', "~5"),
+                ('echo "about ~3 cm"', "~3"), ("keep = ~mask", "~mask"),
+                ("cat ~someone/config", "~someone/config"), (r"dir ~guest\notes", r"~guest\notes"),
+                ("dir ~guest\\", "~guest\\"), ("ls ~guest/", "~guest/"),
+                ('echo "~5 to ~10"', "~5", "~10"), ("""python -c "print('~3 mm/s')" """, "~3"),
+                ('python -c "x = ~0; y = ~x/2"', "~0", "~x/2"), ("print('~~')", "~~")):
             with self.subTest(command=command):
-                self.assertEqual(self.audit(command), ([], [piece]))
+                self.assertEqual(self.audit(command), ([], pieces))
+
+    def test_displayed_codex_command(self):
+        shell = r'"C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" -Command '
+        shown = '"a \\"b\\" c\\\\d \\$e"' + "'^f'"
+        self.assertEqual(events.shown_argument(shown), 'a "b" c\\d $e^f')
+        for text in ("plain", '"open', "'open", '"a" b', "'a' 'b'"):
+            with self.subTest(text=text):
+                self.assertIsNone(events.shown_argument(text))
+        for body in (r'"Get-Content .\\..\\secret"', r'"type sub\\..\\..\\gone"',
+                     r"'Get-Content brief.md; type ..\secret'",
+                     r'"Get-Content .\\brief.md"' + "'; cat ../secret; echo ^'"):
+            with self.subTest(body=body):
+                self.assertTrue(self.audit(shell + body)[0])
+        for body in ('"python -c \\"print(\'a\\\\nb\'.split(\'\\\\n\'), 7 // 2)\\""',
+                     r'"Get-Content -LiteralPath .\\brief.md; Get-ChildItem -Force"',
+                     r"'Get-Content -Raw model.mw; mw run model.mw --stats'"):
+            with self.subTest(body=body):
+                self.assertEqual(self.audit(shell + body), ([], []))
+
+    def test_shell_only_at_the_start(self):
+        with hosts.environment(self.work, self.host) as env:
+            for command in ("cat ~/.codex/auth.json; echo /sh -c ok",
+                            r"type ..\secret; C:\tools\bash -c ok"):
+                with self.subTest(command=command):
+                    self.assertTrue(self.audit(command, env)[0])
+
+    def test_repeated_separators_dash_letters_and_commas(self):
+        for command in ("cat .//../secret", r"type sub\\..\\..\gone", r"Get-Content -l:..\secret",
+                        r"Get-ChildItem -l:C:\Users", r"Get-Content $PWD\brief.md,..\secret",
+                        "Get-Content brief.md,../secret"):
+            with self.subTest(command=command):
+                self.assertTrue(self.audit(command)[0])
+        self.assertEqual(self.audit("Select-Object Name,Length; print(a/b,c//d,[0,-1/2,0])"), ([], []))
+
+    def test_backslash_before_a_quote(self):
+        with mock.patch.object(events, "drive_exists", return_value=True):
+            for command, pieces in ((r'python -c "import os; print(os.listdir(\"/\"))"', ["/"]),
+                                    (r'python -c "print(\"C:\")"', ["C:"]),
+                                    (r'python -c "open(\"/dev/null\")"', []),
+                                    (r"""python -c "print('a\\b'.split('\\'))" """, [])):
+                with self.subTest(command=command):
+                    self.assertEqual(self.audit(command), ([], pieces))
+
+    def test_quoted_sentence_after_a_variable(self):
+        with hosts.environment(self.work, self.host) as env:
+            for command in ('echo "$HOME ok"', 'echo "$env:TEMP ok"', 'echo "%USERPROFILE% is home"'):
+                with self.subTest(command=command):
+                    self.assertEqual(self.audit(command, env)[0], [])
 
     def test_integer_division_after_a_bracket(self):
         for piece in ("//2", "//16", "//0.5"):
@@ -517,14 +579,14 @@ class Trials(unittest.TestCase):
         root = Path(self.work.anchor) / self.out.name
         env = dict(HOME=str(root / "fresh"), ProgramData=str(root / "data"))
         for command in ("cat ../gone", "cat sub/../../gone", "cat %ProgramData%/gone",
-                        "cat ~/.codex/gone", "cat ~other/gone"):
+                        "cat ~/.codex/gone"):
             with self.subTest(command=command):
                 self.assertTrue(list(events.audit_command(command, root / "work", self.host, env)))
 
     def test_outside_path_spellings(self):
         outside = self.out / "private"
         outside.write_text("outside")
-        for cmd in ("ls ~", "cat ~user/file", "(cd ..)", "ls ..|head",
+        for cmd in ("ls ~", "(cd ..)", "ls ..|head",
                     "ls ${HOME}", "ls $TMPDIR", "ls %HOME%", "ls %LOCALAPPDATA%",
                     "ls %ProgramData%", "cat sub/../../private", "cat $env:TEMP/../private"):
             with self.subTest(cmd=cmd):
