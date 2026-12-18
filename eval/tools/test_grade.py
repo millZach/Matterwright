@@ -644,6 +644,24 @@ class Cases(GradeCase):
         self.assertEqual(row["status"], "no_evidence", row)
         self.assertEqual(row["reason"], "surface assessment budget exhausted")
 
+    def test_surface_flat_retriangulation_needs_no_refinement_round(self):
+        # Two separate flat squares cut along the other diagonal. At zero
+        # tolerance no corner bound applies. Projection clears each triangle.
+        def squares(flip):
+            points = [(x+dx, y, 0) for dx in (0, 2)
+                      for x, y in [(0,0), (1,0), (1,1), (0,1)]]
+            faces = []
+            for k in (0, 4):
+                faces += [(k,k+1,k+3), (k+1,k+2,k+3)] if flip else [(k,k+1,k+2), (k,k+2,k+3)]
+            return scene(A=(points, faces))
+
+        c = check("surface_error", 0, against="initial", tolerance=0)
+        with patch.dict(SURFACE_LIMITS, refinement=0):
+            row = self.run_grade(checks([], [c]), squares(False), squares(True))
+        row = row["revision"]["results"][0]
+        self.assertEqual(row["status"], "pass", row)
+        self.assertEqual((row["value"], row["uncertainty"]), (0, 0))
+
     def test_surface_first_probe_proves_failure(self):
         # Identical bounding boxes. The first revised corner is outside the
         # original triangle. Allow exactly one tree visit and one face test.

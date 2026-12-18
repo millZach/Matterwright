@@ -309,10 +309,11 @@ def hausdorff2(left, right, limits, outer=None, budget=None):
         top = max(lo, settled, -queue[0][0] if queue else 0)
         if not queue or decided(top):
             return lo, top
-        budget.spend("refinement")
         _, _, f, tree = heapq.heappop(queue)
+        # A patch the target already covers leaves the queue without a round.
         if projections_cover(f, tree, lo, budget):
             continue
+        budget.spend("refinement")
         if low <= lo < high < top and projections_cover(f, tree, high, budget):
             settled = high
             continue

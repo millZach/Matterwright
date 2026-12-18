@@ -185,7 +185,7 @@ This project sets the following limits per `surface_error` check, shared across 
 | Search | 9,000,000 | Tree nodes visited during nearest-point and projection searches |
 | Point-to-triangle | 2,000,000 | Exact distance tests at tree leaves and against individual candidate faces |
 | Projection | 150,000 | Candidate triangles plus vertices of pending polygons tested against them |
-| Refinement | 12,000 | Queued triangles taken for projection or subdivision |
+| Refinement | 12,000 | Queued triangles that the other surface does not cover at the proved distance, taken for the tolerance projection or subdivision |
 
 If another operation would exceed a limit before a verdict is proved, the row gives `no_evidence` and names the exhausted budget. The comparison remains undecided. The limits count work, so elapsed time varies with the machine and the complexity of exact coordinates. Reading the deliveries and running other checks are separate costs.
 
