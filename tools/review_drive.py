@@ -1,6 +1,7 @@
-# Usage: python tools/review_drive.py <mw> <output-dir> [--large <benchmark-one.mw>]  (Playwright, Edge, psutil)
-"""Drive real reviews in isolated stores. Use the browser's software WebGL backend."""
+# Usage: python tools/review_drive.py <mw> <output-dir> [--large <benchmark-one.mw> [--measure-only]] [--angle d3d11]
+"""Drive real reviews in isolated stores. Requires Playwright, Edge and psutil."""
 import argparse
+import base64
 import json
 import math
 from pathlib import Path
@@ -18,6 +19,37 @@ EDITS = {
     "gauge": ("[8,6,12]", "[12,6,12]", "Make the grip a little wider."),
     "bud": ("[1.4,-0.5,0.6]", "[1.9,-0.5,0.6]", "Lean the tip farther out."),
     "echo": ("[0,0,3]", "[0,0,2.5]", "Bring the bead closer to the membrane."),
+}
+DETAIL = """units mm
+base=box size=[100,42,12]
+ball=sphere radius=15 segments=32 rings=16 | translate offset=[-25,0,21]
+drum=cylinder bottom_radius=10 top_radius=10 height=17 | translate offset=[25,2,14.5]
+stud=box size=[1,1,1] | translate offset=[2,-12,6.5]
+part base=base
+part ball=ball
+part drum=drum
+part stud=stud
+"""
+# Thin disk above a plate. The two posts set the scale for a close approach.
+DISK = """units mm
+disk=cylinder height=0.032 bottom_radius=6 top_radius=6 segments=64
+left=box size=[2,2,60] | translate offset=[-99,0,0]
+right=box size=[2,2,60] | translate offset=[99,0,0]
+base=box size=[100,100,2] | translate offset=[0,0,-1.5]
+part base=base
+part disk=disk
+part left=left
+part right=right
+"""
+POCKET = """units cm
+b=box size=[4,4,2] | translate offset=[0,0,1] | inset_faces group="z_max" distance=1 | extrude_faces group="z_max" distance=-3
+part block=b
+"""
+# Compare identically framed revisions. All extents are unchanged.
+COMPARISONS = {
+    "detail": (DETAIL, DETAIL.replace("25,2,14.5", "25,4,14.5")),
+    "disk": (DISK, DISK.replace("-1.5]", "-1.016]")),  # Plate top at the bottom of the disk.
+    "pocket": (POCKET.replace("z_max", "z_min").replace("distance=-3", "distance=1"), POCKET),
 }
 SIGNAL = """blank=box size=[8,5,0.5] | translate offset=[0,0,-2.75]
 slot=box size=[1.6,2.5,1] | translate offset=[2,0.5,-2.75]
@@ -173,32 +205,43 @@ def wheel_during_pinch(page, touch):
     print(f"pinch with wheel · pin separation {before:.1f} → {zoomed:.1f} → {continued:.1f} CSS px")
 
 
-def wheel(page, near=False):
+def wheel(page, empty=False):
     # The pin projects a fixed point independently of the gesture.
     anchor = marker(page)
     page.mouse.move(*anchor)
-    second = marker(page, 1) if near else None
-    for delta in ([-160, -240, -2000, -200] if near else [-120, -100]):
+    second = marker(page, 1) if empty else None
+    for delta in ([-160, -240, -2000, -200] if empty else [-120, -100]):
         page.mouse.wheel(0, delta)
         frame(page)
         drift = math.dist(anchor, marker(page))
         assert drift <= 2, (anchor, marker(page))
-        if near and delta == -2000:
+        if empty and delta == -2000:
             limit = marker(page, 1)
             assert math.dist(second, limit) > 50
-    if near:
+    if empty:
         assert math.dist(limit, marker(page, 1)) < .1
         print(f"wheel at near limit · drift {drift:.2f} CSS px")
 
 
-def open_phone(browser, review, errors):
+def open_phone(browser, review, errors, panel=True):
     page = browser.new_page(viewport={"width": 390, "height": 844}, has_touch=True,
                             is_mobile=True, device_scale_factor=2)
     watch(page, errors)
     page.goto(review["url"])
     page.wait_for_selector("body[data-ready]")
-    page.locator("#toggle").tap()
+    if panel:
+        page.locator("#toggle").tap()
     return page
+
+
+def touch_input(page):
+    cdp = page.context.new_cdp_session(page)
+
+    def touch(kind, points):
+        cdp.send("Input.dispatchTouchEvent", {"type": kind, "touchPoints": [
+            {"x": x, "y": y, "id": i} for i, (x, y) in enumerate(points)]})
+
+    return touch
 
 
 def phone(browser, review, shot, errors, signal=False):
@@ -208,11 +251,7 @@ def phone(browser, review, shot, errors, signal=False):
         assert_hidden_flags(page, True, False)
     page.wait_for_timeout(300)
     page.screenshot(path=shot, scale="css")
-    cdp = page.context.new_cdp_session(page)
-
-    def touch(kind, points):
-        cdp.send("Input.dispatchTouchEvent", {"type": kind, "touchPoints": [
-            {"x": x, "y": y, "id": i} for i, (x, y) in enumerate(points)]})
+    touch = touch_input(page)
 
     if signal:
         # Turn from the shield toward the exposed signal on its right.
@@ -244,12 +283,13 @@ def phone(browser, review, shot, errors, signal=False):
                 frame(page)
                 drift = math.dist(marker(page), (u, v))
                 assert drift <= 2, (version, spread, marker(page), (u, v))
-                if spread == 90:
+                if spread == 90 and version == "after":
                     limit = marker(page, 1)
                     assert math.dist(other, limit) > 50
             touch("touchEnd", [])
-            assert math.dist(limit, marker(page, 1)) < .1
-            print(f"pinch {version} at near limit · drift {drift:.2f} CSS px")
+            if version == "after":
+                assert math.dist(limit, marker(page, 1)) < .1
+            print(f"pinch {version} · drift {drift:.2f} CSS px")
         page.locator("#reset").tap()
     # Turn from empty canvas, then pinch both on the model and over the notes.
     touch("touchStart", [(100, 200)])
@@ -301,16 +341,8 @@ def time_turn(page):
           f" · median frame interval {median(intervals):.2f} ms")
 
 
-def ten_pins(page, working, command, revision, out, large):
-    box = page.locator("#view").bounding_box()
-    # Two columns across the narrow benchmark or the gauge grip and plug.
-    for i in range(10):
-        page.mouse.click(box["x"] + box["width"]/2 + (-40 if i%2 == 0 else 40),
-                         box["y"] + box["height"]/2 + (i//2 - 2)*(70 if large else 24))
-        assert page.locator("#editor").is_visible()
-        submit(page, f"Check spot {i+1}.")
+def measure_command(command, output, label):
     start = time.perf_counter()
-    output = working / "ten.json"
     with output.open("wb") as stdout:
         process = psutil.Popen(command, stdout=stdout)
     peak = 0
@@ -321,15 +353,58 @@ def ten_pins(page, working, command, revision, out, large):
         except psutil.NoSuchProcess:
             break
         time.sleep(.002)
-    assert process.returncode == 0
-    data = json.loads(output.read_bytes())
-    print(f"ten pins · {(time.perf_counter()-start)*1000:.1f} ms · peak {peak/MIB:.2f} MiB")
+    # A short run can exit between poll() and memory_info(). Reap it in either case.
+    assert process.wait(timeout=90) == 0
+    print(f"{label} · {(time.perf_counter()-start)*1000:.1f} ms · peak {peak/MIB:.2f} MiB")
+    return json.loads(output.read_bytes())
+
+
+def ten_pins(page, working, command, revision, out, large):
+    box = page.locator("#view").bounding_box()
+    # Two columns across the narrow benchmark or the gauge grip and plug.
+    for i in range(10):
+        page.mouse.click(box["x"] + box["width"]/2 + (-40 if i%2 == 0 else 40),
+                         box["y"] + box["height"]/2 + (i//2 - 2)*(70 if large else 24))
+        assert page.locator("#editor").is_visible()
+        submit(page, f"Check spot {i+1}.")
+    data = measure_command(command, working / "ten.json", "ten pins")
     assert len({tuple(p["point"]) for p in data["pins"]}) == 10
     for item in data["pins"]:
         verify(working, revision, item)
     if large:
         page.screenshot(path=out / "large.png")
+
+
+def measure_turns(page):
+    print("Fitted view")
     time_turn(page)
+    # The Facets control arrived with close zoom. Earlier pages only have
+    # the fitted turn in common with this one.
+    if not page.locator("#facets").count():
+        return
+    page.locator("#reset").click()
+    anchor = marker(page)
+    page.mouse.move(*anchor)
+    page.mouse.wheel(0, -6000)
+    frame(page)
+    assert math.dist(anchor, marker(page)) <= 2
+    print("Zoom stop")
+    time_turn(page)
+
+
+def inspect_detail(page):
+    # Follow the first pin far inside the fitted sphere, switch shading,
+    # then orbit the detail. Exercise this on each unrelated subject.
+    anchor = marker(page)
+    wheel(page)
+    page.mouse.wheel(0, -3000)
+    frame(page)
+    assert math.dist(anchor, marker(page)) <= 2, (anchor, marker(page))
+    page.locator("#facets").click()
+    turn(page, 75, -25)
+    assert math.dist(anchor, marker(page)) <= 2, (anchor, marker(page))
+    page.locator("#facets").click()
+    page.locator("#reset").click()
 
 
 def grown_views(page, shot, touch=False):
@@ -423,14 +498,14 @@ def signal_check(browser, page, run, base, store, shot, errors):
     assert marker(page) == front
     page.locator("article p").first.click()
     assert math.dist(side, marker(page)) < 1
-    wheel(page, near=True)
+    wheel(page)
     page.locator("#after").click()
     assert math.dist(side, marker(page)) < 2
     page.locator(".spot").first.click()
     page.mouse.move(*side)
     frame(page)
     assert page.locator("#info").is_hidden()
-    wheel(page, near=True)
+    wheel(page, empty=True)
     phone(browser, both, shot("phone"), errors, signal=True)
     print("shield, opposite face, exposed air, mouse and touch recall passed")
 
@@ -467,10 +542,26 @@ def drive(args, browser, page, script, store, measure=False, errors=None):
 
     print(script.name)
     base = run("run", script)
-    before = run("review", base["revision"])
+    if script.stem in COMPARISONS:
+        changed = store.parent / "changed.mw"
+        changed.write_text(COMPARISONS[script.stem][1])
+        after = run("run", changed, "--parent", base["revision"])
+        before = run("review", after["revision"], "--before", base["revision"])
+    elif measure and script == args.large:
+        before = measure_command([command[0], "review", base["revision"], *command[1:]],
+                                 store / "review.json", "prepare model and start server")
+    else:
+        before = run("review", base["revision"])
     try:
         visit(page, before)
         if measure == "memory":
+            if args.measure_only:
+                renderer = page.evaluate("""() => {
+                    const gl = document.getElementById("view").getContext("webgl2");
+                    const ext = gl.getExtension("WEBGL_debug_renderer_info");
+                    return ext && gl.getParameter(ext.UNMASKED_RENDERER_WEBGL);
+                }""")
+                print(f"WebGL renderer · {renderer}")
             return
         if measure:
             large = script == args.large
@@ -478,6 +569,26 @@ def drive(args, browser, page, script, store, measure=False, errors=None):
                 assert base["parts"]["p0"]["measurements"]["face_count"] == 516096
             ten_pins(page, store, [command[0], "pins", base["revision"], *command[1:]],
                      base, args.output, large)
+            if args.measure_only:
+                measure_turns(page)
+            else:
+                time_turn(page)
+                if large:
+                    page.locator("#reset").click()
+                    inspect_detail(page)
+            return
+        if script.stem == "disk":
+            return outline_check(page, shot, args.angle)
+        if script.stem == "pocket":
+            return pocket_check(page, shot)
+        if script.stem == "detail":
+            detail_check(page, run, store, after, shot, mobile=False)
+            for remaining in (2, 1, 0):
+                page.locator(".remove").first.click()
+                page.locator("article").nth(remaining).wait_for(state="detached")
+            mobile = open_phone(browser, before, errors, panel=False)
+            detail_check(mobile, run, store, after, shot, mobile=True)
+            mobile.close()
             return
         if script.stem == "signal":
             return signal_check(browser, page, run, base, store, shot, errors)
@@ -506,8 +617,8 @@ def drive(args, browser, page, script, store, measure=False, errors=None):
         page.screenshot(path=shot("saved"))
         assert_hidden_flags(page, False)
         original = marker(page)
-        wheel(page)
-        turn(page, 180, -90)  # Move off the saved view before testing recall.
+        inspect_detail(page)
+        turn(page, 180, -90)  # The fitted view still turns around the model center.
         assert math.dist(original, marker(page)) > 5
         page.locator("article p").click()
         assert math.dist(original, marker(page)) < 1
@@ -576,15 +687,338 @@ def drive(args, browser, page, script, store, measure=False, errors=None):
         run("review", "--stop")
 
 
+def outline_check(page, shot, angle):
+    # The disk stays put while the plate below it moves up to touch it.
+    # The change in distance must not punch holes along the disk's edge.
+    box = page.locator("#view").bounding_box()
+    center = (box["width"]/2, box["y"] + box["height"]/2)
+    outline, contact = [], []
+    for step in range(9):
+        if step:
+            page.mouse.move(*center)
+            page.mouse.wheel(0, -380 if step < 8 else -6000)
+            frame(page)
+        if step in (0, 4, 8):
+            page.screenshot(clip=box, path=shot(f"outline-{step}"))
+        samples, changed, moved = page.evaluate("""() => {
+            const gl = document.getElementById("view").getContext("webgl2");
+            const {width, height} = gl.canvas;
+            function read(version) {
+                document.getElementById(version).click();
+                const pixels = new Uint8Array(width*height*4);
+                gl.readPixels(0,0,width,height,gl.RGBA,gl.UNSIGNED_BYTE,pixels);
+                return pixels;
+            }
+            // Only this fixture has a known front-only reference. Compare
+            // every pixel of the separated disk, including the silhouette.
+            const actual = read("before");
+            let expected;
+            try {
+                gl.enable(gl.CULL_FACE);
+                expected = read("before");
+            } finally {
+                gl.disable(gl.CULL_FACE);
+            }
+            const touching = read("after");
+            if (gl.getError() || !actual.some(v => v)) throw Error("No valid outline image");
+            function different(other,i) {
+                return Math.abs(other[i]-actual[i]) > 10 ||
+                    Math.abs(other[i+1]-actual[i+1]) > 10 ||
+                    Math.abs(other[i+2]-actual[i+2]) > 10;
+            }
+            let changed = 0, moved = 0;
+            for (let i = 0; i < actual.length; i += 4) {
+                if (different(expected,i)) changed++;
+            }
+            for (let y = 0; y < 256; y++) {
+                const start = (Math.floor(height/2)-128+y)*width + Math.floor(width/2)-128;
+                for (let x = 0; x < 256; x++) {
+                    if (different(touching,4*(start+x))) moved++;
+                }
+            }
+            return [gl.getParameter(gl.SAMPLES), changed, moved];
+        }""")
+        assert samples > 1, "outline check requires multisampling"
+        outline.append(changed)
+        # From here on the uniform plate fills the central 256 px square
+        # in both versions. Only the plate's outer boundary should move.
+        if step >= 2:
+            contact.append(moved)
+    print(f"outline · {samples} samples · front-only differences from fit to stop {outline}")
+    print(f"outline · differences moving the plate behind the disk from step 2 {contact}")
+    # SwiftShader can show a faint fringe. Limit its total area to 0.2% of
+    # the canvas. The independent contact check is strict on both backends.
+    assert max(outline) <= (4 if angle == "d3d11" else .002*box["width"]*box["height"]), outline
+    assert max(contact) <= 8, contact
+
+
+def pocket_check(page, shot):
+    # The deep pocket breaks through the bottom. Its walls and floor must
+    # cover the same pixels as an ordinary protrusion when viewed from below.
+    turn(page, 0, -120)
+    counts = []
+    for side in range(5):
+        if side:
+            turn(page, 175 if side < 4 else 0, 0 if side < 4 else -120)
+        tested, changed = page.evaluate("""() => {
+            const gl = document.getElementById("view").getContext("webgl2");
+            const {width, height} = gl.canvas;
+            function read(version) {
+                document.getElementById(version).click();
+                const pixels = new Uint8Array(width*height*4);
+                gl.readPixels(0,0,width,height,gl.RGBA,gl.UNSIGNED_BYTE,pixels);
+                return pixels;
+            }
+            const expected = read("before"), actual = read("after");
+            if (gl.getError() || !expected.some(v => v)) throw Error("No valid block image");
+            // Shared and crossing edges can antialias differently. Inside
+            // each flat patch require the color of the same exterior face.
+            const colors = new Uint32Array(expected.buffer);
+            let tested = 0, wrong = 0;
+            for (let i = 4*(width+1); i < actual.length-4*(width+1); i += 4) {
+                if (expected[i+3] !== 255) continue;
+                let edge = false;
+                for (let y = -1; y <= 1; y++) for (let x = -1; x <= 1; x++) {
+                    if (colors[i/4+y*width+x] !== colors[i/4]) edge = true;
+                }
+                if (edge) continue;
+                tested++;
+                if (actual[i+3] !== 255 || Math.abs(expected[i]-actual[i]) > 10 ||
+                    Math.abs(expected[i+1]-actual[i+1]) > 10 ||
+                    Math.abs(expected[i+2]-actual[i+2]) > 10) wrong++;
+            }
+            return [tested, wrong];
+        }""")
+        assert tested > 10000, tested
+        counts.append(changed)
+        page.screenshot(clip=page.locator("#view").bounding_box(), path=shot(f"below-{side}"))
+    print(f"pocket · mismatched pixels from four sides and below {counts}")
+    assert not any(counts), counts
+
+
+def check_stud_foot(page, camera, crop, png):
+    # Project the two exposed bottom edges independently from the stored camera.
+    # Work in device pixels so the high-DPI phone check sees individual samples.
+    eye, up = camera["eye"], camera["up"]
+    length = math.dist(eye, camera["target"])
+    back = [(e-t)/length for e, t in zip(eye, camera["target"])]
+    right = [up[i-2]*back[i-1] - up[i-1]*back[i-2] for i in range(3)]
+    w, h = camera["size"]
+    box = page.locator("#view").bounding_box()
+    cx = w/2 + (box["x"]-crop["x"])*w/box["width"]
+    cy = h/2 + (box["y"]-crop["y"])*h/box["height"]
+    focal = h/(2*math.tan(math.radians(camera["vertical_fov_degrees"])/2))
+
+    def project(x, y):
+        offset = [x-eye[0], y-eye[1], 6-eye[2]]
+        def along(axis):
+            return sum(a*b for a, b in zip(offset, axis))
+        scale = focal / -along(back)
+        return cx + scale*along(right), cy - scale*along(up)
+
+    # Decode the screenshot in Edge. Blue exceeds green on the blue base,
+    # while the two dark green walls of the stud have green above blue.
+    base = page.evaluate("""async encoded => {
+        const image = new Image();
+        image.src = "data:image/png;base64," + encoded;
+        await image.decode();
+        const canvas = document.createElement("canvas");
+        canvas.width = image.width;
+        canvas.height = image.height;
+        const ctx = canvas.getContext("2d");
+        ctx.drawImage(image, 0, 0);
+        const {data,width,height} = ctx.getImageData(0,0,image.width,image.height);
+        return Array.from({length:height}, (_,y) => Array.from({length:width}, (_,x) => {
+            const i = 4*(y*width+x);
+            return data[i+2] > data[i+1]+12;
+        }));
+    }""", base64.b64encode(png).decode())
+    corners = [project(1.5, -12.5), project(2.5, -12.5), project(2.5, -11.5)]
+    wrong = tested = 0
+    for (x0, y0), (x1, y1) in zip(corners, corners[1:]):
+        slope = (y1-y0)/(x1-x0)
+        for x in range(math.ceil(x0+2), math.floor(x1-2)):
+            edge = y0 + (x+.5-x0)*slope
+            for y, row in enumerate(base):
+                distance = (y+.5-edge)/math.hypot(1, slope)
+                if 1 < abs(distance) <= 4:
+                    tested += 1
+                    wrong += row[x] != (distance > 0)
+    print(f"stud foot · {wrong}/{tested} wrong pixels beyond one pixel of the edge")
+    assert tested > 50 and wrong == 0, (wrong, tested, corners)
+
+
+def detail_check(page, run, store, revision, shot, mobile):
+    touch = touch_input(page) if mobile else None
+    facets = page.get_by_role("button", name="Facets")
+    stud = (181, 487) if mobile else (418, 515)
+    ball = (139, 421) if mobile else (329, 368)
+    flat = (205, 475) if mobile else (454, 490)
+
+    def activate(control):
+        if mobile:
+            control.tap()
+            page.wait_for_timeout(300)  # Wait out the tap highlight.
+        else:
+            control.click()
+        frame(page)
+
+    def photo(name):
+        page.screenshot(path=shot(name + ("-phone" if mobile else "")), scale="css")
+
+    def patch(point):
+        x, y = point
+        return page.screenshot(clip={"x": x-8, "y": y-8, "width": 16, "height": 16}, scale="css")
+
+    def enlarge(point, scale, track=False):
+        drift = 0
+        x, y = point
+        if touch:
+            touch("touchStart", [(x-24, y), (x+24, y)])
+            for spread in (36, 48, 24*scale):
+                touch("touchMove", [(x-spread, y), (x+spread, y)])
+                frame(page)
+                if track:
+                    drift = max(drift, math.dist(marker(page), point))
+            touch("touchEnd", [])
+        else:
+            page.mouse.move(x, y)
+            page.mouse.wheel(0, -math.log(scale)/.0015)
+        frame(page)
+        return max(drift, math.dist(marker(page), point)) if track else 0
+
+    def drag():
+        if touch:
+            touch("touchStart", [(90, 310)])
+            touch("touchMove", [(125, 324)])
+            touch("touchMove", [(150, 334)])
+            page.wait_for_timeout(150)
+            touch("touchEnd", [])
+            frame(page)
+        else:
+            turn(page, 60, 24)
+
+    def tap_stud(point):
+        if mobile:
+            page.touchscreen.tap(*point)
+        else:
+            page.mouse.click(*point)
+        assert page.locator("#part").inner_text().startswith("stud ")
+
+    def mark(point, note):
+        tap_stud(point)
+        submit(page, note)
+        if mobile:
+            activate(page.locator("#close"))
+        frame(page)
+
+    assert facets.get_attribute("aria-pressed") == "false"
+    photo("box")
+    face, curved = patch(flat), patch(ball)
+    activate(facets)
+    assert facets.get_attribute("aria-pressed") == "true"
+    assert patch(ball) != curved and patch(flat) == face
+    for version in ("before", "after"):
+        activate(page.locator("#" + version))
+        assert facets.get_attribute("aria-pressed") == "true"
+    facets.press("Space")
+    frame(page)
+    assert facets.get_attribute("aria-pressed") == "false" and patch(ball) == curved
+    enlarge(ball, 3)
+    evidence = []
+    for mode in ("smooth", "facets"):
+        photo(mode)
+        if not mobile:
+            # Same triangle and camera, different picture in the saved evidence.
+            page.mouse.click(*ball)
+            submit(page, "Check this curve.")
+            pin, = run("pins", revision["revision"])["pins"]
+            verify(store, revision, pin)
+            assert pin["part"] == "ball"
+            evidence.append((pin, (store / pin["picture"]).read_bytes()))
+            page.locator(".remove").click()
+            page.locator("article").wait_for(state="detached")
+        activate(facets)
+    if evidence:
+        (smooth, a), (flat_pin, b) = evidence
+        assert a != b
+        for key in ("camera", "point", "normal"):
+            assert smooth[key] == flat_pin[key]
+    activate(page.locator("#reset"))
+
+    # A 1 mm stud on a 100 mm base. The first pin tracks the same point
+    # through the entire approach. A second pin detects motion at the stop.
+    if mobile:
+        enlarge(stud, 4)
+        enlarge(stud, 2.5)
+    else:
+        enlarge(stud, 4)
+    photo("foot")
+    crop = {"x": stud[0]-40, "y": stud[1]-30, "width": 80, "height": 80}
+    png = page.screenshot(clip=crop, path=shot("foot-crop-phone" if mobile else "foot-crop"))
+    mark(stud, "Check the stud.")
+    first, = run("pins", revision["revision"])["pins"]
+    check_stud_foot(page, first["camera"], crop, png)
+    activate(page.locator("#reset"))
+    assert math.dist(marker(page), stud) < 1
+    worst = 0
+    for i in range(6 if mobile else 21):
+        drift = enlarge(stud, 4.5 if mobile else math.exp(.35), track=True)
+        assert drift <= 2, (i, marker(page), stud)
+        worst = max(drift, worst)
+        if i == (2 if mobile else 11):
+            photo("close")
+            # Hit opposite sides more than half a canvas width apart.
+            for point in ([(58, 500), (338, 500)] if mobile else [(160, 270), (620, 270)]):
+                tap_stud(point)
+                activate(page.locator("#cancel"))
+    x, y = stud
+    mark((x+80, y), "Check the finish up close.")
+    first, close = run("pins", revision["revision"])["pins"]
+    verify(store, revision, close)
+    assert first["normal"] == close["normal"] == ([0, 0, 1] if mobile else [0, -1, 0])
+    camera = close["camera"]
+    depth = math.dist(camera["eye"], camera["target"])
+    assert math.isclose(depth, math.hypot(100, 42, 42)/512, rel_tol=1e-6), depth
+    saved = [marker(page, i) for i in range(2)]
+    for _ in range(2):
+        enlarge(stud, 3)
+        assert all(math.dist(marker(page, i), p) < .1 for i, p in enumerate(saved))
+    drag()
+    assert math.dist(marker(page), stud) < 2
+    assert math.dist(marker(page, 1), saved[1]) > 2
+    activate(page.locator("#reset"))
+    drag()
+    assert math.dist(marker(page), stud) > 5
+    if mobile:
+        activate(page.locator("#toggle"))
+    activate(page.locator("article p").last)
+    if mobile:
+        activate(page.locator("#close"))
+    assert all(math.dist(marker(page, i), p) < .1 for i, p in enumerate(saved))
+    assert_hidden_flags(page, False, False)
+    mark((x-70, y), "Check from the recalled view.")
+    recalled = run("pins", revision["revision"])["pins"][-1]["camera"]
+    for key in ("eye", "up"):
+        assert math.dist(camera[key], recalled[key]) < 1e-9
+    print(f"{'pinch' if mobile else 'wheel'} · max drift {worst:.2f} CSS px · stop {depth:.5g} mm"
+          " · orbit, reset, close recall and Facets passed")
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("mw", type=Path)
     parser.add_argument("output", type=Path)
     parser.add_argument("--large", type=Path)
+    parser.add_argument("--measure-only", action="store_true",
+                        help="measure the gauge and Benchmark One without running feature checks")
+    parser.add_argument("--angle", choices=["swiftshader", "d3d11"], default="swiftshader")
     args = parser.parse_args()
+    if args.measure_only and not args.large:
+        parser.error("--measure-only requires --large <benchmark-one.mw>")
     args.output.mkdir(exist_ok=True, parents=True)
     with sync_playwright() as pw:
-        browser = pw.chromium.launch(channel="msedge", args=["--use-angle=swiftshader"])
+        browser = pw.chromium.launch(channel="msedge", args=["--use-angle=" + args.angle])
         page = browser.new_page(viewport={"width": 1280, "height": 800})
         errors = []
         watch(page, errors)
@@ -597,13 +1031,16 @@ def main():
             for script, mode in ((gauge, "memory"), (args.large, "turn"), (gauge, "turn")):
                 with tempfile.TemporaryDirectory(dir=args.output) as tmp:
                     drive(args, browser, page, script, Path(tmp) / "store", mode)
-        for name in [*EDITS, "signal"]:
-            with tempfile.TemporaryDirectory(dir=args.output) as tmp:
-                script = ROOT / "examples" / f"{name}.mw"
-                if name == "signal":
-                    script = Path(tmp) / "signal.mw"
-                    script.write_text(SIGNAL)
-                drive(args, browser, page, script, Path(tmp) / "store", errors=errors)
+        if not args.measure_only:
+            extra = {name: before for name, (before, _) in COMPARISONS.items()}
+            extra["signal"] = SIGNAL
+            for name in [*extra, *EDITS]:
+                with tempfile.TemporaryDirectory(dir=args.output) as tmp:
+                    script = ROOT / "examples" / f"{name}.mw"
+                    if name in extra:
+                        script = Path(tmp) / f"{name}.mw"
+                        script.write_text(extra[name])
+                    drive(args, browser, page, script, Path(tmp) / "store", errors=errors)
         browser.close()
         assert not errors, errors
         print("No page or console errors.")

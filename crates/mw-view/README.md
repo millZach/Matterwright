@@ -1,7 +1,9 @@
 # mw-view
 
 Open a link, turn the model and tap a surface. Zoom keeps the spot under your pointer
-or between your fingers. The page saves each note and picture immediately. Tap a pin
+or between your fingers. Drag to turn around that spot. **Reset view** fits the model
+and restores the center of rotation. Switch on **Facets** to see the flat triangles
+of a smooth surface. The page saves each note and picture immediately. Tap a pin
 or anywhere on its note card to return to the saved view. Covered pins look faint
 but still respond to a tap. Before and After share the view and keep earlier pins in
 place. In After, a pin under its own part's new surface stays solid from the side you
@@ -21,9 +23,29 @@ mw review --stop
 These are design choices. See [the engine](../mw-engine/README.md) and
 [decision 0026](../../docs/adr/0026-review-viewer.md).
 
-- Write a verified, flat-shaded GLB to `model_path(root, id)`. Call `describe` to publish
+- Write a verified GLB to `model_path(root, id)`. Call `describe` to publish
   the units, bounds and size for each part. The file states its scale and the page undoes it.
   A unit label that GLB export does not know is carried one to one.
+- Only the review GLB uses a fixed smoothing angle of 30 degrees. Creases and sharper
+  bends stay crisp. Facets starts off and applies to both revisions. The shader takes
+  screen derivatives of view-space position for flat shading without another buffer.
+  A tap always records the geometric normal from the triangle's three corners.
+- Zoom scales the depth to the picked surface. The chosen minimum is 1/256 of
+  the joint bounding radius. At a 35-degree field of view even a detail one hundredth of the diagonal can fill
+  the view, with room to inspect its edges. The pivot stays at the same pixel
+  when turning. Recalling a close note uses its point as the pivot.
+  Background zoom stops at 1.06 radii from the center plane or stays put if already
+  closer. Zoom out stops at 100 radii.
+- Keep multisampling and hardware depth at every zoom. Draw the fitted view once.
+  At close range draw overlapping slices from far to near, clearing only depth.
+  The nearest plane is 2⁻²³ radii (1/32,768 of the zoom stop), about the spacing
+  of float32 positions at unit scale. A surface nearer than that can be clipped.
+- Draw both sides of every triangle, including where a closed shell crosses itself.
+  Software WebGL can show a faint dark line along an outline. In this project's
+  nine views of a thin disk on `7d378ce`, at most 831 pixels (0.13%) differed
+  from a front-only draw on SwiftShader, compared with two on D3D11. The check
+  counts a pixel on the 896 × 731 canvas when any RGB channel differs by more
+  than 10 out of 255.
 - `start` launches or reuses a server and returns a URL and process ID. `serve` runs
   inside that child. The default is loopback on a free port. To change the binding,
   `stop` first, then pass `--address <ip:port>`. With a wildcard IP the URL uses loopback.
@@ -59,11 +81,74 @@ These are design choices. See [the engine](../mw-engine/README.md) and
   four seconds for any single pause. A slower one gets status 408.
 - Run `node crates/mw-view/selftest.cjs` for the page arithmetic. For real clicks and
   screenshots use the optional [Edge driver](../../tools/review_drive.py).
+  It defaults to SwiftShader. Pass `--angle d3d11` for native Windows graphics.
+
+## Calculated depth steps
+
+Let R be the joint bounding radius. These examples put the inspected point at
+the center, at depth d, with the farthest possible surface at d + R. For a
+perspective range [n, f] the local step at z is approximately
+`z² (1/n − 1/f) / (2^bits − 1)`. Values below are calculated in parts per million
+of z, excluding rounding during vertex transformation and rasterization.
+
+| Example d | 24 bits at d | 24 bits at d + R | 16 bits at d | 16 bits at d + R |
+| --- | ---: | ---: | ---: | ---: |
+| Fitted, 3R | 0.045 | 0.060 | 11.6 | 15.5 |
+| Middle, R/10 | 0.185 | 2.04 | 183 | 119 |
+| Stop, R/256 | 0.469 | 1.86 | 115 | 107 |
 
 ## Measurements
 
-This project measured a release build on one Windows laptop with one dedicated headless
-Edge instance using software WebGL. The table sums the browser processes, including
+### Close zoom and smooth shading (`5dce3c2` → `7d378ce`)
+
+This project compared release builds on one Windows laptop. Arrows run from
+`5dce3c2` (the viewer before) to `7d378ce` (close zoom, smooth shading and depth ranges). Each value is
+the median of three fresh headless Edge launches per build and backend.
+We alternated builds at 1280 × 800. D3D11 used the graphics card and
+SwiftShader ran in software.
+
+Preparing [Benchmark One](../mw-bench/README.md) (516,096 faces) with smooth
+normals raised peak memory by about 48 MiB. That process exits after writing
+and verifying the review GLB and starting the server.
+
+| Backend | One preparation (ms) | Preparation peak (MiB) |
+| --- | ---: | ---: |
+| D3D11 | 868.9 → 979.2 | 97.48 → 145.00 |
+| SwiftShader | 1,057.3 → 1,129.5 | 97.45 → 144.99 |
+
+With One open, browser memory fell on both backends. The driver sampled
+working sets before adding notes, with each model open alone in the order
+shown. Browser totals count shared pages in each process.
+
+| Backend | Page | Browser (MiB) | Server (MiB) |
+| --- | --- | ---: | ---: |
+| D3D11 | Empty tab | 405.10 → 405.98 | — |
+| D3D11 | Plug gauge | 439.28 → 439.50 | 6.74 → 6.78 |
+| D3D11 | One | 581.46 → 525.72 | 6.72 → 6.77 |
+| SwiftShader | Empty tab | 450.10 → 455.47 | — |
+| SwiftShader | Plug gauge | 516.59 → 530.99 | 6.74 → 6.78 |
+| SwiftShader | One | 680.60 → 653.25 | 6.73 → 6.77 |
+
+Turn times are in milliseconds with ten pins. Each launch used the median
+of 35 redraws after five warmup frames. Redraw measures the page callback.
+Frame intervals also include painting and input. Only `7d378ce` supports the
+close view, so the last two columns show that build alone.
+
+| Backend | Model | Fitted redraw | Fitted interval | Stop redraw | Stop interval |
+| --- | --- | ---: | ---: | ---: | ---: |
+| D3D11 | Plug gauge | 1.10 → 1.40 | 16.70 → 16.70 | 0.90 | 16.70 |
+| D3D11 | One | 1.30 → 1.10 | 16.70 → 16.70 | 1.30 | 16.60 |
+| SwiftShader | Plug gauge | 1.30 → 1.50 | 27.75 → 29.25 | 1.30 | 34.60 |
+| SwiftShader | One | 1.40 → 1.40 | 264.55 → 265.65 | 1.80 | 278.80 |
+
+To repeat one launch, run the [Edge driver](../../tools/review_drive.py)
+with `--large <benchmark-one.mw> --measure-only` and either `--angle d3d11`
+or `--angle swiftshader`. Timings and memory vary with system load.
+
+### Original viewer (`9d25c43`, SwiftShader)
+
+This project measured the release build on one Windows laptop with one dedicated
+headless Edge instance at 1280 × 800. The table sums the browser processes, including
 shared pages in every working set. Each model was open alone, before adding notes.
 
 | Page in order | Server working set | Browser working set | Browser private bytes |
@@ -78,8 +163,10 @@ after drawing, an estimate of time to first picture. Reading ten distinct pins t
 set was 58.27 MiB. These are individual runs. Browser memory and startup vary with
 graphics backend, viewport and prior activity.
 
-This project measured three fresh Edge launches before and three after adding covered
-pins and pointer zoom. Median browser working sets changed from 453.53 to 453.58 MiB
+### Covered pins and pointer zoom (`2e4daaa` → `96ed25e`, SwiftShader)
+
+This project measured three fresh 1280 × 800 Edge launches per release build on
+one Windows laptop. Median browser working sets changed from 453.53 to 453.58 MiB
 for the empty tab, 519.46 to 503.08 MiB for the gauge and 680.46 to 679.45 MiB for One.
 Each change was smaller than the spread between runs. In the same tests, median
 redraw time in the page script while turning with ten pins rose from 1.1 to 1.4 ms

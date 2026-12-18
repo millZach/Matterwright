@@ -22,7 +22,7 @@ Repeat the command to see `measurements` hits for the unchanged parts. Copy the 
 cargo run -p mw-cli -- review <revision>
 ```
 
-Open the link it prints. Drag to turn the model, scroll or pinch to zoom toward a spot, tap a part and write what needs to change. `cargo run -p mw-cli -- pins <revision>` then returns each note with its part, surface point, view and picture. The engine adds how far the point lies from that part's stored surface, so an agent can tell a good pick from a bad one.
+Open the link it prints. Scroll or pinch toward a detail, then drag to turn around that spot. **Reset view** fits the model again. **Facets** shows the individual faces on smooth surfaces. Tap a part and write what needs to change. `cargo run -p mw-cli -- pins <revision>` then returns each note with its part, surface point, view and picture. The engine adds how far the point lies from that part's stored surface, so an agent can tell a good pick from a bad one.
 
 After an edit, `review <new revision> --before <revision>` shows both versions from one camera with the earlier notes in place, and asks **Fixed** or **Still wrong** for each. `review --stop` ends the server. It also exits after 30 minutes without a request, and the notes stay in the project folder.
 
