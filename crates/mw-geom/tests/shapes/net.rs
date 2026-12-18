@@ -153,6 +153,85 @@ fn net_matches_equivalent_mesh_in_order() {
         open_cone_faces,
     );
 
+    // End pole only, closed and open, with no start pole before the rows.
+    let mut end_points = ring(1.2, 0., 4);
+    end_points.extend(ring(0.9, 1.5, 4));
+    end_points.push([0.1, -0.2, 2.6]);
+    let tube4 = vec![
+        vec![0, 1, 5, 4],
+        vec![1, 2, 6, 5],
+        vec![2, 3, 7, 6],
+        vec![3, 0, 4, 7],
+    ];
+    let end_fan = vec![vec![8, 4, 5], vec![8, 5, 6], vec![8, 6, 7], vec![8, 7, 4]];
+    let mut closed_end_faces = tube4.clone();
+    closed_end_faces.extend(end_fan.clone());
+    assert_matches_mesh(
+        json!({"points": end_points, "columns": 4, "closed": true, "end": "point"}),
+        closed_end_faces,
+    );
+    let mut open_end_points = sheet_points(2, 3);
+    open_end_points.push([1., 2.5, 0.4]);
+    assert_matches_mesh(
+        json!({"points": open_end_points, "columns": 3, "end": "point"}),
+        vec![
+            vec![0, 1, 4, 3],
+            vec![1, 2, 5, 4],
+            vec![6, 3, 4],
+            vec![6, 4, 5],
+        ],
+    );
+
+    // A flat cap at one end and a pole at the other, both ways round.
+    let mut flat_then_point = tube4.clone();
+    flat_then_point.push(vec![3, 2, 1, 0]);
+    flat_then_point.extend(end_fan);
+    assert_matches_mesh(
+        json!({
+            "points": end_points,
+            "columns": 4,
+            "closed": true,
+            "start": "flat",
+            "end": "point",
+        }),
+        flat_then_point,
+    );
+    let mut start_points = vec![[0.2, 0.1, -1.4]];
+    start_points.extend(ring(1.2, 0., 4));
+    start_points.extend(ring(0.9, 1.5, 4));
+    assert_matches_mesh(
+        json!({
+            "points": start_points,
+            "columns": 4,
+            "closed": true,
+            "start": "point",
+            "end": "flat",
+        }),
+        vec![
+            vec![1, 2, 6, 5],
+            vec![2, 3, 7, 6],
+            vec![3, 4, 8, 7],
+            vec![4, 1, 5, 8],
+            vec![0, 2, 1],
+            vec![0, 3, 2],
+            vec![0, 4, 3],
+            vec![0, 1, 4],
+            vec![5, 6, 7, 8],
+        ],
+    );
+
+    // One ring with two flat caps: the start cap backwards, then the end cap forwards.
+    assert_matches_mesh(
+        json!({
+            "points": ring(1., 0.5, 4),
+            "columns": 4,
+            "closed": true,
+            "start": "flat",
+            "end": "flat",
+        }),
+        vec![vec![3, 2, 1, 0], vec![0, 1, 2, 3]],
+    );
+
     // 6. Net with rows set, two further points and three listed faces.
     let mut extra_points = sheet_points(2, 4);
     extra_points.extend([[1.5, 2.2, 0.5], [2.5, 2.4, -0.3]]);
@@ -257,6 +336,24 @@ fn closed_capped_nets_are_closed_outward_and_positive_volume() {
         }),
     );
     close(solid(&bipyramid), base_area * (1. + 2.) / 3.);
+
+    // A pole at one end and a flat cap at the other: a prism of height 2 and a pyramid of height 1.5.
+    let mut prism = ring(1., 0., n);
+    prism.extend(ring(1., 2., n));
+    let mut point_then_flat = vec![[0., 0., -1.5]];
+    point_then_flat.extend(prism.iter().copied());
+    let mut flat_then_point = prism;
+    flat_then_point.push([0., 0., 3.5]);
+    for (points, start, end) in [
+        (point_then_flat, "point", "flat"),
+        (flat_then_point, "flat", "point"),
+    ] {
+        let mesh = make(
+            "net",
+            json!({"points": points, "columns": n, "closed": true, "start": start, "end": end}),
+        );
+        close(solid(&mesh), base_area * (2. + 1.5 / 3.));
+    }
 }
 
 #[test]

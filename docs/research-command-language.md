@@ -235,7 +235,7 @@ The bracket is already short because `repeat` states the hole pattern. The petal
 shard=net points=[[...],...] columns=6 closed=true caps="point"
 ```
 
-- **As built.** `net@1` takes `start` and `end` in place of `caps`, and adds `rows` and `faces` so that further points and listed faces stay in the statement. The [geometry README](../crates/mw-geom/README.md) has the exact form.
+- **As built.** `net@1` takes `start` and `end` in place of `caps`, and adds `rows` and `faces` so that further points and listed faces stay in the statement. The [geometry README](../crates/mw-geom/README.md) has the exact form. It does not report collapsed faces, which `describe` finds afterwards. Its reference line states which way the faces point, and the command guide grew by 338 characters and the Python guide by 332 (this project counted), against the 200 estimated below.
 - **Writing it.** Rows of points and a column count go in and faces come out. Rows can close into rings. Ends can stay open, take a flat cap or close on a centre point, as the delivered sources do. Forks and patches still need `mesh` and `weld`.
 - **Identities.** The same as `mesh`: points are stored and hashed by their bits. No new maths.
 - **Errors.** Report a point count that the columns do not divide, and the row of any collapsed face.

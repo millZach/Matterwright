@@ -144,14 +144,22 @@ pub(crate) fn net(mut params: Params, _: &[Arc<Mesh>]) -> Result<Mesh, String> {
     let cols = columns as u32;
     let next_col = |c: u32| if c + 1 == cols { 0 } else { c + 1 };
 
-    // Orientation and edge-pairing proof:
+    // Orientation:
     // Each band quad Q(r,c) = (A,B,C,D) = ((r,c), (r,c+1), (r+1,c+1), (r+1,c)) has exact area
-    // vector (1/2)(C-A)x(D-B) = m_u x m_v, where m_u = ((B-A)+(C-D))/2 runs along +column and
-    // m_v = ((D-A)+(C-B))/2 runs along +row. With rows rising along +Z and columns anticlockwise
-    // seen from +Z (tangent t = z x r), t x z = +r and (t x r).r = 0, so every band normal has a
-    // positive outward radial component. On a sheet with columns along +X and rows along +Y,
-    // m_u x m_v points along +X x +Y = +Z, matching `grid`.
+    // vector (1/2)(C-A)x(D-B) = m_u x m_v, where m_u = ((B-A)+(C-D))/2 is its mean step along
+    // +column and m_v = ((D-A)+(C-B))/2 its mean step along +row. So every band faces along
+    // (column step) x (row step), whatever its shape.
+    // - Sheet with columns along +X and rows along +Y: +X x +Y = +Z, matching `grid`.
+    // - Level rings stacked along +Z: when each row has one z, m_u = s*t is horizontal (t a unit
+    //   vector, s > 0) and m_v = dz*z + h with dz > 0 and h horizontal. Then
+    //   m_u x m_v = s*dz*(t x z) + s*(t x h), and t x h is vertical, so the horizontal part of
+    //   the normal is s*dz*(t x z): the right-hand side of the mean chord seen from +Z. For rings
+    //   that run anticlockwise seen from +Z and are turned little against each other, that side
+    //   is outside the ring. It is outward from the ring, not from the Z axis: a ring that sits
+    //   off the axis can face it. Tilted rings, or neighbouring rings turned far against each
+    //   other, are not covered by this argument.
     //
+    // Edge pairing:
     // Every edge shared by two generated faces is used once in each direction (columns >= 3 when
     // closed keeps all cyclic face vertices distinct):
     // - interior row edges: Q(r-1,c) uses (r,c+1)->(r,c); Q(r,c) uses (r,c)->(r,c+1).

@@ -137,7 +137,7 @@ pub fn register(registry: &mut Registry<Mesh>) -> Result<(), String> {
     registry.register(primitive(
         "net",
         1,
-        "Join rows of columns points into quads; closed wraps rings. start/end: open, flat (closed) or point (pole). points: start pole, rows, end pole, extras (rows>0 sets count); faces appends polygons.",
+        "Rows of columns points make quads, normal = column x row; closed wraps rings. start/end: open, flat (closed) or point (pole). points: start pole, rows, end pole, extras if rows>0; faces adds polygons.",
         vec![
             points("points"),
             Parameter {
