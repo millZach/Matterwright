@@ -7,11 +7,12 @@ from pathlib import Path, PureWindowsPath
 import re
 from urllib.parse import unquote, urlsplit
 
-from .hosts import MODELS, PROGRAMS
+from . import hosts
+from .hosts import EFFORTS, MODELS, PROGRAMS
 
 TOKEN_FIELDS = {
     "input": ("input_tokens",),
-    "cached": ("cached_input_tokens", "cache_read_tokens"),
+    "cached": ("cached_input_tokens", "cache_read_tokens", "cache_read_input_tokens"),
     "output": ("output_tokens",),
     "reasoning": ("reasoning_output_tokens", "reasoning_tokens", "thinking_tokens"),
     "images": ("image_tokens", "image_input_tokens"),
@@ -19,13 +20,32 @@ TOKEN_FIELDS = {
 }
 
 
+def whole(value):
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
 def tokens(usage, sitter):
+    if PROGRAMS[sitter] == "claude":
+        raw_input = usage.get("input_tokens") if whole(usage.get("input_tokens")) else None
+        cache_create = (usage.get("cache_creation_input_tokens")
+                        if whole(usage.get("cache_creation_input_tokens")) else None)
+        cache_read = (usage.get("cache_read_input_tokens")
+                      if whole(usage.get("cache_read_input_tokens")) else None)
+        output = usage.get("output_tokens") if whole(usage.get("output_tokens")) else None
+        details = usage.get("output_tokens_details")
+        reasoning = (details.get("thinking_tokens")
+                     if isinstance(details, dict) and whole(details.get("thinking_tokens")) else None)
+        uncached = raw_input + cache_create if None not in (raw_input, cache_create) else None
+        total = (uncached + cache_read + output
+                 if None not in (uncached, cache_read, output) else None)
+        return dict(input=raw_input, cached=cache_read, output=output, reasoning=reasoning,
+                    images=None, total=total, input_cached=cache_read, input_uncached=uncached)
     result = {}
     for name, keys in TOKEN_FIELDS.items():
-        result[name] = next((usage[k] for k in keys if isinstance(usage.get(k), int)), None)
+        result[name] = next((usage[k] for k in keys if whole(usage.get(k))), None)
     agy = PROGRAMS[sitter] == "agy"
     key = "cache_read_tokens" if agy else "cached_input_tokens"
-    result["input_cached"] = usage.get(key) if isinstance(usage.get(key), int) else None
+    result["input_cached"] = usage.get(key) if whole(usage.get(key)) else None
     uncached = result["input"]
     if not agy:
         cached = result["input_cached"]
@@ -43,7 +63,11 @@ SHELL = re.compile(r'^(?:"[^"\n]*[\\/](?:powershell|pwsh|bash|sh)(?:\.exe)?"|'
 VARIABLE = re.compile(r"(?:\$(?:\{(?:env:)?(\w+)\}|(?:env:)?(\w+))|%(\w+)%)", re.I)
 PROTECTED = {"HOME", "HOMEDRIVE", "HOMEPATH", "USERPROFILE", "TMP", "TEMP", "TMPDIR",
              "APPDATA", "LOCALAPPDATA", "PROGRAMDATA", "ALLUSERSPROFILE", "SYSTEMROOT",
-             "WINDIR", "CODEX_HOME", "MW_TRIAL_WORK"}
+             "WINDIR", "CODEX_HOME", "MW_TRIAL_WORK", "CLAUDE_CONFIG_DIR",
+             "CLAUDE_CODE_TMPDIR", "CLAUDE_CODE_OAUTH_TOKEN"}
+HOME_PRIVATE = (".codex", ".claude", hosts.CLAUDE_TMP, hosts.CLAUDE_PRIVATE)
+EXTERNAL_TOOL = ("web|url|browser|mcp|subagent|collab|search_online|fetch|generate_image|"
+                 "send_message|schedule|marketplace|resource|plugin|run_workflow")
 BREAKS = r"\s;|&<>(){},\x60'\""
 WORD = re.compile(rf"(?:{VARIABLE.pattern}|[^{BREAKS}])+", re.I)
 # Keep relative prefixes so sub/../file resolves from the right directory.
@@ -101,8 +125,8 @@ def allowed(target, work, host, env):
     directory = next((v for k, v in (env or {}).items() if k.upper() == "HOME"), None)
     if directory:
         home = Path(directory)
-        # A fresh home can contain credentials as well as agy's long-output files.
-        if target.is_relative_to(home / ".codex"):
+        # A fresh home can contain credentials, hook config and agy's long-output files.
+        if any(target.is_relative_to(home / name) for name in HOME_PRIVATE):
             return False
         if target.is_relative_to(home):
             return True
@@ -129,8 +153,8 @@ def protected_path(path):
         return True
     if parts[:2] in (["windows", "temp"], ["var", "tmp"]):
         return True
-    return any(part in {".codex", ".ssh", ".aws", ".gnupg", "appdata", "auth.json"}
-               for part in parts)
+    return any(part in {*HOME_PRIVATE, ".credentials.json", ".ssh", ".aws", ".gnupg", "appdata",
+                        "auth.json"} for part in parts)
 
 
 def exists(target):
@@ -270,12 +294,224 @@ def fields(value, key=""):
         yield key, value
 
 
-def read_events(events, work, host, sitter, env=None):
+def read_events(events, work, host, sitter, env=None, hook_log=None):
     with events.open("rb") as stream:
-        return parse(stream, work, host, sitter, env)
+        return parse(stream, work, host, sitter, env, hook_log=hook_log)
 
 
-def parse(stream, work, host, sitter, env=None):
+def result_text(content):
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        return "\n".join(b.get("text", "") for b in content
+                         if isinstance(b, dict) and isinstance(b.get("text"), str))
+    return ""
+
+
+def parse_claude(stream, work, host, sitter, env=None, hook_log=None):
+    usage, model_usage, reasons, views, denials = {}, None, [], [], []
+    for_review, messages, calls, pending_views, refusals = {}, {}, {}, {}, {}
+    denied_ids = set()
+    completed, failure, observed_model, seen_init = False, None, None, False
+    reported, actions = None, 0
+    for index, line in enumerate(stream, 1):
+        try:
+            event = json.loads(line)
+            if not isinstance(event, dict):
+                raise ValueError("event is not an object")
+        except (ValueError, UnicodeDecodeError):
+            reasons.append(f"unreadable event {index}")
+            continue
+        kind = event.get("type")
+        if kind == "rate_limit_event":
+            continue
+        if kind == "system":
+            sub = event.get("subtype")
+            if sub == "init":
+                seen_init = True
+                model = event.get("model")
+                if model:
+                    observed_model = model
+                    if model != MODELS[sitter]:
+                        reasons.append(f"unexpected model {model}, expected {MODELS[sitter]}")
+                else:
+                    reasons.append(f"missing {sitter.capitalize()} model in initialization event")
+                if event.get("permissionMode") != "dontAsk":
+                    reasons.append(f"{sitter.capitalize()} did not confirm dontAsk permission mode")
+                if event.get("mcp_servers") != []:
+                    reasons.append(f"{sitter.capitalize()} reported unexpected MCP servers")
+                tools = event.get("tools")
+                if (not isinstance(tools, list) or len(tools) != len(set(tools))
+                        or set(tools) != set(hosts.claude_tools())):
+                    reasons.append(f"{sitter.capitalize()} did not confirm expected tools")
+            elif sub == "permission_denied":
+                tool = event.get("tool_name") or "tool"
+                msg = str(event.get("message") or event.get("decision_reason")
+                          or "permission denied").strip()[:240]
+                denials.append(f"{tool} denied: {msg}")
+                if event.get("tool_use_id"):
+                    denied_ids.add(event["tool_use_id"])
+            elif sub == "task_started" and event.get("is_backgrounded"):
+                reasons.append("background command")
+        elif kind == "assistant":
+            msg = event.get("message") or {}
+            msg_model = msg.get("model")
+            is_api_error = bool(event.get("is_api_error_message"))
+            if is_api_error or event.get("error"):
+                reported = str(event.get("error") or result_text(msg.get("content"))
+                               or "provider error without a message")
+            if not (is_api_error and msg_model == "<synthetic>"):
+                if msg_model and observed_model is None:
+                    observed_model = msg_model
+                if msg_model != MODELS[sitter]:
+                    reasons.append(f"unexpected model {msg_model}, expected {MODELS[sitter]}")
+            msg_usage = msg.get("usage")
+            if isinstance(msg_usage, dict) and not is_api_error:
+                messages[msg.get("id") or f"line-{index}"] = msg_usage
+            for block in msg.get("content") or []:
+                if not isinstance(block, dict) or block.get("type") != "tool_use":
+                    continue
+                actions += 1
+                name = str(block.get("name") or "").lower()
+                params = block.get("input") if isinstance(block.get("input"), dict) else {}
+                call_id = block.get("id")
+                if call_id:
+                    calls[call_id] = (name, params)
+                if params.get("run_in_background"):
+                    reasons.append("background command")
+                if re.search(EXTERNAL_TOOL, name) or name in ("agent", "task"):
+                    reasons.append(f"external tool: {name}")
+                for key, value in fields(params):
+                    if key.lower() in COMMAND_KEYS:
+                        reasons.extend(audit_command(value, work, host, env, for_review=for_review))
+                    elif FILE_KEY.search(key):
+                        path = local_path(value, work, host, env)
+                        if path is None:
+                            reasons.append(f"{name} outside workspace and tools: {value}")
+                        elif name == "read" and path.suffix.lower() == ".png" and call_id:
+                            pending_views[call_id] = str(path)
+                    elif "url" in key.lower():
+                        reasons.append(f"web request: {name}")
+        elif kind == "user":
+            msg = event.get("message") or {}
+            for block in msg.get("content") or []:
+                if not isinstance(block, dict) or block.get("type") != "tool_result":
+                    continue
+                call_id = block.get("tool_use_id")
+                is_error = bool(block.get("is_error"))
+                if not is_error and call_id in pending_views:
+                    views.append(pending_views.pop(call_id))
+                elif is_error:
+                    pending_views.pop(call_id, None)
+                    name, params = calls.get(call_id, ("", {}))
+                    if name in ("powershell", "bash") and call_id not in denied_ids:
+                        text = result_text(block.get("content"))
+                        refusal = DENIED.search(text)
+                        if refusal:
+                            line = text[text.rfind("\n", 0, refusal.start()) + 1:].split("\n", 1)[0].strip()[:240]
+                            command = next((v for k, v in fields(params) if k.lower() in COMMAND_KEYS), "")
+                            refusals[call_id or ("line", index)] = (line, command)
+        elif kind == "result":
+            if isinstance(event.get("usage"), dict):
+                usage = event["usage"]
+            if isinstance(event.get("modelUsage"), dict):
+                model_usage = event["modelUsage"]
+            for entry in event.get("permission_denials") or []:
+                if isinstance(entry, dict):
+                    tool = entry.get("tool_name") or "tool"
+                    denials.append(f"provider denied {tool}")
+                    if entry.get("tool_use_id"):
+                        denied_ids.add(entry["tool_use_id"])
+                else:
+                    denials.append("provider reported denied actions")
+            completed = event.get("subtype") == "success" and event.get("is_error") is False
+            if not completed:
+                errors = event.get("errors")
+                detail = (event.get("error")
+                          or ("; ".join(map(str, errors)) if isinstance(errors, list) and errors else None)
+                          or (event.get("result") if event.get("is_error") and event.get("result") else None)
+                          or event.get("subtype")
+                          or "provider error without a message")
+                failure = reported = str(detail)
+        elif kind == "error":
+            failure = reported = str(event.get("error") or event.get("message")
+                                     or "provider error without a message")
+
+    for call_id, (line, command) in refusals.items():
+        if call_id not in denied_ids:
+            for_review["refusal", line, command] = dict(refusal=line, command=command)
+    if completed and not seen_init:
+        reasons.append(f"missing {sitter.capitalize()} initialization event")
+
+    if hook_log is None and env:
+        home = next((v for k, v in env.items() if k.upper() == "HOME"), None)
+        if home:
+            candidate = Path(home) / hosts.CLAUDE_PRIVATE / "hook.jsonl"
+            if candidate.is_file():
+                hook_log = candidate
+    observed_effort = None
+    if hook_log is not None and Path(hook_log).is_file():
+        for h_index, h_line in enumerate(Path(hook_log).read_text(encoding="utf8").splitlines(), 1):
+            if not h_line.strip():
+                continue
+            try:
+                rec = json.loads(h_line)
+                if not isinstance(rec, dict):
+                    raise ValueError("hook record is not an object")
+            except ValueError:
+                reasons.append(f"unreadable hook record {h_index}")
+                continue
+            level = rec.get("effort")
+            if level is not None:
+                observed_effort = level
+            if level != EFFORTS[sitter]:
+                reasons.append(f"unexpected effort {level}, expected {EFFORTS[sitter]}")
+            rec_model = rec.get("model")
+            if rec_model is not None and rec_model != MODELS[sitter]:
+                reasons.append(f"unexpected model {rec_model}, expected {MODELS[sitter]}")
+            rec_mode = rec.get("permission_mode")
+            if rec_mode is not None and rec_mode != "dontAsk":
+                reasons.append(f"{sitter.capitalize()} hook saw unexpected permission mode {rec_mode}")
+
+    if completed and reported:
+        for_review["provider", reported] = dict(provider_error=reported)
+    if not completed and not failure:
+        failure = "no terminal success event"
+    partial = not usage and bool(messages)
+    if partial:
+        totals = Counter()
+        thinking, saw_thinking = 0, False
+        for data in messages.values():
+            for k, v in data.items():
+                if whole(v):
+                    totals[k] += v
+            details = data.get("output_tokens_details")
+            if isinstance(details, dict) and whole(details.get("thinking_tokens")):
+                thinking += details["thinking_tokens"]
+                saw_thinking = True
+        usage = dict(totals)
+        if saw_thinking:
+            usage["output_tokens_details"] = dict(thinking_tokens=thinking)
+    reported_usage = dict(usage)
+    if model_usage is not None:
+        reported_usage["modelUsage"] = model_usage
+        others = sorted(set(model_usage) - {MODELS[sitter]})
+        if others:
+            # A helper model inside the program is not the sitter changing. A person decides.
+            for_review["models", *others] = dict(other_models=others)
+    return dict(tokens=tokens(usage, sitter), reported_usage=reported_usage, tokens_partial=partial,
+                actions_seen=actions, denials=list(dict.fromkeys(denials)),
+                for_review=list(for_review.values()),
+                unattributed_views=0,
+                model_reported=observed_model, effort_reported=observed_effort,
+                views=views, completed=completed,
+                failure=failure if not completed else None, provider_error=reported,
+                audit=list(dict.fromkeys(reasons)))
+
+
+def parse(stream, work, host, sitter, env=None, hook_log=None):
+    if PROGRAMS[sitter] == "claude":
+        return parse_claude(stream, work, host, sitter, env, hook_log)
     usage, reasons, views, denials = {}, [], [], []
     for_review = {}  # The same command can appear in both start and completion events.
     steps = {}
@@ -349,8 +585,7 @@ def parse(stream, work, host, sitter, env=None):
             line = output[output.rfind("\n", 0, refusal.start()) + 1:].split("\n", 1)[0].strip()[:240]
             command = next((v for k, v in fields(params) if k.lower() in COMMAND_KEYS), "")
             for_review["refusal", line, command] = dict(refusal=line, command=command)
-        if re.search("web|url|browser|mcp|subagent|collab|search_online|fetch|generate_image|"
-                     "send_message|schedule|marketplace|resource|plugin|run_workflow", name):
+        if re.search(EXTERNAL_TOOL, name):
             reasons.append(f"external tool: {name}")
         opened = False
         for key, value in fields(params):

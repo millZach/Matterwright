@@ -1,11 +1,13 @@
 """Offline runner tests, including real subprocesses and the independent grader."""
 
+import base64
 from contextlib import contextmanager, redirect_stdout
 from datetime import datetime, timezone
 import io
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
+import subprocess
 import sys
 import time
 import unittest
@@ -28,9 +30,10 @@ class Trials(unittest.TestCase):
         self.host.mkdir(parents=True)
         self.events = self.out / "events.jsonl"
 
-    def read(self, *records, sitter="astra", env=None):
+    def read(self, *records, sitter="astra", env=None, hook_log=None):
         self.events.write_text("".join(json.dumps(e) + "\n" for e in records))
-        return dict(timeout=False, **events.read_events(self.events, self.work, self.host, sitter, env))
+        return dict(timeout=False, **events.read_events(self.events, self.work, self.host, sitter,
+                                                        env, hook_log=hook_log))
 
     def test_audits_invocations_but_not_output_or_prose(self):
         def call(**item):
@@ -76,66 +79,177 @@ class Trials(unittest.TestCase):
         self.assertIn("external tool: read_url_content", data["audit"])
 
     def test_wrong_model(self):
-        for sitter in ("neon", "opus"):
-            with self.subTest(sitter=sitter):
-                data = self.read(dict(event="init", init=dict(model="wrong",
-                                 permission_mode="proceed-in-sandbox")), sitter=sitter)
-                self.assertEqual(data["audit"], [f"unexpected model wrong, expected {hosts.MODELS[sitter]}"])
+        data = self.read(dict(event="init", init=dict(model="wrong",
+                         permission_mode="proceed-in-sandbox")), sitter="neon")
+        self.assertEqual(data["audit"], [f"unexpected model wrong, expected {hosts.MODELS['neon']}"])
+        init = dict(type="system", subtype="init", model="wrong", permissionMode="dontAsk",
+                    mcp_servers=[], tools=list(hosts.claude_tools()))
+        data = self.read(init, sitter="opus")
+        self.assertEqual(data["audit"], [f"unexpected model wrong, expected {hosts.MODELS['opus']}"])
+        good_init = dict(init, model=hosts.MODELS["opus"])
+        bad_msg = dict(type="assistant", message=dict(id="m1", model="claude-haiku-5-5", content=[]))
+        good_msg = dict(type="assistant", message=dict(id="m2", model=hosts.MODELS["opus"], content=[]))
+        data = self.read(good_init, bad_msg, good_msg, sitter="opus")
+        self.assertEqual(data["audit"], [f"unexpected model claude-haiku-5-5, expected {hosts.MODELS['opus']}"])
 
     def test_missing_sandbox(self):
-        for sitter, label in (("neon", "Neon"), ("opus", "Opus")):
-            with self.subTest(sitter=sitter):
-                data = self.read(dict(event="init", init=dict(model=hosts.MODELS[sitter])), sitter=sitter)
-                self.assertEqual(data["audit"], [f"{label} did not confirm proceed-in-sandbox"])
+        data = self.read(dict(event="init", init=dict(model=hosts.MODELS["neon"])), sitter="neon")
+        self.assertEqual(data["audit"], ["Neon did not confirm proceed-in-sandbox"])
+        bad = dict(type="system", subtype="init", model=hosts.MODELS["opus"],
+                   permissionMode="acceptEdits", mcp_servers=[{"name": "extra"}],
+                   tools=["Read", "Write"])
+        data = self.read(bad, sitter="opus")
+        self.assertEqual(data["audit"], [
+            "Opus did not confirm dontAsk permission mode",
+            "Opus reported unexpected MCP servers",
+            "Opus did not confirm expected tools",
+        ])
 
     def test_missing_init_event(self):
-        for sitter, label in (("neon", "Neon"), ("opus", "Opus")):
-            with self.subTest(sitter=sitter):
-                data = self.read(dict(event="result", result=dict(status="SUCCESS")), sitter=sitter)
-                self.assertEqual(data["audit"], [f"missing {label} model and sandbox initialization event"])
+        data = self.read(dict(event="result", result=dict(status="SUCCESS")), sitter="neon")
+        self.assertEqual(data["audit"], ["missing Neon model and sandbox initialization event"])
+        data = self.read(dict(type="result", subtype="success", is_error=False), sitter="opus")
+        self.assertEqual(data["audit"], ["missing Opus initialization event"])
         self.assertEqual(self.read(dict(type="turn.completed", usage={}), sitter="astra")["audit"], [])
 
     def test_init_event_without_a_body(self):
-        for sitter, label in (("neon", "Neon"), ("opus", "Opus")):
-            for empty in (dict(event="init"), dict(event="init", init=None)):
-                with self.subTest(sitter=sitter, event=empty):
-                    data = self.read(empty, dict(event="result", result=dict(status="SUCCESS")),
-                                     sitter=sitter)
-                    self.assertEqual(data["audit"], [
-                        f"{label} did not confirm proceed-in-sandbox",
-                        f"missing {label} model and sandbox initialization event"])
+        for empty in (dict(event="init"), dict(event="init", init=None)):
+            with self.subTest(event=empty):
+                data = self.read(empty, dict(event="result", result=dict(status="SUCCESS")),
+                                 sitter="neon")
+                self.assertEqual(data["audit"], [
+                    "Neon did not confirm proceed-in-sandbox",
+                    "missing Neon model and sandbox initialization event"])
 
     def test_opus_events_and_tokens(self):
         image = str(self.work / "final.png")
-        init = dict(event="init", init=dict(model=hosts.MODELS["opus"],
-                                            permission_mode="proceed-in-sandbox"))
-        step1 = dict(event="step_update", step_update=dict(
-            step_index=1, state="DONE", step_type="agent_response",
-            usage=dict(input_tokens=7315, output_tokens=118, thinking_tokens=0,
-                       cache_read_tokens=8935, total_tokens=7433)))
-        step2 = dict(event="step_update", step_update=dict(
-            step_index=2, state="DONE", tool_name="read_file",
-            tool_info=dict(name="read_file", parameters=dict(Path=image))))
-        step3 = dict(event="step_update", step_update=dict(
-            step_index=3, state="DONE", step_type="agent_response",
-            usage=dict(input_tokens=437, output_tokens=95, thinking_tokens=0,
-                       cache_read_tokens=15946, total_tokens=532)))
-        done = dict(event="result", result=dict(
-            status="SUCCESS",
-            usage=dict(input_tokens=7752, output_tokens=213, thinking_tokens=0,
-                       cache_read_tokens=24881, total_tokens=7965)))
-        data = self.read(init, step1, step2, step3, done, sitter="opus")
+        missing_png = str(self.work / "missing.png")
+        init = dict(type="system", subtype="init", model=hosts.MODELS["opus"],
+                    permissionMode="dontAsk", mcp_servers=[], tools=sorted(hosts.claude_tools()))
+        msg1_a = dict(type="assistant", message=dict(
+            id="msg_1", model=hosts.MODELS["opus"],
+            content=[dict(type="thinking", thinking="")],
+            usage=dict(input_tokens=2, cache_creation_input_tokens=100,
+                       cache_read_input_tokens=500, output_tokens=5)))
+        msg1_b = dict(type="assistant", message=dict(
+            id="msg_1", model=hosts.MODELS["opus"],
+            content=[dict(type="tool_use", id="tu_read", name="Read",
+                          input=dict(file_path=image))],
+            usage=dict(input_tokens=2, cache_creation_input_tokens=100,
+                       cache_read_input_tokens=500, output_tokens=12)))
+        res1 = dict(type="user", message=dict(content=[dict(
+            type="tool_result", tool_use_id="tu_read",
+            content=[dict(type="image", source=dict(type="base64", data="AA=="))])]))
+        msg2 = dict(type="assistant", message=dict(
+            id="msg_2", model=hosts.MODELS["opus"],
+            content=[
+                dict(type="tool_use", id="tu_err_img", name="Read",
+                     input=dict(file_path=missing_png)),
+                dict(type="tool_use", id="tu_sh", name="PowerShell",
+                     input=dict(command="mw run model.mw")),
+            ],
+            usage=dict(input_tokens=3, cache_creation_input_tokens=50,
+                       cache_read_input_tokens=600, output_tokens=20)))
+        res2 = dict(type="user", message=dict(content=[
+            dict(type="tool_result", tool_use_id="tu_err_img", is_error=True, content="No such file"),
+            dict(type="tool_result", tool_use_id="tu_sh", is_error=True,
+                 content="Exit code 1\nAccess is denied."),
+        ]))
+        rate_limit = dict(type="rate_limit_event", rate_limit_info=dict(status="allowed"))
+        model_usage = {"claude-opus-5-5": dict(inputTokens=5, outputTokens=90)}
+        done = dict(type="result", subtype="success", is_error=False, num_turns=2,
+                    usage=dict(input_tokens=5, cache_creation_input_tokens=150,
+                               cache_read_input_tokens=1100, output_tokens=90,
+                               output_tokens_details=dict(thinking_tokens=32)),
+                    modelUsage=model_usage, permission_denials=[])
+        hook_log = self.out / "hook.jsonl"
+        hook_log.write_text(json.dumps(dict(model=hosts.MODELS["opus"], effort="xhigh",
+                                            permission_mode="dontAsk")) + "\n", encoding="utf8")
+        data = self.read(init, msg1_a, msg1_b, rate_limit, res1, msg2, res2, done,
+                         sitter="opus", hook_log=hook_log)
         self.assertTrue(data["completed"])
         self.assertEqual(data["audit"], [])
-        self.assertEqual(data["model_reported"], "claude-opus-5-5-high")
+        self.assertEqual(data["denials"], [])
+        self.assertEqual(data["model_reported"], "claude-opus-5-5")
+        self.assertEqual(data["effort_reported"], "xhigh")
+        self.assertEqual(data["actions_seen"], 3)
         self.assertEqual(data["views"], [image])
+        self.assertEqual(data["for_review"], [dict(refusal="Access is denied.", command="mw run model.mw")])
         self.assertFalse(data["tokens_partial"])
-        expected = dict(input=7752, cached=24881, output=213, reasoning=0, images=None,
-                        total=7965, input_cached=24881, input_uncached=7752)
-        self.assertEqual(data["tokens"], expected)
-        partial = self.read(init, step1, step2, step3, sitter="opus")
+        self.assertEqual(data["tokens"], dict(
+            input=5, cached=1100, output=90, reasoning=32, images=None,
+            total=1345, input_cached=1100, input_uncached=155))
+        self.assertEqual(data["reported_usage"]["modelUsage"], model_usage)
+        self.assertEqual(data["reported_usage"]["cache_creation_input_tokens"], 150)
+
+        # A second model in the program's own count is for a person to read, not a breach.
+        helper = dict(done, modelUsage=dict(model_usage, **{"claude-haiku-5-5": dict(inputTokens=1)}))
+        mixed = self.read(init, helper, sitter="opus", hook_log=hook_log)
+        self.assertEqual(mixed["audit"], [])
+        self.assertEqual(mixed["for_review"], [dict(other_models=["claude-haiku-5-5"])])
+
+        # Without a result event, sum the last usage of each distinct message.id once.
+        partial = self.read(init, msg1_a, msg1_b, res1, msg2, res2, sitter="opus")
+        self.assertFalse(partial["completed"])
+        self.assertEqual(partial["failure"], "no terminal success event")
+        self.assertIsNone(partial["effort_reported"])
         self.assertTrue(partial["tokens_partial"])
-        self.assertEqual(partial["tokens"], expected)
+        self.assertEqual(partial["tokens"], dict(
+            input=5, cached=1100, output=32, reasoning=None, images=None,
+            total=1287, input_cached=1100, input_uncached=155))
+
+    def test_opus_denials_failures_effort_and_audit(self):
+        init = dict(type="system", subtype="init", model=hosts.MODELS["opus"],
+                    permissionMode="dontAsk", mcp_servers=[], tools=list(hosts.claude_tools()))
+        outside = str(self.out / "private.txt")
+        call = dict(type="assistant", message=dict(
+            id="m1", model=hosts.MODELS["opus"],
+            content=[
+                dict(type="tool_use", id="t1", name="PowerShell",
+                     input=dict(command="cat ../secret", run_in_background=True)),
+                dict(type="tool_use", id="t2", name="Read", input=dict(file_path=outside)),
+            ]))
+        sys_deny = dict(type="system", subtype="permission_denied", tool_name="PowerShell",
+                        tool_use_id="t1", message="Permission to use PowerShell has been denied")
+        res = dict(type="user", message=dict(content=[
+            dict(type="tool_result", tool_use_id="t1", is_error=True,
+                 content="Permission to use PowerShell has been denied"),
+        ]))
+        done = dict(type="result", subtype="success", is_error=False,
+                    permission_denials=[dict(tool_name="Read", tool_use_id="t2",
+                                             tool_input=dict(file_path=outside))])
+        hook_log = self.out / "wrong-effort.jsonl"
+        hook_log.write_text(json.dumps(dict(model=hosts.MODELS["opus"], effort="high",
+                                            permission_mode="dontAsk")) + "\n", encoding="utf8")
+        data = self.read(init, call, sys_deny, res, done, sitter="opus", hook_log=hook_log)
+        self.assertTrue(data["completed"])
+        self.assertIn("background command", data["audit"])
+        self.assertIn("command outside workspace, tools and fresh home: ../secret", data["audit"])
+        self.assertIn(f"read outside workspace and tools: {outside}", data["audit"])
+        self.assertIn("unexpected effort high, expected xhigh", data["audit"])
+        self.assertEqual(data["effort_reported"], "high")
+        self.assertEqual(data["denials"], [
+            "PowerShell denied: Permission to use PowerShell has been denied",
+            "provider denied Read",
+        ])
+        # A provider-denied shell call is already a denial, not duplicated in for_review.
+        self.assertEqual(data["for_review"], [])
+
+        # Error result with subtype success and is_error True (e.g. auth failure) + synthetic msg.
+        synth = dict(type="assistant", is_api_error_message=True, error="authentication_failed",
+                     message=dict(id="m_err", model="<synthetic>", content=[]))
+        err_done = dict(type="result", subtype="success", is_error=True,
+                        result="Not logged in")
+        failed = self.read(init, synth, err_done, sitter="opus")
+        self.assertFalse(failed["completed"])
+        self.assertEqual(failed["failure"], "Not logged in")
+        self.assertEqual(failed["audit"], [])
+
+        # Error subtype without result text falls back to subtype.
+        sub_err = self.read(init, dict(type="result", subtype="error_max_turns", is_error=True),
+                            sitter="opus")
+        self.assertFalse(sub_err["completed"])
+        self.assertEqual(sub_err["failure"], "error_max_turns")
 
     def test_sandbox_denial_despite_success_envelope(self):
         init = dict(event="init", init=dict(model=hosts.MODELS["neon"],
@@ -271,27 +385,38 @@ time.sleep(4)
         self.assertEqual((data["action"], data["ok"]), ("run", True))
 
     def test_fresh_profiles_and_explicit_model_selection(self):
+        settings_file = self.out / "settings.json"
         with mock.patch.object(hosts, "program", side_effect=lambda name: name):
             for sitter in hosts.MODELS:
-                args = hosts.command(sitter, self.work, self.host, "model")
+                args = hosts.command(sitter, self.work, self.host, "model", settings=settings_file)
                 self.assertEqual(args[args.index("--model")+1], hosts.MODELS[sitter])
-                self.assertIn("--sandbox", args)
                 if sitter == "astra":
                     self.assertIn("--ignore-user-config", args)
                     self.assertIn("--ephemeral", args)
                     self.assertIn("--ignore-rules", args)
                     self.assertEqual(args[args.index("--sandbox")+1], "workspace-write")
                     self.assertIn(f"model_reasoning_effort={hosts.EFFORTS[sitter]}", args)
-                else:
+                elif sitter == "neon":
+                    self.assertIn("--sandbox", args)
                     self.assertIn("--no-server", args)
                     self.assertEqual(args[args.index("--effort")+1], hosts.EFFORTS[sitter])
                     settings = json.loads(args[args.index("--settings")+1])
                     self.assertIs(settings["allowNonWorkspaceAccess"], False)
                     self.assertEqual(settings["toolPermission"], "proceed-in-sandbox")
                     self.assertIn("read_url(*)", settings["permissions"]["deny"])
+                else:
+                    self.assertIn("--restricted", args)
+                    self.assertIn("--no-session-persistence", args)
+                    self.assertIn("--strict-mcp-config", args)
+                    self.assertEqual(args[args.index("--permission-mode")+1], "dontAsk")
+                    self.assertEqual(args[args.index("--effort")+1], hosts.EFFORTS[sitter])
+                    self.assertEqual(args[args.index("--settings")+1], str(settings_file))
+                    for forbidden in ("--bare", "--dangerously-skip-permissions", "--allowedTools"):
+                        self.assertNotIn(forbidden, args)
 
     def test_pinned_sitter_commands(self):
         tools = self.out / "tools"
+        settings_file = self.out / "settings.json"
         for windows in (False, True):
             for lang in ("python", "commands"):
                 host = (tools / "commands" if lang == "commands"
@@ -307,6 +432,8 @@ time.sleep(4)
                         deny=["read_url(*)", "execute_url(*)", "mcp(*)"],
                     ),
                 ))
+                shell_tool = "PowerShell" if windows else "Bash"
+                add_dirs = [item for p in reads for item in ("--add-dir", str(p))]
                 expected = {
                     "astra": [
                         "codex", "exec", "--json", "--ephemeral", "--skip-git-repo-check",
@@ -330,21 +457,26 @@ time.sleep(4)
                         "--effort", "xhigh", "--output-format", "stream-json", "--print", "model",
                     ],
                     "opus": [
-                        "agy", "--no-server", "--disable-slash-commands", "--mode", "accept-edits",
-                        "--sandbox", "--settings", settings, "--model", "claude-opus-5-5-high",
-                        "--effort", "high", "--output-format", "stream-json", "--print", "model",
+                        "claude", "-p", "--output-format", "stream-json", "--verbose",
+                        "--no-session-persistence", "--restricted", "--strict-mcp-config",
+                        "--disable-slash-commands", "--permission-mode", "dontAsk",
+                        "--tools", f"Read,Write,Edit,Glob,Grep,{shell_tool}",
+                        "--model", "claude-opus-5-5", "--effort", "xhigh",
+                        *add_dirs, "--settings", str(settings_file),
                     ],
                 }
                 with (self.subTest(windows=windows, lang=lang),
                       mock.patch.object(hosts, "WINDOWS", windows),
                       mock.patch.object(hosts, "program", side_effect=lambda name: name)):
                     for sitter, args in expected.items():
-                        self.assertEqual(hosts.command(sitter, self.work, host, "model"), args)
+                        kw = dict(settings=settings_file) if sitter == "opus" else {}
+                        self.assertEqual(hosts.command(sitter, self.work, host, "model", **kw), args)
 
     def test_schedule_records_effort_by_sitter(self):
-        expected = {"astra": "xhigh", "neon": "xhigh", "opus": "high"}
+        expected = {"astra": "xhigh", "neon": "xhigh", "opus": "xhigh"}
         self.assertEqual(hosts.EFFORTS, expected)
-        self.assertEqual(hosts.PROGRAMS, {"astra": "codex", "neon": "agy", "opus": "agy"})
+        self.assertEqual(hosts.PROGRAMS, {"astra": "codex", "neon": "agy", "opus": "claude"})
+        self.assertEqual(hosts.MODELS["opus"], "claude-opus-5-5")
         self.assertEqual(set(hosts.MODELS), set(expected))
         specs = {s["sitter"]: s for _, s in runner.schedule(
             [self.work], list(expected), ["measurements"], "python", 1, 1, 1)}
@@ -352,27 +484,232 @@ time.sleep(4)
             self.assertEqual(specs[sitter]["model"], hosts.MODELS[sitter])
             self.assertEqual(specs[sitter]["effort"], effort)
 
-    def test_sit_gives_the_login_and_the_prompt_stream_to_codex_alone(self):
+    def test_sit_passes_login_and_prompt_stream_by_program(self):
         (self.out / "prompt.txt").write_bytes(b"prompt")
-        for sitter, codex in (("astra", True), ("neon", False), ("opus", False)):
+        shell, own = dict(HOME="fresh"), dict(HOME="signed in")
+        for sitter, auth, prompt in (("astra", True, b"prompt"), ("neon", False, None),
+                                     ("opus", False, b"prompt")):
+            claude = hosts.PROGRAMS[sitter] == "claude"
             seen = {}
 
             @contextmanager
             def environment(work, host, *, auth=False):
                 seen["auth"] = auth
-                yield {}
+                yield shell
+
+            def command(sitter, work, host, prompt, settings=None):
+                seen["settings"] = settings
+                return ["sitter"]
 
             def launch(args, work, env, limit, stdout, stderr, stdin=None):
+                seen["launched"] = env
                 seen["prompt"] = stdin.read() if stdin else None
                 return dict(exit_code=0, timeout=False, seconds=0.0)
 
+            def read_events(events_path, work, root, sitter_name, env, hook_log=None):
+                seen["audited"] = env
+                seen["hook_log"] = hook_log
+                return {}
+
             with (self.subTest(sitter=sitter),
-                  mock.patch.object(hosts, "command", return_value=["sitter"]),
+                  mock.patch.object(hosts, "command", command),
                   mock.patch.object(hosts, "environment", environment),
+                  mock.patch.object(hosts, "claude",
+                                    return_value=(own, "settings", "record")) as private,
                   mock.patch.object(hosts, "launch", launch),
-                  mock.patch.object(runner, "read_events", return_value={})):
+                  mock.patch.object(runner, "read_events", read_events)):
                 runner.sit(self.out, self.work, self.host, sitter, 1)
-                self.assertEqual(seen, dict(auth=codex, prompt=b"prompt" if codex else None))
+                self.assertEqual(private.called, claude)
+                # Only the program gets the sign-in. Its commands are audited with their own.
+                self.assertEqual(seen, dict(
+                    auth=auth, prompt=prompt, audited=shell,
+                    launched=own if claude else shell,
+                    settings="settings" if claude else None,
+                    hook_log="record" if claude else None))
+
+    def test_claude_keeps_its_sign_in_and_its_shell_gets_the_fresh_home(self):
+        profile = dict(HOME="real-home", USERPROFILE="real-profile", APPDATA="real-roaming",
+                       LOCALAPPDATA="real-local", CLAUDE_CONFIG_DIR="real-config",
+                       XDG_CONFIG_HOME="real-xdg", EXTRA_PRIVATE="stays-out")
+        for windows in (False, True):
+            # The fresh home is this system's own. Only the Claude Code step changes with it.
+            with (self.subTest(windows=windows),
+                  hosts.environment(self.work, self.host) as env,
+                  mock.patch.object(hosts, "WINDOWS", windows),
+                  mock.patch.object(hosts, "program", return_value="codex"),
+                  mock.patch.dict(os.environ, profile)):
+                process, settings, record = hosts.claude(env, self.host)
+                home = Path(env["HOME"])
+                private = home / hosts.CLAUDE_PRIVATE
+                self.assertEqual((settings, record),
+                                 (private / "settings.json", private / "hook.jsonl"))
+                for key in set(hosts.PROFILE) - {"HOME"}:
+                    self.assertEqual(process[key], profile[key])
+                self.assertEqual(process["HOME"], profile["USERPROFILE" if windows else "HOME"])
+                self.assertNotIn("EXTRA_PRIVATE", process)
+                for key in set(env) - set(hosts.PROFILE):
+                    self.assertEqual(process[key], env[key])
+                for key in ("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "DISABLE_AUTOUPDATER",
+                            "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS"):
+                    self.assertEqual(process[key], "1")
+                self.assertEqual(process["CLAUDE_CODE_TMPDIR"], str(home / hosts.CLAUDE_TMP))
+                self.assertTrue((home / hosts.CLAUDE_TMP).is_dir())
+                self.assertEqual(process.get("CLAUDE_CODE_USE_POWERSHELL_TOOL"),
+                                 "1" if windows else None)
+                for name in ("claude_hook.py", "claude_shell.py"):
+                    self.assertEqual((private / name).read_bytes(), (hosts.HERE / name).read_bytes())
+                self.assertEqual(json.loads(settings.read_bytes()), hosts.claude_settings(
+                    self.host, private / "claude_hook.py", private / "shell.json", record))
+                # The shell's file holds the fresh home alone, with nothing of the program's own.
+                shell = (private / "shell.json").read_text(encoding="utf8")
+                self.assertEqual(json.loads(shell), dict(env=env, sandbox=[
+                    "codex", *(["-c", "windows.sandbox=mxc"] if windows else []),
+                    "sandbox", "--permission-profile", ":workspace", "--"]))
+                for value in profile.values():
+                    self.assertNotIn(value, shell)
+                self.assertNotIn("CLAUDE_CODE", shell)
+                # The fresh home is allowed. The program's folders inside it are not.
+                self.assertIsNotNone(events.local_path(str(home / "x"), self.work, self.host, env))
+                for folder in (private, home / hosts.CLAUDE_TMP, home / ".claude"):
+                    self.assertIsNone(events.local_path(str(folder / "x"), self.work, self.host, env))
+                for cmd in (f"cat ~/{hosts.CLAUDE_PRIVATE}/shell.json", f"ls $HOME/{hosts.CLAUDE_TMP}",
+                            "cat $CLAUDE_CONFIG_DIR/x"):
+                    self.assertTrue(list(events.audit_command(cmd, self.work, self.host, env)), cmd)
+
+    def test_claude_settings_and_rule_paths(self):
+        self.assertEqual(hosts.rule_path(PureWindowsPath(r"D:\some\folder")), "//d/some/folder")
+        self.assertEqual(hosts.rule_path(PureWindowsPath("C:\\Kit\\Dir\\")), "//c/Kit/Dir")
+        self.assertEqual(hosts.rule_path(PurePosixPath("/opt/tools/python")), "//opt/tools/python")
+        tools = self.out / "tools"
+        for windows in (False, True):
+            host = tools / "python" / ("Scripts" if windows else "bin")
+            with self.subTest(windows=windows), mock.patch.object(hosts, "WINDOWS", windows):
+                cfg = hosts.claude_settings(host, self.out / "hook.py",
+                                            self.out / "shell.json", self.out / "hook.jsonl")
+                pre = cfg["hooks"]["PreToolUse"]
+                self.assertEqual(len(pre), 1)
+                self.assertEqual(pre[0]["matcher"], "PowerShell|Bash")
+                hook_cmd = pre[0]["hooks"][0]["command"]
+                self.assertIn("-IS", hook_cmd)
+                self.assertIn("hook.py", hook_cmd)
+                self.assertIn("shell.json", hook_cmd)
+                self.assertIn("hook.jsonl", hook_cmd)
+                self.assertEqual(cfg["permissions"]["allow"], ["Read", "Glob", "Grep", "Edit", "Write"])
+                reads = [tools / "python", *([tools / "runtime"] if windows else [])]
+                expected_deny = [f"{t}({hosts.rule_path(p)}/**)" for p in reads for t in ("Edit", "Write")]
+                self.assertEqual(cfg["permissions"]["deny"], expected_deny)
+
+    def test_claude_hook(self):
+        hook = hosts.HERE / "claude_hook.py"
+        shell = hosts.HERE / "claude_shell.py"
+        cfg = self.out / "shell.json"
+        rec = self.out / "hook.jsonl"
+
+        def run_hook(payload, extra_args=None):
+            argv = [sys.executable, "-IS", str(hook), str(cfg), str(rec)]
+            if extra_args is not None:
+                argv = [sys.executable, "-IS", str(hook), *extra_args]
+            raw = payload if isinstance(payload, bytes) else json.dumps(payload).encode("utf8")
+            return subprocess.run(argv, input=raw, capture_output=True)
+
+        # PowerShell rewrite keeps other input fields and records model/effort/mode.
+        r = run_hook(dict(tool_name="PowerShell",
+                          tool_input=dict(command="Write-Output 'hi'", description="greet", timeout=30),
+                          model="claude-opus-5-5", effort=dict(level="xhigh"),
+                          permission_mode="dontAsk"))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        out = json.loads(r.stdout.decode("utf8"))["hookSpecificOutput"]
+        self.assertEqual(out["permissionDecision"], "allow")
+        updated = out["updatedInput"]
+        self.assertEqual(updated["description"], "greet")
+        self.assertEqual(updated["timeout"], 30)
+        encoded = base64.b64encode(b"Write-Output 'hi'").decode("ascii")
+        self.assertIn(encoded, updated["command"])
+        self.assertIn(str(shell), updated["command"])
+        self.assertTrue(updated["command"].endswith("; exit $LASTEXITCODE"))
+
+        # Bash rewrite uses exec and shlex quoting.
+        r = run_hook(dict(tool_name="Bash",
+                          tool_input=dict(command="echo hi", description="posix"),
+                          model="claude-opus-5-5", effort=dict(level="xhigh"),
+                          permission_mode="dontAsk"))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        bash_out = json.loads(r.stdout.decode("utf8"))["hookSpecificOutput"]
+        self.assertEqual(bash_out["permissionDecision"], "allow")
+        self.assertEqual(bash_out["updatedInput"]["description"], "posix")
+        self.assertTrue(bash_out["updatedInput"]["command"].startswith("exec "))
+        self.assertIn(base64.b64encode(b"echo hi").decode("ascii"), bash_out["updatedInput"]["command"])
+
+        # Background call is refused.
+        r = run_hook(dict(tool_name="PowerShell",
+                          tool_input=dict(command="Start-Sleep 10", run_in_background=True),
+                          model="claude-opus-5-5", effort=dict(level="xhigh"),
+                          permission_mode="dontAsk"))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        deny_out = json.loads(r.stdout.decode("utf8"))["hookSpecificOutput"]
+        self.assertEqual(deny_out["permissionDecision"], "deny")
+        self.assertNotIn("updatedInput", deny_out)
+
+        records = [json.loads(line) for line in rec.read_text(encoding="utf8").splitlines()]
+        self.assertEqual(len(records), 3)
+        self.assertEqual(records[0], dict(model="claude-opus-5-5", effort="xhigh",
+                                          permission_mode="dontAsk"))
+
+        # Bad input or missing args prints nothing to stdout and exits non-zero.
+        for bad in (b"not json", b"[]", dict(tool_name="Read", tool_input=dict(file_path="a")),
+                    dict(tool_name="PowerShell", tool_input=dict(description="no command")),
+                    dict(tool_name="PowerShell", tool_input=dict(command=123))):
+            with self.subTest(bad=bad):
+                res = run_hook(bad)
+                self.assertNotEqual(res.returncode, 0)
+                self.assertEqual(res.stdout, b"")
+        res = run_hook(b"{}", extra_args=[])
+        self.assertNotEqual(res.returncode, 0)
+        self.assertEqual(res.stdout, b"")
+
+    def test_claude_shell_wrapper(self):
+        wrapper = hosts.HERE / "claude_shell.py"
+        standin = self.out / "fake_sandbox.py"
+        standin.write_text(
+            "import json, os, sys\n"
+            "print(json.dumps(dict(argv=sys.argv[1:], cwd=os.getcwd(), "
+            "stdin=sys.stdin.read(), env=dict(os.environ))))\n"
+            "sys.exit(7)\n",
+            encoding="utf8",
+        )
+        with hosts.environment(self.work, self.host) as plain_env:
+            cfg = self.out / "shell.json"
+            cfg.write_text(json.dumps(dict(sandbox=[sys.executable, str(standin), "--"],
+                                           env=plain_env)), encoding="utf8")
+            script = "Write-Output 'hello world'"
+            encoded = base64.b64encode(script.encode("utf8")).decode("ascii")
+            caller_env = dict(os.environ, CLAUDE_CONFIG_DIR="outside", EXTRA_PRIVATE="nope")
+            r = subprocess.run([sys.executable, "-IS", str(wrapper), str(cfg), encoded],
+                               cwd=self.work, env=caller_env, input=b"should not pass",
+                               capture_output=True)
+            self.assertEqual(r.returncode, 7)
+            seen = json.loads(r.stdout.decode("utf8"))
+            self.assertEqual(Path(seen["cwd"]).resolve(), self.work.resolve())
+            self.assertEqual(seen["stdin"], "")
+            expected_inner = (["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script]
+                              if hosts.WINDOWS else ["/bin/sh", "-c", script])
+            self.assertEqual(seen["argv"], ["--", *expected_inner])
+            # The caller's own variables are absent; the fresh home's values are present.
+            seen_keys = {k.upper() for k in seen["env"]}
+            for forbidden in ("CLAUDE_CONFIG_DIR", "EXTRA_PRIVATE"):
+                self.assertNotIn(forbidden, seen_keys)
+            self.assertEqual(seen["env"]["HOME"], plain_env["HOME"])
+            self.assertEqual(seen["env"]["MW_TRIAL_WORK"], plain_env["MW_TRIAL_WORK"])
+
+            # A command that cannot start (too long, say) gets one plain line, not a traceback.
+            cfg.write_text(json.dumps(dict(sandbox=[str(self.out / "no-such-program")],
+                                           env=plain_env)), encoding="utf8")
+            r = subprocess.run([sys.executable, "-IS", str(wrapper), str(cfg), encoded],
+                               cwd=self.work, env=caller_env, capture_output=True)
+            self.assertEqual((r.returncode, r.stdout), (126, b""))
+            message = r.stderr.decode("utf8")
+            self.assertIn(f"could not be started ({len(script)} characters)", message)
+            self.assertNotIn("Traceback", message)
 
     def test_counts_repeated_sheets_and_failed_runs(self):
         for i, action in enumerate(["run", "sheet", "sheet", "sheet", "run"]):
@@ -922,11 +1259,15 @@ time.sleep(4)
         (sub / "old.PNG").write_bytes(b"sheet")
         (sub / "notes").touch()
         (sub / "AGENTS.override.md").touch()
-        for name in (".agents", ".codex", ".gemini", ".agent"):
+        (sub / "CLAUDE.md").touch()
+        (sub / "CLAUDE.local.md").touch()
+        (sub / ".mcp.json").touch()
+        for name in (".agents", ".codex", ".gemini", ".agent", ".claude"):
             (sub / name).mkdir()
         data = self.read()
         runner.collect(self.work, self.out, data, "model.py", "delivery.glb", 2)
-        for name in ("AGENTS.override.md", ".agents", ".codex", ".gemini", ".agent"):
+        for name in ("AGENTS.override.md", "CLAUDE.md", "CLAUDE.local.md", ".mcp.json",
+                     ".agents", ".codex", ".gemini", ".agent", ".claude"):
             self.assertIn("forbidden file or folder: " + str((sub / name).relative_to(self.work)),
                           data["breaches"])
         self.assertIn("unmetered image: " + str(Path("nested/deep/old.PNG")), data["breaches"])
@@ -972,33 +1313,69 @@ time.sleep(4)
         _, spec = next(runner.schedule([task], [sitter], ["measurements"], "python", 1, 1, 1))
         with (mock.patch.object(hosts, "program", return_value=sys.executable),
               mock.patch.object(hosts, "command", return_value=[sys.executable, standin]) as command,
-              mock.patch.object(hosts, "sandbox", side_effect=lambda a: [sys.executable, a[-1]])):
+              mock.patch.object(hosts, "sandbox", side_effect=lambda a=(): [sys.executable, *a[-1:]])):
             path, record = runner.run_trial(self.out, task, spec, seconds)
             self.sittings = command.call_count
         self.assertEqual(json.loads(path.read_bytes()), record)
         return path, record
 
-    def test_opus_trial_records_effort_and_agy_version(self):
-        _, trial = self.simulate(f"""
-import json
-print(json.dumps(dict(event="init", init=dict(model={hosts.MODELS['opus']!r}, permission_mode="proceed-in-sandbox"))))
-print(json.dumps(dict(event="result", result=dict(
-    status="SUCCESS",
-    usage=dict(input_tokens=7794, output_tokens=116, thinking_tokens=0,
-               cache_read_tokens=9351, total_tokens=7910)))))
+    def test_opus_trial_end_to_end_records_claude_version_and_effort(self):
+        known = scene(A=box())
+        path, trial = self.simulate(f"""
+import json, os, sys
+from pathlib import Path
+prompt = sys.stdin.read()
+assert "test guide" in prompt
+assert os.path.expanduser("~") == {os.path.expanduser("~")!r}  # the program keeps its sign-in
+home = Path(os.environ["CLAUDE_CODE_TMPDIR"]).parent
+private = home / {hosts.CLAUDE_PRIVATE!r}
+assert (private / "settings.json").is_file()
+shell = json.loads((private / "shell.json").read_bytes())["env"]
+assert shell["HOME"] == str(home) != os.path.expanduser("~")  # its shell does not
+edit = Path("revision.md").exists()
+if not edit:
+    (private / "hook.jsonl").write_text(
+        json.dumps(dict(model={hosts.MODELS['opus']!r}, effort="xhigh", permission_mode="dontAsk")) + "\\n",
+        encoding="utf8")
+output = "revised.glb" if edit else "delivery.glb"
+known = {known!r}
+Path("model.py").write_text(f"from pathlib import Path\\nPath({{output!r}}).write_bytes({{known!r}})")
+Path(output).write_bytes(known)
+Path(".mw-events").mkdir()
+Path(".mw-events/1.json").write_text(json.dumps(dict(action="run", ok=True, peak_bytes=30)))
+print(json.dumps(dict(type="system", subtype="init", model={hosts.MODELS['opus']!r},
+                      permissionMode="dontAsk", mcp_servers=[], tools=list({list(hosts.claude_tools())!r}))))
+print(json.dumps(dict(type="assistant", message=dict(
+    id="m1", model={hosts.MODELS['opus']!r}, content=[dict(type="text", text="done")],
+    usage=dict(input_tokens=10, cache_creation_input_tokens=100, cache_read_input_tokens=500, output_tokens=20)))))
+print(json.dumps(dict(type="result", subtype="success", is_error=False,
+    usage=dict(input_tokens=10, cache_creation_input_tokens=100, cache_read_input_tokens=500,
+               output_tokens=20, output_tokens_details=dict(thinking_tokens=7)),
+    modelUsage={{"claude-opus-5-5": dict(inputTokens=10, outputTokens=20)}},
+    permission_denials=[])))
 """, sitter="opus")
         self.assertEqual(trial["status"], "complete", (trial["breaches"], trial["errors"]))
+        self.assertEqual(self.sittings, 2)
         self.assertEqual(trial["sitter"], "opus")
-        self.assertEqual(trial["model"], "claude-opus-5-5-high")
-        self.assertEqual(trial["effort"], "high")
-        self.assertIn("agy", trial["programs"])
+        self.assertEqual(trial["model"], "claude-opus-5-5")
+        self.assertEqual(trial["effort"], "xhigh")
+        self.assertIn("claude", trial["programs"])
         self.assertIn("codex", trial["programs"])
-        first = trial["phases"]["initial"]
-        self.assertEqual(first["tokens"]["input_uncached"], 7794)
-        self.assertEqual(first["tokens"]["input_cached"], 9351)
-        self.assertEqual(first["tokens"]["output"], 116)
-        self.assertEqual(first["tokens"]["reasoning"], 0)
-        self.assertEqual(first["tokens"]["total"], 7910)
+        self.assertNotIn("agy", trial["programs"])
+        first, revision = trial["phases"]["initial"], trial["phases"]["revision"]
+        self.assertTrue(first["verified"])
+        self.assertTrue(revision["verified"])
+        self.assertEqual(first["effort_reported"], "xhigh")
+        self.assertNotIn("effort_reported", first["missing"])
+        # Revision wrote no hook record, so effort_reported goes into missing without breaching.
+        self.assertIsNone(revision["effort_reported"])
+        self.assertIn("effort_reported", revision["missing"])
+        self.assertEqual(first["tokens"]["input_uncached"], 110)
+        self.assertEqual(first["tokens"]["input_cached"], 500)
+        self.assertEqual(first["tokens"]["output"], 20)
+        self.assertEqual(first["tokens"]["reasoning"], 7)
+        self.assertEqual(first["tokens"]["total"], 630)
+        self.assertEqual(first["for_review"], [])
 
     def test_timeout_skips_revision_and_keeps_partial_cost(self):
         _, trial = self.simulate("""
