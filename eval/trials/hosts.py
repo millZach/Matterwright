@@ -217,6 +217,8 @@ def claude(env, host):
                                                    record)), encoding="utf8")
     process = dict(env, CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC="1", DISABLE_AUTOUPDATER="1",
                    CLAUDE_CODE_DISABLE_BACKGROUND_TASKS="1", CLAUDE_CODE_TMPDIR=str(tmp))
+    # The program is not sandboxed. Keep its temporary files where its shell cannot write.
+    process.update(dict.fromkeys(("TEMP", "TMP", "TMPDIR"), str(tmp)))
     process.update({key: os.environ[key] for key in PROFILE if key in os.environ})
     if WINDOWS:
         # Without the last one the shell tool is absent whenever non-essential traffic is off.

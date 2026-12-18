@@ -18,7 +18,8 @@ def main():
     record_path = Path(sys.argv[2])
     shell = Path(sys.argv[3]) if len(sys.argv) == 4 else Path(__file__).resolve().with_name("claude_shell.py")
 
-    data = json.load(sys.stdin)
+    # Claude Code writes UTF-8. Text mode would read it in the system's code page.
+    data = json.load(sys.stdin.buffer)
     if not isinstance(data, dict):
         raise ValueError("hook input must be a JSON object")
     tool_name = data.get("tool_name")
@@ -33,7 +34,8 @@ def main():
 
     effort = data.get("effort")
     level = effort.get("level") if isinstance(effort, dict) else None
-    entry = dict(model=data.get("model"), effort=level, permission_mode=data.get("permission_mode"))
+    entry = dict(model=data.get("model"), effort=level, permission_mode=data.get("permission_mode"),
+                 tool_use_id=data.get("tool_use_id"))
     with record_path.open("a", encoding="utf8") as log:
         log.write(json.dumps(entry) + "\n")
 

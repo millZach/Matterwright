@@ -119,9 +119,21 @@ def resolve_path(path, work):
         return None
 
 
+def saved_output(target, work):
+    """Claude Code keeps a long tool result in its profile and tells the model where.
+
+    The folder is named after the workspace, so it holds this sitting's own output alone.
+    """
+    parts = [part.casefold() for part in target.parts]
+    name = re.sub(r"[^A-Za-z0-9]", "-", str(work)).casefold()
+    return len(parts) > 5 and (parts[-5], parts[-4], parts[-2]) == ("projects", name, "tool-results")
+
+
 def allowed(target, work, host, env):
     if target is None:
         return False
+    if saved_output(target, work):
+        return True
     directory = next((v for k, v in (env or {}).items() if k.upper() == "HOME"), None)
     if directory:
         home = Path(directory)
@@ -294,6 +306,15 @@ def fields(value, key=""):
         yield key, value
 
 
+def glob_start(pattern):
+    """The folder a glob pattern starts in: its text up to the last separator before a wildcard."""
+    wild = re.search(r"[*?\[{]", pattern)
+    if not wild:
+        return pattern
+    head = pattern[:wild.start()]
+    return head[:max(head.rfind("/"), head.rfind("\\")) + 1]
+
+
 def read_events(events, work, host, sitter, env=None, hook_log=None):
     with events.open("rb") as stream:
         return parse(stream, work, host, sitter, env, hook_log=hook_log)
@@ -311,7 +332,7 @@ def result_text(content):
 def parse_claude(stream, work, host, sitter, env=None, hook_log=None):
     usage, model_usage, reasons, views, denials = {}, None, [], [], []
     for_review, messages, calls, pending_views, refusals = {}, {}, {}, {}, {}
-    denied_ids = set()
+    denied_ids, shell_ran, unattributed = set(), set(), 0
     completed, failure, observed_model, seen_init = False, None, None, False
     reported, actions = None, 0
     for index, line in enumerate(stream, 1):
@@ -324,6 +345,9 @@ def parse_claude(stream, work, host, sitter, env=None, hook_log=None):
             continue
         kind = event.get("type")
         if kind == "rate_limit_event":
+            info = event.get("rate_limit_info")
+            if isinstance(info, dict) and info.get("status") == "rejected":
+                reported = f"rate limit rejected: {info.get('rateLimitType') or 'unnamed window'}"
             continue
         if kind == "system":
             sub = event.get("subtype")
@@ -351,6 +375,10 @@ def parse_claude(stream, work, host, sitter, env=None, hook_log=None):
                 denials.append(f"{tool} denied: {msg}")
                 if event.get("tool_use_id"):
                     denied_ids.add(event["tool_use_id"])
+            elif sub == "api_retry":
+                # The program retries by itself, so the sitting can still finish.
+                detail = event.get("error") or event.get("error_status") or "no response"
+                reported = f"request retried: {detail}"
             elif sub == "task_started" and event.get("is_backgrounded"):
                 reasons.append("background command")
         elif kind == "assistant":
@@ -390,6 +418,10 @@ def parse_claude(stream, work, host, sitter, env=None, hook_log=None):
                             reasons.append(f"{name} outside workspace and tools: {value}")
                         elif name == "read" and path.suffix.lower() == ".png" and call_id:
                             pending_views[call_id] = str(path)
+                    elif name == "glob" and key.lower() == "pattern":
+                        start = glob_start(value)
+                        if start and local_path(start, work, host, env) is None:
+                            reasons.append(f"{name} outside workspace and tools: {value}")
                     elif "url" in key.lower():
                         reasons.append(f"web request: {name}")
         elif kind == "user":
@@ -399,13 +431,20 @@ def parse_claude(stream, work, host, sitter, env=None, hook_log=None):
                     continue
                 call_id = block.get("tool_use_id")
                 is_error = bool(block.get("is_error"))
+                name, params = calls.get(call_id, ("", {}))
+                if name in ("powershell", "bash") and call_id not in denied_ids:
+                    shell_ran.add(call_id)
+                content = block.get("content")
                 if not is_error and call_id in pending_views:
                     views.append(pending_views.pop(call_id))
-                elif is_error:
+                elif not is_error:
+                    # Any other picture the model was shown, whatever its file type.
+                    unattributed += any(isinstance(part, dict) and part.get("type") == "image"
+                                        for part in (content if isinstance(content, list) else []))
+                else:
                     pending_views.pop(call_id, None)
-                    name, params = calls.get(call_id, ("", {}))
                     if name in ("powershell", "bash") and call_id not in denied_ids:
-                        text = result_text(block.get("content"))
+                        text = result_text(content)
                         refusal = DENIED.search(text)
                         if refusal:
                             line = text[text.rfind("\n", 0, refusal.start()) + 1:].split("\n", 1)[0].strip()[:240]
@@ -418,6 +457,8 @@ def parse_claude(stream, work, host, sitter, env=None, hook_log=None):
                 model_usage = event["modelUsage"]
             for entry in event.get("permission_denials") or []:
                 if isinstance(entry, dict):
+                    if entry.get("tool_use_id") in denied_ids:
+                        continue  # Already recorded with its reason.
                     tool = entry.get("tool_name") or "tool"
                     denials.append(f"provider denied {tool}")
                     if entry.get("tool_use_id"):
@@ -449,7 +490,7 @@ def parse_claude(stream, work, host, sitter, env=None, hook_log=None):
             candidate = Path(home) / hosts.CLAUDE_PRIVATE / "hook.jsonl"
             if candidate.is_file():
                 hook_log = candidate
-    observed_effort = None
+    observed_effort, hooked = None, set()
     if hook_log is not None and Path(hook_log).is_file():
         for h_index, h_line in enumerate(Path(hook_log).read_text(encoding="utf8").splitlines(), 1):
             if not h_line.strip():
@@ -472,6 +513,11 @@ def parse_claude(stream, work, host, sitter, env=None, hook_log=None):
             rec_mode = rec.get("permission_mode")
             if rec_mode is not None and rec_mode != "dontAsk":
                 reasons.append(f"{sitter.capitalize()} hook saw unexpected permission mode {rec_mode}")
+            hooked.add(rec.get("tool_use_id"))
+    # Only the hook puts a shell call in the sandbox. One that ran without it was not confined.
+    unhooked = len(shell_ran - denied_ids - hooked) if hook_log is not None else 0
+    if unhooked:
+        reasons.append(f"{unhooked} shell call{'s' * (unhooked > 1)} ran without a hook record")
 
     if completed and reported:
         for_review["provider", reported] = dict(provider_error=reported)
@@ -479,19 +525,14 @@ def parse_claude(stream, work, host, sitter, env=None, hook_log=None):
         failure = "no terminal success event"
     partial = not usage and bool(messages)
     if partial:
+        # A message's own output count is an early value: in recorded sittings the input and
+        # cache sums equalled the final usage and the output sum was a fraction of it.
         totals = Counter()
-        thinking, saw_thinking = 0, False
         for data in messages.values():
             for k, v in data.items():
-                if whole(v):
+                if whole(v) and k != "output_tokens":
                     totals[k] += v
-            details = data.get("output_tokens_details")
-            if isinstance(details, dict) and whole(details.get("thinking_tokens")):
-                thinking += details["thinking_tokens"]
-                saw_thinking = True
         usage = dict(totals)
-        if saw_thinking:
-            usage["output_tokens_details"] = dict(thinking_tokens=thinking)
     reported_usage = dict(usage)
     if model_usage is not None:
         reported_usage["modelUsage"] = model_usage
@@ -502,7 +543,7 @@ def parse_claude(stream, work, host, sitter, env=None, hook_log=None):
     return dict(tokens=tokens(usage, sitter), reported_usage=reported_usage, tokens_partial=partial,
                 actions_seen=actions, denials=list(dict.fromkeys(denials)),
                 for_review=list(for_review.values()),
-                unattributed_views=0,
+                unattributed_views=unattributed,
                 model_reported=observed_model, effort_reported=observed_effort,
                 views=views, completed=completed,
                 failure=failure if not completed else None, provider_error=reported,

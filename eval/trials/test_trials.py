@@ -7,6 +7,8 @@ import io
 import json
 import os
 from pathlib import Path, PurePosixPath, PureWindowsPath
+import re
+import shutil
 import subprocess
 import sys
 import time
@@ -164,7 +166,8 @@ class Trials(unittest.TestCase):
                     modelUsage=model_usage, permission_denials=[])
         hook_log = self.out / "hook.jsonl"
         hook_log.write_text(json.dumps(dict(model=hosts.MODELS["opus"], effort="xhigh",
-                                            permission_mode="dontAsk")) + "\n", encoding="utf8")
+                                            permission_mode="dontAsk", tool_use_id="tu_sh"))
+                            + "\n", encoding="utf8")
         data = self.read(init, msg1_a, msg1_b, rate_limit, res1, msg2, res2, done,
                          sitter="opus", hook_log=hook_log)
         self.assertTrue(data["completed"])
@@ -188,15 +191,110 @@ class Trials(unittest.TestCase):
         self.assertEqual(mixed["audit"], [])
         self.assertEqual(mixed["for_review"], [dict(other_models=["claude-haiku-5-5"])])
 
-        # Without a result event, sum the last usage of each distinct message.id once.
+        # Without a result event, sum the last input usage of each distinct message.id once.
+        # A message's own output count is an early value, so output stays unknown.
         partial = self.read(init, msg1_a, msg1_b, res1, msg2, res2, sitter="opus")
         self.assertFalse(partial["completed"])
         self.assertEqual(partial["failure"], "no terminal success event")
         self.assertIsNone(partial["effort_reported"])
         self.assertTrue(partial["tokens_partial"])
         self.assertEqual(partial["tokens"], dict(
-            input=5, cached=1100, output=32, reasoning=None, images=None,
-            total=1287, input_cached=1100, input_uncached=155))
+            input=5, cached=1100, output=None, reasoning=None, images=None,
+            total=None, input_cached=1100, input_uncached=155))
+
+    def test_opus_retries_other_pictures_glob_patterns_and_hook_records(self):
+        init = dict(type="system", subtype="init", model=hosts.MODELS["opus"],
+                    permissionMode="dontAsk", mcp_servers=[], tools=list(hosts.claude_tools()))
+        done = dict(type="result", subtype="success", is_error=False, permission_denials=[])
+
+        def call(call_id, name, **params):
+            return dict(type="assistant", message=dict(
+                id="m-" + call_id, model=hosts.MODELS["opus"],
+                content=[dict(type="tool_use", id=call_id, name=name, input=params)]))
+
+        def result(call_id, content="ok", error=False):
+            return dict(type="user", message=dict(content=[dict(
+                type="tool_result", tool_use_id=call_id, is_error=error, content=content)]))
+
+        shell_tool = hosts.claude_tools()[-1]
+        # A retried request or a refused rate limit is the provider's, finished or not.
+        retry = dict(type="system", subtype="api_retry", attempt=1, error_status=529,
+                     error="overloaded")
+        refused = dict(type="rate_limit_event",
+                       rate_limit_info=dict(status="rejected", rateLimitType="five_hour"))
+        for event, said in ((retry, "request retried: overloaded"),
+                            (dict(retry, error=None), "request retried: 529"),
+                            (dict(retry, error=None, error_status=None),
+                             "request retried: no response"),
+                            (refused, "rate limit rejected: five_hour")):
+            with self.subTest(said=said):
+                stopped = self.read(init, event, sitter="opus")
+                self.assertEqual((stopped["completed"], stopped["provider_error"]), (False, said))
+                finished = self.read(init, event, done, sitter="opus")
+                self.assertEqual(finished["for_review"], [dict(provider_error=said)])
+                self.assertEqual(finished["audit"], [])
+        allowed = dict(type="rate_limit_event", rate_limit_info=dict(status="allowed"))
+        self.assertIsNone(self.read(init, allowed, done, sitter="opus")["provider_error"])
+
+        # A picture that is no PNG still counts as one the model was shown.
+        picture = [dict(type="image", source=dict(type="base64", data="AA=="))]
+        seen = self.read(init, call("g", "Read", file_path=str(self.work / "view.gif")),
+                         result("g", picture),
+                         call("t", "Read", file_path=str(self.work / "notes.txt")),
+                         result("t", "1\tok"), done, sitter="opus")
+        self.assertEqual((seen["views"], seen["unattributed_views"], seen["audit"]), ([], 1, []))
+
+        # A Glob pattern is audited by the folder it starts in. A Grep pattern is no path.
+        for pattern, inside in (("**/*.png", True), ("parts/*.mw", True), ("*.glb", True),
+                                (str(self.work / "sheets" / "*.png"), True),
+                                ("../../**", False), ("/*", False),
+                                (str(self.out / "*.json"), False),
+                                (str(self.out / "notes.txt"), False)):
+            with self.subTest(pattern=pattern):
+                data = self.read(init, call("p", "Glob", pattern=pattern), done, sitter="opus")
+                self.assertEqual(data["audit"], [] if inside else
+                                 [f"glob outside workspace and tools: {pattern}"])
+        data = self.read(init, call("r", "Grep", pattern="/etc/.*"), done, sitter="opus")
+        self.assertEqual(data["audit"], [])
+
+        # The program's own saved long output for this workspace may be read. Nothing beside it.
+        name = re.sub(r"[^A-Za-z0-9]", "-", str(self.work))
+        profile = self.out.parent / "profile" / ".claude" / "projects"
+        saved = profile / name / "session" / "tool-results" / "long.txt"
+        for target, inside in ((saved, True), (profile / "another" / "session" / "tool-results"
+                                               / "long.txt", False),
+                               (profile / name / "session" / "notes.txt", False)):
+            with self.subTest(target=target):
+                data = self.read(init, call("o", "Read", file_path=str(target)),
+                                 call("c", shell_tool, command=f"Get-Content '{target}'"), done,
+                                 sitter="opus")
+                self.assertEqual(len(data["audit"]), 0 if inside else 2, data["audit"])
+        # One refused call is one denial, with its reason.
+        refusal = dict(type="system", subtype="permission_denied", tool_name="Glob",
+                       tool_use_id="d1", message="outside the working directory")
+        listed = dict(done, permission_denials=[dict(tool_name="Glob", tool_use_id="d1")])
+        data = self.read(init, call("d1", "Glob", pattern="*.mw"), refusal,
+                         result("d1", "outside", True), listed, sitter="opus")
+        self.assertEqual(data["denials"], ["Glob denied: outside the working directory"])
+
+        # A shell call that ran must have passed through the hook. A refused one has no record.
+        shell = shell_tool
+        record = dict(model=hosts.MODELS["opus"], effort="xhigh", permission_mode="dontAsk")
+        log = self.out / "calls.jsonl"
+        log.write_text(json.dumps(dict(record, tool_use_id="s1")) + "\n", encoding="utf8")
+        ran = (init, call("s1", shell, command="mw run model.mw"), result("s1"),
+               call("s2", shell, command="mw run model.mw"), result("s2", "Exit code 1", True),
+               call("s3", shell, command="mw run model.mw"),
+               dict(type="system", subtype="permission_denied", tool_name=shell,
+                    tool_use_id="s3", message="denied"),
+               result("s3", "denied", True), done)
+        self.assertEqual(self.read(*ran, sitter="opus", hook_log=log)["audit"],
+                         ["1 shell call ran without a hook record"])
+        self.assertEqual(self.read(*ran, sitter="opus", hook_log=self.out / "none.jsonl")["audit"],
+                         ["2 shell calls ran without a hook record"])
+        with log.open("a", encoding="utf8") as stream:
+            stream.write(json.dumps(dict(record, tool_use_id="s2")) + "\n")
+        self.assertEqual(self.read(*ran, sitter="opus", hook_log=log)["audit"], [])
 
     def test_opus_denials_failures_effort_and_audit(self):
         init = dict(type="system", subtype="init", model=hosts.MODELS["opus"],
@@ -547,8 +645,13 @@ time.sleep(4)
                     self.assertEqual(process[key], profile[key])
                 self.assertEqual(process["HOME"], profile["USERPROFILE" if windows else "HOME"])
                 self.assertNotIn("EXTRA_PRIVATE", process)
-                for key in set(env) - set(hosts.PROFILE):
+                temporary = {"TEMP", "TMP", "TMPDIR"}
+                for key in set(env) - set(hosts.PROFILE) - temporary:
                     self.assertEqual(process[key], env[key])
+                for key in temporary:
+                    # The program is not sandboxed, so its files stay out of the workspace.
+                    self.assertEqual((process[key], env[key]),
+                                     (str(home / hosts.CLAUDE_TMP), str(self.work)))
                 for key in ("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "DISABLE_AUTOUPDATER",
                             "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS"):
                     self.assertEqual(process[key], "1")
@@ -609,11 +712,12 @@ time.sleep(4)
             argv = [sys.executable, "-IS", str(hook), str(cfg), str(rec)]
             if extra_args is not None:
                 argv = [sys.executable, "-IS", str(hook), *extra_args]
-            raw = payload if isinstance(payload, bytes) else json.dumps(payload).encode("utf8")
+            raw = (payload if isinstance(payload, bytes)
+                   else json.dumps(payload, ensure_ascii=False).encode("utf8"))
             return subprocess.run(argv, input=raw, capture_output=True)
 
         # PowerShell rewrite keeps other input fields and records model/effort/mode.
-        r = run_hook(dict(tool_name="PowerShell",
+        r = run_hook(dict(tool_name="PowerShell", tool_use_id="toolu_1",
                           tool_input=dict(command="Write-Output 'hi'", description="greet", timeout=30),
                           model="claude-opus-5-5", effort=dict(level="xhigh"),
                           permission_mode="dontAsk"))
@@ -653,7 +757,7 @@ time.sleep(4)
         records = [json.loads(line) for line in rec.read_text(encoding="utf8").splitlines()]
         self.assertEqual(len(records), 3)
         self.assertEqual(records[0], dict(model="claude-opus-5-5", effort="xhigh",
-                                          permission_mode="dontAsk"))
+                                          permission_mode="dontAsk", tool_use_id="toolu_1"))
 
         # Bad input or missing args prints nothing to stdout and exits non-zero.
         for bad in (b"not json", b"[]", dict(tool_name="Read", tool_input=dict(file_path="a")),
@@ -666,6 +770,34 @@ time.sleep(4)
         res = run_hook(b"{}", extra_args=[])
         self.assertNotEqual(res.returncode, 0)
         self.assertEqual(res.stdout, b"")
+
+    def test_claude_hook_command_runs_with_odd_paths_and_characters(self):
+        # Run what the hook writes through this system's real shell, never by reading it.
+        odd = self.out / "it's here"
+        odd.mkdir()
+        wrapper = shutil.copyfile(hosts.HERE / "claude_shell.py", odd / "claude_shell.py")
+        standin = odd / "stand in.py"
+        standin.write_text("import json, sys\nprint(json.dumps(sys.argv[1:]))\nsys.exit(7)\n",
+                           encoding="utf8")
+        script = "Write-Output '90\u00b0 \u201cok\u201d'; echo \"it's\""
+        tool, shell = (("PowerShell", ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command"])
+                       if hosts.WINDOWS else ("Bash", ["/bin/sh", "-c"]))
+        with hosts.environment(self.work, self.host) as env:
+            cfg = odd / "shell.json"
+            cfg.write_text(json.dumps(dict(sandbox=[sys.executable, str(standin), "--"], env=env)),
+                           encoding="utf8")
+            payload = dict(tool_name=tool, tool_input=dict(command=script))
+            hook = subprocess.run(
+                [sys.executable, "-IS", str(hosts.HERE / "claude_hook.py"), str(cfg),
+                 str(odd / "hook.jsonl"), str(wrapper)],
+                input=json.dumps(payload, ensure_ascii=False).encode("utf8"), capture_output=True)
+            self.assertEqual(hook.returncode, 0, hook.stderr)
+            command = json.loads(hook.stdout)["hookSpecificOutput"]["updatedInput"]["command"]
+            ran = subprocess.run([*shell, command], cwd=self.work, capture_output=True)
+        self.assertEqual(ran.returncode, 7, ran.stderr)
+        inner = (["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script]
+                 if hosts.WINDOWS else ["/bin/sh", "-c", script])
+        self.assertEqual(json.loads(ran.stdout), ["--", *inner])
 
     def test_claude_shell_wrapper(self):
         wrapper = hosts.HERE / "claude_shell.py"
