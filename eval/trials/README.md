@@ -4,13 +4,13 @@ From the repository root, install the [grader dependencies](../README.md#grading
 and the [wheel build tools](../../crates/mw-py/README.md#build-and-try). Use CPython
 3.11 or newer, a clean engine checkout and a private, short output path outside all
 repositories. The path may not contain white space. Sign in beforehand. Both
-languages require the native Codex CLI for sandboxed rebuilds. Neon also needs agy
-with terminal sandbox support.
+languages require the native Codex CLI for sandboxed rebuilds. The `agy` sitters
+(`neon` and `opus`) also need `agy` with terminal sandbox support.
 
 ```text
 python -m eval.trials prepare --out <folder>
 python -m eval.trials run --out <folder> --task eval/dev/measured-locator --language commands --sitter neon --seconds 120
-python -m eval.trials run --out <folder> --task eval/dev/measured-choir-steps eval/dev/invented-hushmark --sitter astra neon --condition measurements images --language pair --seed 7 --repeats 3
+python -m eval.trials run --out <folder> --task eval/dev/measured-choir-steps eval/dev/invented-hushmark --sitter astra neon opus --condition measurements images --language pair --seed 7 --repeats 3
 python -m eval.trials summary --out <folder>
 python -m eval.trials invalidate --out <folder> --trial <name> --reason "<text>"
 python -m unittest discover -s eval/trials
@@ -18,6 +18,7 @@ python -m unittest discover -s eval/trials
 
 ## Protocol
 
+- Sitters: `astra` (`gpt-6.3-astra` via Codex at `xhigh`), `neon` (`gemini-4-neon-xhigh` via `agy` at `xhigh`) and `opus` (`claude-opus-5-5-high` via `agy` at `high`, the top effort setting `agy` offers for it). Compare results between interfaces within one sitter, never between sitters.
 - Prepare builds locked release `mw` and a maturin wheel, installs the wheel in a clean venv and captures each engine guide plus shared conventions. On Windows it copies the installed CPython runtime without site packages. Use a fresh folder for each build.
 - Defaults are one pair starting at `--repeat 1`, seed 1, measurements only and 600 seconds per phase. The repeat number, assignment name, sitter, feedback condition and seed determine language order. A loopback port (48237, never listening) locks the machine. A duplicate trial directory stops the run. There are no automatic retries.
 - The first workspace contains the guide, assignment and named sibling mesh inputs (simple file names ending in OBJ, STL, PLY or GLB). The prompt includes the guide. A final answer ends the sitting. At the limit the runner stops the Windows job or POSIX process group. A POSIX descendant that starts a new session can escape the group.
@@ -61,6 +62,8 @@ The summary gives counts and mean[min..max] by task and group. Verified phases f
 | --- | --- | --- |
 | Codex | `input_tokens - cached_input_tokens` | `cached_input_tokens` |
 | agy | `input_tokens` | `cache_read_tokens` |
+
+For `opus`, this project measured three short `agy` runs of `claude-opus-5-5-high`. None opened an image. In them `input_tokens` excluded `cache_read_tokens`, `agy` reported no separate cache-write field and `total_tokens` equalled `input_tokens + output_tokens`. In the one run with several steps, the final usage equalled the sum of the completed steps. `thinking_tokens` was 0 on every step, so `reasoning` is recorded as 0. Whether `agy` counts this model's thinking in `output_tokens` or leaves it out is unknown, so do not read that 0 as no reasoning. No image-token field appeared, so `images` is missing (NA in the summary). Whether one appears when a sitting opens an image is unknown.
 
 Keep the raw usage fields. Do not add reasoning or cached tokens to reported totals. Codex supplied usage only on completion. Without final usage, the runner sums agy's last completed update per step and marks the counts partial. Each spread includes available values. An incomplete cell gives the counts of missing and partial values among sittings that ran.
 

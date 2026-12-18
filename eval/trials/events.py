@@ -7,7 +7,7 @@ from pathlib import Path, PureWindowsPath
 import re
 from urllib.parse import unquote, urlsplit
 
-from .hosts import MODELS
+from .hosts import MODELS, PROGRAMS
 
 TOKEN_FIELDS = {
     "input": ("input_tokens",),
@@ -23,10 +23,11 @@ def tokens(usage, sitter):
     result = {}
     for name, keys in TOKEN_FIELDS.items():
         result[name] = next((usage[k] for k in keys if isinstance(usage.get(k), int)), None)
-    key = "cached_input_tokens" if sitter == "astra" else "cache_read_tokens"
+    agy = PROGRAMS[sitter] == "agy"
+    key = "cache_read_tokens" if agy else "cached_input_tokens"
     result["input_cached"] = usage.get(key) if isinstance(usage.get(key), int) else None
     uncached = result["input"]
-    if sitter == "astra":
+    if not agy:
         cached = result["input_cached"]
         uncached = uncached - cached if None not in (uncached, cached) and uncached >= cached else None
     result["input_uncached"] = uncached
@@ -303,9 +304,10 @@ def parse(stream, work, host, sitter, env=None):
             failure = reported = str(event.get("error") or event.get("message")
                                      or "provider error without a message")
         if kind == "init":
-            observed_model = event.get("init", {}).get("model")
-            if event["init"].get("permission_mode") != "proceed-in-sandbox":
-                reasons.append("Neon did not confirm proceed-in-sandbox")
+            init = event.get("init") or {}
+            observed_model = init.get("model")
+            if init.get("permission_mode") != "proceed-in-sandbox":
+                reasons.append(f"{sitter.capitalize()} did not confirm proceed-in-sandbox")
         if event.get("model"):
             observed_model = event["model"]
 
@@ -368,8 +370,8 @@ def parse(stream, work, host, sitter, env=None):
             unattributed_views += 1
     if observed_model and observed_model != MODELS[sitter]:
         reasons.append(f"unexpected model {observed_model}, expected {MODELS[sitter]}")
-    if sitter == "neon" and completed and not observed_model:
-        reasons.append("missing Neon model and sandbox initialization event")
+    if PROGRAMS[sitter] == "agy" and completed and not observed_model:
+        reasons.append(f"missing {sitter.capitalize()} model and sandbox initialization event")
     if completed and reported:
         # The sitting went on. Its seconds still include the provider's delay.
         for_review["provider", reported] = dict(provider_error=reported)

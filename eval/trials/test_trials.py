@@ -1,6 +1,6 @@
 """Offline runner tests, including real subprocesses and the independent grader."""
 
-from contextlib import redirect_stdout
+from contextlib import contextmanager, redirect_stdout
 from datetime import datetime, timezone
 import io
 import json
@@ -76,13 +76,66 @@ class Trials(unittest.TestCase):
         self.assertIn("external tool: read_url_content", data["audit"])
 
     def test_wrong_model(self):
-        data = self.read(dict(event="init", init=dict(model="wrong",
-                         permission_mode="proceed-in-sandbox")), sitter="neon")
-        self.assertEqual(data["audit"], [f"unexpected model wrong, expected {hosts.MODELS['neon']}"])
+        for sitter in ("neon", "opus"):
+            with self.subTest(sitter=sitter):
+                data = self.read(dict(event="init", init=dict(model="wrong",
+                                 permission_mode="proceed-in-sandbox")), sitter=sitter)
+                self.assertEqual(data["audit"], [f"unexpected model wrong, expected {hosts.MODELS[sitter]}"])
 
     def test_missing_sandbox(self):
-        data = self.read(dict(event="init", init=dict(model=hosts.MODELS["neon"])), sitter="neon")
-        self.assertEqual(data["audit"], ["Neon did not confirm proceed-in-sandbox"])
+        for sitter, label in (("neon", "Neon"), ("opus", "Opus")):
+            with self.subTest(sitter=sitter):
+                data = self.read(dict(event="init", init=dict(model=hosts.MODELS[sitter])), sitter=sitter)
+                self.assertEqual(data["audit"], [f"{label} did not confirm proceed-in-sandbox"])
+
+    def test_missing_init_event(self):
+        for sitter, label in (("neon", "Neon"), ("opus", "Opus")):
+            with self.subTest(sitter=sitter):
+                data = self.read(dict(event="result", result=dict(status="SUCCESS")), sitter=sitter)
+                self.assertEqual(data["audit"], [f"missing {label} model and sandbox initialization event"])
+        self.assertEqual(self.read(dict(type="turn.completed", usage={}), sitter="astra")["audit"], [])
+
+    def test_init_event_without_a_body(self):
+        for sitter, label in (("neon", "Neon"), ("opus", "Opus")):
+            for empty in (dict(event="init"), dict(event="init", init=None)):
+                with self.subTest(sitter=sitter, event=empty):
+                    data = self.read(empty, dict(event="result", result=dict(status="SUCCESS")),
+                                     sitter=sitter)
+                    self.assertEqual(data["audit"], [
+                        f"{label} did not confirm proceed-in-sandbox",
+                        f"missing {label} model and sandbox initialization event"])
+
+    def test_opus_events_and_tokens(self):
+        image = str(self.work / "final.png")
+        init = dict(event="init", init=dict(model=hosts.MODELS["opus"],
+                                            permission_mode="proceed-in-sandbox"))
+        step1 = dict(event="step_update", step_update=dict(
+            step_index=1, state="DONE", step_type="agent_response",
+            usage=dict(input_tokens=7315, output_tokens=118, thinking_tokens=0,
+                       cache_read_tokens=8935, total_tokens=7433)))
+        step2 = dict(event="step_update", step_update=dict(
+            step_index=2, state="DONE", tool_name="read_file",
+            tool_info=dict(name="read_file", parameters=dict(Path=image))))
+        step3 = dict(event="step_update", step_update=dict(
+            step_index=3, state="DONE", step_type="agent_response",
+            usage=dict(input_tokens=437, output_tokens=95, thinking_tokens=0,
+                       cache_read_tokens=15946, total_tokens=532)))
+        done = dict(event="result", result=dict(
+            status="SUCCESS",
+            usage=dict(input_tokens=7752, output_tokens=213, thinking_tokens=0,
+                       cache_read_tokens=24881, total_tokens=7965)))
+        data = self.read(init, step1, step2, step3, done, sitter="opus")
+        self.assertTrue(data["completed"])
+        self.assertEqual(data["audit"], [])
+        self.assertEqual(data["model_reported"], "claude-opus-5-5-high")
+        self.assertEqual(data["views"], [image])
+        self.assertFalse(data["tokens_partial"])
+        expected = dict(input=7752, cached=24881, output=213, reasoning=0, images=None,
+                        total=7965, input_cached=24881, input_uncached=7752)
+        self.assertEqual(data["tokens"], expected)
+        partial = self.read(init, step1, step2, step3, sitter="opus")
+        self.assertTrue(partial["tokens_partial"])
+        self.assertEqual(partial["tokens"], expected)
 
     def test_sandbox_denial_despite_success_envelope(self):
         init = dict(event="init", init=dict(model=hosts.MODELS["neon"],
@@ -228,14 +281,98 @@ time.sleep(4)
                     self.assertIn("--ephemeral", args)
                     self.assertIn("--ignore-rules", args)
                     self.assertEqual(args[args.index("--sandbox")+1], "workspace-write")
-                    self.assertIn("model_reasoning_effort=xhigh", args)
+                    self.assertIn(f"model_reasoning_effort={hosts.EFFORTS[sitter]}", args)
                 else:
                     self.assertIn("--no-server", args)
-                    self.assertIn("xhigh", args)
+                    self.assertEqual(args[args.index("--effort")+1], hosts.EFFORTS[sitter])
                     settings = json.loads(args[args.index("--settings")+1])
                     self.assertIs(settings["allowNonWorkspaceAccess"], False)
                     self.assertEqual(settings["toolPermission"], "proceed-in-sandbox")
                     self.assertIn("read_url(*)", settings["permissions"]["deny"])
+
+    def test_pinned_sitter_commands(self):
+        tools = self.out / "tools"
+        for windows in (False, True):
+            for lang in ("python", "commands"):
+                host = (tools / "commands" if lang == "commands"
+                        else tools / "python" / ("Scripts" if windows else "bin"))
+                reads = [tools / lang, *([tools / "runtime"] if windows else [])]
+                settings = json.dumps(dict(
+                    toolPermission="proceed-in-sandbox",
+                    enableTerminalSandbox=True,
+                    allowNonWorkspaceAccess=False,
+                    useG1Credits=False,
+                    permissions=dict(
+                        allow=[f"read_file({p})" for p in reads] + [f"write_file({self.work})"],
+                        deny=["read_url(*)", "execute_url(*)", "mcp(*)"],
+                    ),
+                ))
+                expected = {
+                    "astra": [
+                        "codex", "exec", "--json", "--ephemeral", "--skip-git-repo-check",
+                        "--ignore-user-config", "--ignore-rules", "--model", "gpt-6.3-astra",
+                        "--sandbox", "workspace-write", "-c", "model_reasoning_effort=xhigh",
+                        "-c", 'approval_policy="never"', "-c", 'web_search="disabled"',
+                        "-c", "project_doc_max_bytes=0",
+                        "-c", "sandbox_workspace_write.network_access=false",
+                        "-c", "sandbox_workspace_write.exclude_tmpdir_env_var=true",
+                        "-c", "sandbox_workspace_write.exclude_slash_tmp=true",
+                        *(["-c", "windows.sandbox=mxc"] if windows else []),
+                        "--disable", "apps", "--disable", "plugins", "--disable", "hooks",
+                        "--disable", "memories", "--disable", "multi_agent",
+                        "--disable", "multi_agent_v2", "--disable", "browser_use",
+                        "--disable", "image_generation", "--disable", "computer_use",
+                        "-",
+                    ],
+                    "neon": [
+                        "agy", "--no-server", "--disable-slash-commands", "--mode", "accept-edits",
+                        "--sandbox", "--settings", settings, "--model", "gemini-4-neon-xhigh",
+                        "--effort", "xhigh", "--output-format", "stream-json", "--print", "model",
+                    ],
+                    "opus": [
+                        "agy", "--no-server", "--disable-slash-commands", "--mode", "accept-edits",
+                        "--sandbox", "--settings", settings, "--model", "claude-opus-5-5-high",
+                        "--effort", "high", "--output-format", "stream-json", "--print", "model",
+                    ],
+                }
+                with (self.subTest(windows=windows, lang=lang),
+                      mock.patch.object(hosts, "WINDOWS", windows),
+                      mock.patch.object(hosts, "program", side_effect=lambda name: name)):
+                    for sitter, args in expected.items():
+                        self.assertEqual(hosts.command(sitter, self.work, host, "model"), args)
+
+    def test_schedule_records_effort_by_sitter(self):
+        expected = {"astra": "xhigh", "neon": "xhigh", "opus": "high"}
+        self.assertEqual(hosts.EFFORTS, expected)
+        self.assertEqual(hosts.PROGRAMS, {"astra": "codex", "neon": "agy", "opus": "agy"})
+        self.assertEqual(set(hosts.MODELS), set(expected))
+        specs = {s["sitter"]: s for _, s in runner.schedule(
+            [self.work], list(expected), ["measurements"], "python", 1, 1, 1)}
+        for sitter, effort in expected.items():
+            self.assertEqual(specs[sitter]["model"], hosts.MODELS[sitter])
+            self.assertEqual(specs[sitter]["effort"], effort)
+
+    def test_sit_gives_the_login_and_the_prompt_stream_to_codex_alone(self):
+        (self.out / "prompt.txt").write_bytes(b"prompt")
+        for sitter, codex in (("astra", True), ("neon", False), ("opus", False)):
+            seen = {}
+
+            @contextmanager
+            def environment(work, host, *, auth=False):
+                seen["auth"] = auth
+                yield {}
+
+            def launch(args, work, env, limit, stdout, stderr, stdin=None):
+                seen["prompt"] = stdin.read() if stdin else None
+                return dict(exit_code=0, timeout=False, seconds=0.0)
+
+            with (self.subTest(sitter=sitter),
+                  mock.patch.object(hosts, "command", return_value=["sitter"]),
+                  mock.patch.object(hosts, "environment", environment),
+                  mock.patch.object(hosts, "launch", launch),
+                  mock.patch.object(runner, "read_events", return_value={})):
+                runner.sit(self.out, self.work, self.host, sitter, 1)
+                self.assertEqual(seen, dict(auth=codex, prompt=b"prompt" if codex else None))
 
     def test_counts_repeated_sheets_and_failed_runs(self):
         for i, action in enumerate(["run", "sheet", "sheet", "sheet", "run"]):
@@ -819,7 +956,7 @@ time.sleep(4)
         self.assertFalse((self.work / "draft/final.PNG").exists())
         self.assertEqual((self.out / "images/draft/final.PNG").read_bytes(), b"sheet")
 
-    def simulate(self, code, seconds=10):
+    def simulate(self, code, seconds=10, sitter="neon"):
         task = self.out / "measured-test"
         task.mkdir()
         for name in ("rubric.md", "notes.md", "other.obj", "revision.md"):
@@ -830,16 +967,38 @@ time.sleep(4)
         (task / "checks.json").write_text(json.dumps(data))
         (self.host / "guide.md").write_text("test guide")
         (self.host.parent / "kit.json").write_text("{}")
-        sitter = self.out / "standin.py"
-        sitter.write_text(code)
-        _, spec = next(runner.schedule([task], ["neon"], ["measurements"], "python", 1, 1, 1))
+        standin = self.out / "standin.py"
+        standin.write_text(code)
+        _, spec = next(runner.schedule([task], [sitter], ["measurements"], "python", 1, 1, 1))
         with (mock.patch.object(hosts, "program", return_value=sys.executable),
-              mock.patch.object(hosts, "command", return_value=[sys.executable, sitter]) as command,
+              mock.patch.object(hosts, "command", return_value=[sys.executable, standin]) as command,
               mock.patch.object(hosts, "sandbox", side_effect=lambda a: [sys.executable, a[-1]])):
             path, record = runner.run_trial(self.out, task, spec, seconds)
             self.sittings = command.call_count
         self.assertEqual(json.loads(path.read_bytes()), record)
         return path, record
+
+    def test_opus_trial_records_effort_and_agy_version(self):
+        _, trial = self.simulate(f"""
+import json
+print(json.dumps(dict(event="init", init=dict(model={hosts.MODELS['opus']!r}, permission_mode="proceed-in-sandbox"))))
+print(json.dumps(dict(event="result", result=dict(
+    status="SUCCESS",
+    usage=dict(input_tokens=7794, output_tokens=116, thinking_tokens=0,
+               cache_read_tokens=9351, total_tokens=7910)))))
+""", sitter="opus")
+        self.assertEqual(trial["status"], "complete", (trial["breaches"], trial["errors"]))
+        self.assertEqual(trial["sitter"], "opus")
+        self.assertEqual(trial["model"], "claude-opus-5-5-high")
+        self.assertEqual(trial["effort"], "high")
+        self.assertIn("agy", trial["programs"])
+        self.assertIn("codex", trial["programs"])
+        first = trial["phases"]["initial"]
+        self.assertEqual(first["tokens"]["input_uncached"], 7794)
+        self.assertEqual(first["tokens"]["input_cached"], 9351)
+        self.assertEqual(first["tokens"]["output"], 116)
+        self.assertEqual(first["tokens"]["reasoning"], 0)
+        self.assertEqual(first["tokens"]["total"], 7910)
 
     def test_timeout_skips_revision_and_keeps_partial_cost(self):
         _, trial = self.simulate("""
