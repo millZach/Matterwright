@@ -13,7 +13,7 @@ import tempfile
 import time
 
 from . import hosts
-from .events import REQUESTED, metrics, read_events
+from .events import NETWORK, OUTSIDE, REQUESTED, metrics, read_events
 
 DELIVERIES = {"initial": "delivery.glb", "revision": "revised.glb"}
 FEEDBACK = {
@@ -291,6 +291,9 @@ def save_trial(path, trial):
         tmp.unlink(missing_ok=True)
 
 
+TEXT_FINDINGS = (NETWORK, OUTSIDE)
+
+
 def reviewed(out, name, reason):
     if not name or name == ".." or Path(name).name != name:
         raise ValueError("--trial must be a directory name under trials/")
@@ -353,7 +356,10 @@ def run_trial(out, task, settings, seconds):
                     trial["phases"]["revision"] = dict(ran=False, verified=False, restarts=0,
                                                       failure="not run: no first delivery")
                     break
-                if trial["breaches"] or trial["errors"]:
+                # A reading of command text can be wrong. It keeps the trial invalid without
+                # ending it, so `clear` can still give back a whole trial.
+                if trial["errors"] or any(not breach.split(": ", 1)[1].startswith(TEXT_FINDINGS)
+                                          for breach in trial["breaches"]):
                     break
                 if phase == "initial":
                     (work / "revised.glb").unlink(missing_ok=True)

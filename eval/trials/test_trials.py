@@ -1661,6 +1661,39 @@ print(json.dumps(dict(event="result", result=dict(status="SUCCESS"))))
         with self.assertRaisesRegex(ValueError, "--finding"):
             cli("clear", "--trial", name, "--finding", breach, "--reason", "twice")
 
+    def test_a_finding_read_from_text_does_not_end_a_trial(self):
+        sitting = f"""
+import json
+from pathlib import Path
+edit = Path("revision.md").exists()
+Path("revised.glb" if edit else "delivery.glb").write_bytes({scene(A=box())!r})
+Path(".mw-events").mkdir()
+Path(".mw-events/1.json").write_text(json.dumps(dict(action="run", ok=True)))
+print(json.dumps(dict(event="init", init=dict(model={hosts.MODELS['neon']!r}, permission_mode="proceed-in-sandbox"))))
+if not edit:
+    COMMAND
+print(json.dumps(dict(event="step_update", step_update=dict(
+    tool_name="run_command", state="DONE", tool_info=dict(parameters=dict(CommandLine="echo rows 4 .. 6"))))))
+print(json.dumps(dict(event="result", result=dict(status="SUCCESS"))))
+"""
+        # The first sitting printed two dots. The trial still runs its revision.
+        path, trial = self.simulate(sitting.replace("COMMAND", "pass"))
+        finding = "command outside workspace, tools and fresh home: .."
+        self.assertEqual((trial["status"], self.sittings), ("invalid", 2))
+        self.assertEqual(trial["breaches"], ["initial: " + finding, "revision: " + finding])
+        self.assertTrue(trial["phases"]["revision"]["delivery"]["accepted"])
+        for phase in ("initial", "revision"):
+            status = runner.clear(self.out, path.parent.name, f"{phase}: {finding}", "printed text")[1]
+        self.assertEqual(status, "complete")
+        # A changed input is a fact, not a reading. It ends the trial as before.
+        shutil.rmtree(path.parent.parent.parent / "measured-test")
+        shutil.rmtree(path.parent)
+        path, trial = self.simulate(sitting.replace("COMMAND", 'Path("brief.md").write_text("mine")'))
+        self.assertEqual((trial["status"], self.sittings), ("invalid", 1))
+        self.assertEqual(trial["breaches"], ["initial: " + finding,
+                                             "initial: changed supplied input: brief.md"])
+        self.assertNotIn("revision", trial["phases"])
+
     def test_clear_keeps_a_trial_out_while_anything_else_is_wrong(self):
         folder = self.out / "trials" / "one"
         folder.mkdir(parents=True)
