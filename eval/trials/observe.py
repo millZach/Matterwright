@@ -102,5 +102,6 @@ def commands(args):
 
 if __name__ == "__main__":
     sys.exit(commands(sys.argv[1:]))
-elif "MW_TRIAL_WORK" in os.environ:
+elif __name__ == "mw_trial_observe" and "MW_TRIAL_WORK" in os.environ:
+    # Only the copy that a tool folder's path file loads. The runner imports this file too.
     instrument()

@@ -684,13 +684,15 @@ def metrics(log, views, budget, work=None):
     calls, sheets, breaches, withheld = [], [], [], []
     for entry in sorted(log.glob("*.json")):
         record = json.loads(entry.read_text(encoding="utf8"))
+        if record.get("withheld"):
+            # No engine started, so this is no engine call: it has no run, sheet or memory.
+            withheld.append(record["action"])
+            continue
         calls.append(record)
         if record["action"] == "sheet" and record["ok"]:
             viewed = True if record.get("path") in views else None
             sheets.append(dict(path=record.get("path"), copy=record.get("copy"), viewed=viewed))
-        if record.get("withheld"):
-            withheld.append(record["action"])
-        elif record["action"] in WITHHELD:
+        if record["action"] in WITHHELD:
             # A wrapper before version 2 ran the call.
             breaches.append("unmetered or interactive interface: " + record["action"])
     counts = Counter(sheet["path"] for sheet in sheets)
@@ -708,8 +710,7 @@ def metrics(log, views, budget, work=None):
     if len(sheets) > budget:
         breaches.append(f"sheet count {len(sheets)} exceeds limit {budget}")
     runs = [r for r in calls if r["action"] == "run"]
-    # A withheld call started no engine, so it has no memory to report.
-    peaks = [r.get("peak_bytes") for r in calls if not r.get("withheld")]
+    peaks = [r.get("peak_bytes") for r in calls]
     peak = max(peaks) if peaks and all(peaks) else None
     return dict(runs=len(runs), failed_runs=sum(not r["ok"] for r in runs),
                 peak_bytes=peak, sheet_count=len(sheets), sheets=sheets, breaches=breaches,
