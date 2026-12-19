@@ -13,7 +13,7 @@ import tempfile
 import time
 
 from . import hosts
-from .events import REQUESTED, metrics, read_events
+from .events import NETWORK, OUTSIDE, REQUESTED, metrics, read_events
 
 DELIVERIES = {"initial": "delivery.glb", "revision": "revised.glb"}
 FEEDBACK = {
@@ -291,13 +291,41 @@ def save_trial(path, trial):
         tmp.unlink(missing_ok=True)
 
 
-def invalidate(out, name, reason):
+def from_text(breach):
+    """Whether the audit read this breach from a command's text. Such a reading can be wrong."""
+    phase, _, finding = breach.partition(": ")
+    return phase in DELIVERIES and (finding == NETWORK or finding.startswith(OUTSIDE))
+
+
+def reviewed(out, name, reason):
     if not name or name == ".." or Path(name).name != name:
         raise ValueError("--trial must be a directory name under trials/")
     if not reason.strip():
         raise ValueError("--reason cannot be blank")
     path = safe_file(out / "trials" / name / "trial.json")
-    trial = json.loads(path.read_bytes())
+    return path, json.loads(path.read_bytes())
+
+
+def clear(out, name, finding, reason):
+    """Withdraw one misreading of command text from a finished trial. The record keeps it."""
+    path, trial = reviewed(out, name, reason)
+    if trial["status"] != "invalid" or finding not in trial["breaches"] or not from_text(finding):
+        raise ValueError("--finding must be a breach that this invalid trial's audit read from "
+                         "command text, word for word")
+    # An unfinished trial cannot count, and a run still in progress would overwrite this record.
+    if any("verified" not in trial["phases"].get(phase, {}) for phase in DELIVERIES):
+        raise ValueError("this trial did not finish, so clearing a finding cannot make it count")
+    trial["breaches"].remove(finding)
+    trial.setdefault("cleared", []).append(dict(
+        finding=finding, reason=reason, at=datetime.now(timezone.utc).isoformat()))
+    if not trial["breaches"] and not trial["errors"]:
+        trial["status"] = "complete"
+    save_trial(path, trial)
+    return path, trial["status"]
+
+
+def invalidate(out, name, reason):
+    path, trial = reviewed(out, name, reason)
     if trial["status"] != "complete":
         raise ValueError("trial is already invalid or incomplete")
     trial["status"] = "invalid"
@@ -334,7 +362,9 @@ def run_trial(out, task, settings, seconds):
                     trial["phases"]["revision"] = dict(ran=False, verified=False, restarts=0,
                                                       failure="not run: no first delivery")
                     break
-                if trial["breaches"] or trial["errors"]:
+                # A reading of command text can be wrong. It keeps the trial invalid without
+                # ending it, so `clear` can still give back a whole trial.
+                if trial["errors"] or not all(map(from_text, trial["breaches"])):
                     break
                 if phase == "initial":
                     (work / "revised.glb").unlink(missing_ok=True)

@@ -1111,6 +1111,27 @@ time.sleep(4)
                 self.assertTrue(self.audit(command)[0])
         self.assertEqual(self.audit("Select-Object Name,Length; print(a/b,c//d,[0,-1/2,0])"), ([], []))
 
+    def test_a_root_with_one_dot_goes_to_review(self):
+        for command, value in (("$g = \"c$y\" -replace '\\.','p'", "\\."), ("ls /.", "/.")):
+            with self.subTest(command=command):
+                self.assertEqual(self.audit(command), ([], [value]))
+        # A second dot is the parent folder as before.
+        for command in (r"dir \..", "ls /..", r"type \.\..\secret"):
+            with self.subTest(command=command):
+                self.assertTrue(self.audit(command)[0])
+
+    def test_two_dots_glued_between_a_pair_of_brackets_go_to_review(self):
+        for command in ("$ring = $pts[($r*16)..($r*16+15)]", "(1)..(3) | ForEach-Object { $_ }",
+                        '"{0,2}: rows (idx {1,3}..{2,3})" -f $r, $a, $b', "echo {1,2}..{3,4}"):
+            with self.subTest(command=command):
+                self.assertEqual(self.audit(command), ([], [".."]))
+        # A space, a slash, one open side or two kinds of bracket keep it a path.
+        for command in ("(cd ..)", "cd (pwd) ..", "ls $(pwd)/..", "Get-Content (..)", "ls {..}",
+                        "cat (a)../(b)", "type ..(x)", "type (x)..", "cat (a)..{b}", "cat {a}..(b)",
+                        "# rows in [4 .. 6]"):
+            with self.subTest(command=command):
+                self.assertTrue(self.audit(command)[0], command)
+
     def test_backslash_before_a_quote(self):
         with mock.patch.object(events, "drive_exists", return_value=True):
             for command, pieces in ((r'python -c "import os; print(os.listdir(\"/\"))"', ["/"]),
@@ -1626,6 +1647,119 @@ print(json.dumps(dict(event="result", result=dict(status="SUCCESS"))))
         self.assertNotIn("phase\tcondition", after)
         with self.assertRaisesRegex(ValueError, "already invalid"):
             cli("invalidate", "--trial", name, "--reason", "overwrite")
+
+        # A reviewer's own finding is no reading of command text. It cannot be cleared.
+        with self.assertRaisesRegex(ValueError, "--finding"):
+            cli("clear", "--trial", name, "--finding", "found by review: " + reason,
+                "--reason", "second thoughts")
+        self.assertEqual(json.loads(path.read_bytes())["breaches"], ["found by review: " + reason])
+
+    def test_a_finding_read_from_text_does_not_end_a_trial(self):
+        sitting = f"""
+import json
+from pathlib import Path
+edit = Path("revision.md").exists()
+Path("revised.glb" if edit else "delivery.glb").write_bytes({scene(A=box())!r})
+Path(".mw-events").mkdir()
+Path(".mw-events/1.json").write_text(json.dumps(dict(action="run", ok=True)))
+print(json.dumps(dict(event="init", init=dict(model={hosts.MODELS['neon']!r}, permission_mode="proceed-in-sandbox"))))
+if not edit:
+    COMMAND
+print(json.dumps(dict(event="step_update", step_update=dict(
+    tool_name="run_command", state="DONE",
+    tool_info=dict(parameters=dict(CommandLine="echo curl is absent, rows 4 .. 6"))))))
+print(json.dumps(dict(event="result", result=dict(status="SUCCESS"))))
+"""
+        # The first sitting printed two dots and the name of a network program. Both are
+        # readings of text, so the trial still runs its revision.
+        path, trial = self.simulate(sitting.replace("COMMAND", "pass"))
+        name = path.parent.name
+        outside = "command outside workspace, tools and fresh home: .."
+        network = "web or network command"
+        found = [f"{phase}: {finding}" for phase in ("initial", "revision")
+                 for finding in (network, outside)]
+        self.assertEqual((trial["status"], self.sittings, trial["breaches"]), ("invalid", 2, found))
+        self.assertTrue(trial["phases"]["revision"]["delivery"]["accepted"])
+
+        def cli(*args):
+            argv = ["eval.trials", *args, "--out", str(self.out)]
+            with mock.patch.object(sys, "argv", argv), redirect_stdout(io.StringIO()) as output:
+                self.assertEqual(main(), 0)
+            return output.getvalue()
+
+        for wrong in (outside, found[0] + "."):
+            with self.assertRaisesRegex(ValueError, "--finding"):
+                cli("clear", "--trial", name, "--finding", wrong, "--reason", "printed text")
+        with self.assertRaisesRegex(ValueError, "--reason"):
+            cli("clear", "--trial", name, "--finding", found[0], "--reason", " ")
+        self.assertNotIn("phase\tcondition", cli("summary"))
+        start = datetime.now(timezone.utc)
+        for left, finding in zip((3, 2, 1, 0), found):
+            self.assertEqual(cli("clear", "--trial", name, "--finding", finding,
+                                 "--reason", "printed\ttext"),
+                             f"{path} {'invalid' if left else 'complete'}\n")
+            self.assertEqual(json.loads(path.read_bytes())["breaches"], found[len(found) - left:])
+        saved = json.loads(path.read_bytes())
+        notes = saved.pop("cleared")
+        self.assertEqual([(note["finding"], note["reason"]) for note in notes],
+                         [(finding, "printed\ttext") for finding in found])
+        self.assertTrue(all(start <= datetime.fromisoformat(note["at"]) for note in notes))
+        self.assertEqual(saved, dict(trial, status="complete", breaches=[]))
+        report = cli("summary")
+        self.assertIn(f"CLEARED\t{path}\t{found[0]}\tprinted text\n", report)
+        self.assertIn("phase\tcondition", report)
+        with self.assertRaisesRegex(ValueError, "--finding"):
+            cli("clear", "--trial", name, "--finding", found[0], "--reason", "twice")
+        # A changed input is a fact, not a reading. It ends the trial as before.
+        shutil.rmtree(path.parent.parent.parent / "measured-test")
+        shutil.rmtree(path.parent)
+        path, trial = self.simulate(sitting.replace("COMMAND", 'Path("brief.md").write_text("mine")'))
+        self.assertEqual((trial["status"], self.sittings), ("invalid", 1))
+        self.assertEqual(trial["breaches"], [*found[:2], "initial: changed supplied input: brief.md"])
+        self.assertNotIn("revision", trial["phases"])
+
+    def test_clear_takes_only_text_findings_of_a_finished_invalid_trial(self):
+        for breach, text in (("initial: web or network command", True),
+                             ("revision: command outside workspace, tools and fresh home: ..", True),
+                             ("initial: web or network commands", False),
+                             ("initial: read_file outside workspace and tools: /x", False),
+                             ("initial: changed supplied input: brief.md", False),
+                             ("found by review: web or network command", False),
+                             ("web or network command", False), ("", False)):
+            with self.subTest(breach=breach):
+                self.assertEqual(runner.from_text(breach), text)
+        folder = self.out / "trials" / "one"
+        folder.mkdir(parents=True)
+        path = folder / "trial.json"
+        a, b = "initial: web or network command", "initial: changed supplied input: brief.md"
+        done = dict(initial=dict(verified=True), revision=dict(verified=False, ran=False))
+
+        def record(**changes):
+            trial = dict(dict(status="invalid", breaches=[a], errors=[], phases=done), **changes)
+            path.write_text(json.dumps(trial))
+            return trial
+
+        # Something else is still wrong: the finding goes, the trial stays out.
+        for changes in (dict(breaches=[a, b]), dict(errors=[dict(kind="runner")])):
+            with self.subTest(changes=changes):
+                trial = record(**changes)
+                self.assertEqual(runner.clear(self.out, "one", a, "misread"), (path, "invalid"))
+                saved = json.loads(path.read_bytes())
+                self.assertEqual((saved["breaches"], saved["cleared"][0]["finding"]),
+                                 (trial["breaches"][1:], a))
+        record()
+        self.assertEqual(runner.clear(self.out, "one", a, "misread"), (path, "complete"))
+        # Refused, and the record is left as it was: a fact, a complete trial, an unfinished one.
+        for changes, finding, message in (
+                (dict(breaches=[a, b]), b, "--finding"),
+                (dict(status="complete"), a, "--finding"),
+                (dict(phases=dict(initial=done["initial"])), a, "did not finish"),
+                (dict(phases=dict(done, revision=dict(started="now"))), a, "did not finish")):
+            with self.subTest(changes=changes):
+                trial = record(**changes)
+                with self.assertRaisesRegex(ValueError, message):
+                    runner.clear(self.out, "one", finding, "misread")
+                self.assertEqual(json.loads(path.read_bytes()), trial)
 
     def test_invalidate_requires_name_and_reason(self):
         path = self.out / "trial.json"
