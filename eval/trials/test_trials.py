@@ -1,7 +1,7 @@
 """Offline runner tests, including real subprocesses and the independent grader."""
 
 import base64
-from contextlib import contextmanager, redirect_stdout
+from contextlib import contextmanager, redirect_stderr, redirect_stdout
 from datetime import datetime, timezone
 import io
 import json
@@ -12,6 +12,7 @@ import shutil
 import subprocess
 import sys
 import time
+import types
 import unittest
 from unittest import mock
 
@@ -1215,6 +1216,63 @@ time.sleep(4)
         self.assertEqual(data["sheet_count"], 2)
         self.assertEqual({(log / s["copy"]).read_bytes() for s in data["sheets"]},
                          {b"one.png", b"two=image.png"})
+
+    def test_a_withheld_command_is_told_and_recorded(self):
+        with mock.patch.dict(os.environ, MW_TRIAL_WORK=str(self.work)), \
+             mock.patch.object(observe, "peak", return_value=10), \
+             mock.patch.object(observe.subprocess, "Popen") as launch, \
+             redirect_stderr(io.StringIO()) as told:
+            launch.return_value.__enter__.return_value.wait.return_value = 0
+            self.assertEqual(observe.commands(["run", "model.mw"]), 0)
+            for action in observe.WITHHELD:
+                self.assertEqual(observe.commands([action, "anything"]), 2)
+            self.assertEqual(launch.call_count, 1)
+        lines = told.getvalue().splitlines()
+        self.assertEqual(len(lines), len(observe.WITHHELD))
+        self.assertEqual(lines[0], "mw request is not available in a trial. "
+                                   "Use the named commands, such as mw run <file>.")
+        # Read as a sandbox refusal, these words would fail the sitting.
+        self.assertIsNone(events.DENIED.search(told.getvalue()))
+        data = events.metrics(self.work / ".mw-events", [], 2, self.work)
+        self.assertEqual(data["breaches"], [])
+        self.assertEqual(sorted(data["withheld"]), sorted(observe.WITHHELD))
+        self.assertEqual((data["runs"], data["peak_bytes"]), (1, 10))
+        self.assertEqual({call["wrapper"] for call in data["engine_calls"]}, {observe.VERSION})
+
+    def test_a_withheld_python_call_raises_and_is_recorded(self):
+        sent = []
+        engine = types.SimpleNamespace(request=lambda engine, action, **fields: sent.append(action))
+        package = types.ModuleType("matterwright")
+        package._engine, package._model = engine, types.SimpleNamespace(request=None)
+        with mock.patch.dict(sys.modules, matterwright=package), \
+             mock.patch.dict(os.environ, MW_TRIAL_WORK=str(self.work)), \
+             mock.patch.object(observe, "peak", return_value=10):
+            observe.instrument()
+            engine.request(None, "run")
+            with self.assertRaisesRegex(RuntimeError, "^review is not available in a trial.$"):
+                package._model.request(None, "review")
+        self.assertEqual(sent, ["run"])
+        data = events.metrics(self.work / ".mw-events", [], 2, self.work)
+        self.assertEqual((data["breaches"], data["withheld"], data["runs"]), ([], ["review"], 1))
+
+    def test_a_call_that_an_earlier_wrapper_ran_is_a_breach(self):
+        self.work.mkdir(exist_ok=True)
+        (self.work / "1.json").write_text(json.dumps(dict(action="request", ok=True, peak_bytes=5)))
+        data = events.metrics(self.work, [], 2)
+        self.assertEqual(data["breaches"], ["unmetered or interactive interface: request"])
+        self.assertEqual(data["withheld"], [])
+
+    def test_summary_names_withheld_calls(self):
+        folder = self.out / "trials" / "one"
+        folder.mkdir(parents=True)
+        (folder / "trial.json").write_text(json.dumps(dict(
+            status="invalid", breaches=["other"],
+            phases=dict(initial=dict(withheld=["request", "request"]), revision=dict(withheld=[])))))
+        with redirect_stdout(io.StringIO()) as output:
+            summary.show(self.out)
+        self.assertEqual([line for line in output.getvalue().splitlines() if "WITHHELD" in line],
+                         ["\t".join(["WITHHELD", str(folder / "trial.json"), "initial",
+                                     "request", "request"])])
 
     @mock.patch.object(Path, "exists", return_value=False)
     def test_ordinary_shell_and_python(self, _exists):
