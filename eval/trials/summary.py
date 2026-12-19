@@ -82,6 +82,8 @@ def show(out):
         for phase, record in trial.get("phases", {}).items():
             for finding in record.get("for_review", []):
                 reviews.append((path.parent.name, phase, finding))
+            if record.get("withheld"):
+                print("WITHHELD", path, phase, *record["withheld"], sep="\t")
         for item in trial.get("cleared", []):
             print("CLEARED", path, *(" ".join(item[key].split()) for key in ("finding", "reason")),
                   sep="\t")

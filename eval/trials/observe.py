@@ -9,6 +9,12 @@ import sys
 import time
 import uuid
 
+# A trial does not offer these. A raw request or a server passes by this log, and review is
+# for people. The sitter's instructions say so. Saying it again at the call keeps the trial.
+WITHHELD = ("request", "serve", "review", "pins", "review-server")
+# Raise when a change here alters what a sitter can do or what a record means.
+VERSION = 2
+
 
 def peak(child=None):
     if sys.platform == "win32":
@@ -30,12 +36,15 @@ def peak(child=None):
     return None
 
 
-def record(action, start, ok, memory, sheet=None):
+def record(action, start, ok, memory, sheet=None, withheld=False):
     root = Path(os.environ["MW_TRIAL_WORK"]).resolve()
     log = root / ".mw-events"
     log.mkdir(exist_ok=True)
     key = f"{time.time_ns()}-{uuid.uuid4().hex}"
-    data = dict(action=action, seconds=time.perf_counter() - start, ok=ok, peak_bytes=memory)
+    data = dict(action=action, seconds=time.perf_counter() - start, ok=ok, peak_bytes=memory,
+                wrapper=VERSION)
+    if withheld:
+        data["withheld"] = True
     if sheet and ok:
         path = Path(sheet).resolve()
         data["path"] = str(path)
@@ -45,12 +54,20 @@ def record(action, start, ok, memory, sheet=None):
     (log / (key + ".json")).write_text(json.dumps(data), encoding="utf8")
 
 
+def withhold(action):
+    """Record a call that a trial does not offer. Return the words for the sitter."""
+    record(action, time.perf_counter(), False, None, withheld=True)
+    return f"{action} is not available in a trial."
+
+
 def instrument():
     from matterwright import _engine, _model
 
     request = _engine.request
 
     def measured(engine, action, **fields):
+        if action in WITHHELD:
+            raise RuntimeError(withhold(action))
         start, ok = time.perf_counter(), False
         try:
             result = request(engine, action, **fields)
@@ -65,6 +82,10 @@ def instrument():
 def commands(args):
     binary = Path(__file__).parent / "engine" / ("mw.exe" if os.name == "nt" else "mw")
     action = args[0] if args else ""
+    if action in WITHHELD:
+        print("mw " + withhold(action), "Use the named commands, such as mw run <file>.",
+              file=sys.stderr)
+        return 2
     path = None
     if action == "sheet":
         # The native CLI takes two arguments. Observe the same path it receives.
@@ -81,5 +102,6 @@ def commands(args):
 
 if __name__ == "__main__":
     sys.exit(commands(sys.argv[1:]))
-elif "MW_TRIAL_WORK" in os.environ:
+elif __name__ == "mw_trial_observe" and "MW_TRIAL_WORK" in os.environ:
+    # Only the copy that a tool folder's path file loads. The runner imports this file too.
     instrument()

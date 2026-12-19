@@ -1,7 +1,7 @@
 """Offline runner tests, including real subprocesses and the independent grader."""
 
 import base64
-from contextlib import contextmanager, redirect_stdout
+from contextlib import contextmanager, redirect_stderr, redirect_stdout
 from datetime import datetime, timezone
 import io
 import json
@@ -12,6 +12,7 @@ import shutil
 import subprocess
 import sys
 import time
+import types
 import unittest
 from unittest import mock
 
@@ -1215,6 +1216,100 @@ time.sleep(4)
         self.assertEqual(data["sheet_count"], 2)
         self.assertEqual({(log / s["copy"]).read_bytes() for s in data["sheets"]},
                          {b"one.png", b"two=image.png"})
+
+    def test_a_withheld_command_is_told_and_recorded(self):
+        with mock.patch.dict(os.environ, MW_TRIAL_WORK=str(self.work)), \
+             mock.patch.object(observe, "peak", return_value=10), \
+             mock.patch.object(observe.subprocess, "Popen") as launch, \
+             redirect_stderr(io.StringIO()) as told:
+            launch.return_value.__enter__.return_value.wait.return_value = 0
+            self.assertEqual(observe.commands(["run", "model.mw"]), 0)
+            for action in observe.WITHHELD:
+                self.assertEqual(observe.commands([action, "anything"]), 2)
+            self.assertEqual(launch.call_count, 1)
+        lines = told.getvalue().splitlines()
+        self.assertEqual(len(lines), len(observe.WITHHELD))
+        self.assertEqual(lines[0], "mw request is not available in a trial. "
+                                   "Use the named commands, such as mw run <file>.")
+        # Read as a sandbox refusal, these words would fail the sitting.
+        self.assertIsNone(events.DENIED.search(told.getvalue()))
+        data = events.metrics(self.work / ".mw-events", [], 2, self.work)
+        self.assertEqual(data["breaches"], [])
+        self.assertEqual(sorted(data["withheld"]), sorted(observe.WITHHELD))
+        self.assertEqual((data["runs"], data["failed_runs"], data["peak_bytes"]), (1, 0, 10))
+        self.assertEqual([(call["action"], call["wrapper"]) for call in data["engine_calls"]],
+                         [("run", observe.VERSION)])
+
+    def test_a_delivery_behind_only_withheld_calls_has_no_engine_call(self):
+        with mock.patch.dict(os.environ, MW_TRIAL_WORK=str(self.work)), \
+             redirect_stderr(io.StringIO()):
+            self.assertEqual(observe.commands(["request"]), 2)
+        (self.work / "delivery.glb").write_bytes(b"copied from somewhere")
+        data = self.read()
+        runner.collect(self.work, self.out, data, "model.mw", "delivery.glb", 2)
+        self.assertEqual((data["withheld"], data["engine_calls"], data["peak_bytes"]),
+                         (["request"], [], None))
+        self.assertIn("delivery without observable engine calls", data["audit"])
+        self.assertEqual(data["breaches"], [])
+
+    def test_a_withheld_python_call_raises_and_is_recorded(self):
+        sent = []
+        engine = types.SimpleNamespace(request=lambda engine, action, **fields: sent.append(action))
+        package = types.ModuleType("matterwright")
+        package._engine, package._model = engine, types.SimpleNamespace(request=None)
+        with mock.patch.dict(sys.modules, matterwright=package), \
+             mock.patch.dict(os.environ, MW_TRIAL_WORK=str(self.work)), \
+             mock.patch.object(observe, "peak", return_value=10):
+            observe.instrument()
+            engine.request(None, "run")
+            for action in ("review", "pins"):
+                with self.assertRaises(RuntimeError) as told:
+                    package._model.request(None, action)
+                self.assertEqual(str(told.exception), action + " is not available in a trial.")
+                self.assertIsNone(events.DENIED.search(str(told.exception)))
+        self.assertEqual(sent, ["run"])
+        data = events.metrics(self.work / ".mw-events", [], 2, self.work)
+        self.assertEqual((data["breaches"], sorted(data["withheld"])), ([], ["pins", "review"]))
+        self.assertEqual((data["runs"], data["failed_runs"], data["peak_bytes"]), (1, 0, 10))
+        self.assertEqual([(call["action"], call["wrapper"]) for call in data["engine_calls"]],
+                         [("run", observe.VERSION)])
+
+    def test_the_runner_imports_the_wrapper_without_starting_the_hook(self):
+        code = "import sys; from eval.trials import events; print('matterwright' in sys.modules)"
+        env = dict(os.environ, MW_TRIAL_WORK=str(self.out))
+        self.assertEqual(hosts.output(sys.executable, "-c", code, env=env, cwd=hosts.ROOT), "False")
+
+    def test_a_call_that_an_earlier_wrapper_ran_is_a_breach(self):
+        self.work.mkdir(exist_ok=True)
+        (self.work / "1.json").write_text(json.dumps(dict(action="request", ok=True, peak_bytes=5)))
+        data = events.metrics(self.work, [], 2)
+        self.assertEqual(data["breaches"], ["unmetered or interactive interface: request"])
+        self.assertEqual(data["withheld"], [])
+
+    def test_summary_names_withheld_calls_and_counts_the_trial(self):
+        source = f"from pathlib import Path\nPath('delivery.glb').write_bytes({scene(A=box())!r})"
+        path, trial = self.simulate(f"""
+from pathlib import Path
+Path("model.py").write_text({source!r})
+print('{{"event":"init","init":{{"model":"gemini-4-neon-xhigh","permission_mode":"proceed-in-sandbox"}}}}')
+print('{{"event":"result","result":{{"status":"SUCCESS"}}}}')
+""")
+        self.assertEqual(trial["status"], "complete")
+        trial["phases"]["initial"]["withheld"] = ["request", "request"]
+        runner.save_trial(path, trial)
+        folder = path.parent.parent / "other"
+        folder.mkdir()
+        (folder / "trial.json").write_text(json.dumps(dict(
+            status="invalid", breaches=["other"],
+            phases=dict(initial=dict(withheld=["pins"]), revision=dict(withheld=[]), extra={}))))
+        with redirect_stdout(io.StringIO()) as output:
+            summary.show(self.out)
+        lines = output.getvalue().splitlines()
+        self.assertEqual([line for line in lines if line.startswith("WITHHELD")],
+                         ["\t".join(["WITHHELD", str(path), "initial", "request", "request"]),
+                          "\t".join(["WITHHELD", str(folder / "trial.json"), "initial", "pins"])])
+        # The trial with withheld calls is complete, so the tables hold it.
+        self.assertTrue(any(line.startswith("phase\tcondition") for line in lines))
 
     @mock.patch.object(Path, "exists", return_value=False)
     def test_ordinary_shell_and_python(self, _exists):
