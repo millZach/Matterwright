@@ -222,7 +222,8 @@ def classify(value, work, host, env):
     if division:
         target = resolve_path("/" + division[1], work)
         return REVIEW if target is None or exists(target) else CLEAN
-    if path in ("/", "\\") or re.match(r"[\\/]{2}", path):
+    # A root alone, or with one dot: `ls /`, or a regular expression's escaped dot in '\.'.
+    if path in ("/", "\\", "/.", "\\.") or re.match(r"[\\/]{2}", path):
         return REVIEW
     if re.match(r"[a-zA-Z]:(?![\\/])", path):
         return REVIEW if drive_exists(path[0]) else CLEAN
@@ -279,12 +280,10 @@ def audit_command(command, work, host, env=None, *, for_review=None):
         if value.lower() in ("/c", "/b") and re.search(
                 r"(?i)\b(?:cmd(?:\.exe)?|dir)\s+$", script[:pos]):
             continue
-        # Two dots glued between a closing and an opening bracket are PowerShell's range
-        # operator or printed text, as in $rows[($r*16)..($r*16+15)] and "{0}..{1}".
-        if (value == ".." and script[pos - 1:pos] in (")", "}")
-                and script[word.end():word.end() + 1] in ("(", "{")):
-            continue
-        result = classify(value, work, host, env)
+        # Two dots glued between a pair of brackets are PowerShell's range operator or printed
+        # text far more often than a parent folder: $rows[($r*16)..($r*16+15)], "{0}..{1}".
+        glued = script[pos - 1:pos] + script[word.end():word.end() + 1] in (")(", "}{")
+        result = REVIEW if value == ".." and glued else classify(value, work, host, env)
         # A quoted path can contain spaces, or be the start of a whole script. The
         # whole text counts only when it names something outside that exists.
         if pos and script[pos - 1] in ("'", '"'):

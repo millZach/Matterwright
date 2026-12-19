@@ -291,7 +291,10 @@ def save_trial(path, trial):
         tmp.unlink(missing_ok=True)
 
 
-TEXT_FINDINGS = (NETWORK, OUTSIDE)
+def from_text(breach):
+    """Whether the audit read this breach from a command's text. Such a reading can be wrong."""
+    phase, _, finding = breach.partition(": ")
+    return phase in DELIVERIES and (finding == NETWORK or finding.startswith(OUTSIDE))
 
 
 def reviewed(out, name, reason):
@@ -304,15 +307,18 @@ def reviewed(out, name, reason):
 
 
 def clear(out, name, finding, reason):
-    """Withdraw one breach the lead read and found harmless. The record keeps it."""
+    """Withdraw one misreading of command text from a finished trial. The record keeps it."""
     path, trial = reviewed(out, name, reason)
-    if trial["status"] != "invalid" or finding not in trial["breaches"]:
-        raise ValueError("--finding must be one of this invalid trial's breaches, word for word")
+    if trial["status"] != "invalid" or finding not in trial["breaches"] or not from_text(finding):
+        raise ValueError("--finding must be a breach that this invalid trial's audit read from "
+                         "command text, word for word")
+    # An unfinished trial cannot count, and a run still in progress would overwrite this record.
+    if any("verified" not in trial["phases"].get(phase, {}) for phase in DELIVERIES):
+        raise ValueError("this trial did not finish, so clearing a finding cannot make it count")
     trial["breaches"].remove(finding)
     trial.setdefault("cleared", []).append(dict(
         finding=finding, reason=reason, at=datetime.now(timezone.utc).isoformat()))
-    # A breach stops a trial. One stopped before its last phase stays out of the results.
-    if not trial["breaches"] and not trial["errors"] and set(DELIVERIES) <= set(trial["phases"]):
+    if not trial["breaches"] and not trial["errors"]:
         trial["status"] = "complete"
     save_trial(path, trial)
     return path, trial["status"]
@@ -358,8 +364,7 @@ def run_trial(out, task, settings, seconds):
                     break
                 # A reading of command text can be wrong. It keeps the trial invalid without
                 # ending it, so `clear` can still give back a whole trial.
-                if trial["errors"] or any(not breach.split(": ", 1)[1].startswith(TEXT_FINDINGS)
-                                          for breach in trial["breaches"]):
+                if trial["errors"] or not all(map(from_text, trial["breaches"])):
                     break
                 if phase == "initial":
                     (work / "revised.glb").unlink(missing_ok=True)

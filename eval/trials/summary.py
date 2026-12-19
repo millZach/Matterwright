@@ -83,7 +83,8 @@ def show(out):
             for finding in record.get("for_review", []):
                 reviews.append((path.parent.name, phase, finding))
         for item in trial.get("cleared", []):
-            print("CLEARED", path, item["finding"], item["reason"], sep="\t")
+            print("CLEARED", path, *(" ".join(item[key].split()) for key in ("finding", "reason")),
+                  sep="\t")
         if trial["status"] != "complete":
             if trial["breaches"]:
                 print("INVALID BREACH", path, *trial["breaches"], sep="\t")
